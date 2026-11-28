@@ -44,6 +44,8 @@ type TreeMember struct {
 	PresenceState string  `json:"presenceState"`
 	Reachability  string  `json:"reachability"`
 	ActiveNestID  *string `json:"activeNestId,omitempty"`
+	// Status is the line they share, when they share it with whoever asked.
+	Status *PersonStatus `json:"status,omitempty"`
 }
 
 type UserPresence struct {
@@ -93,6 +95,8 @@ type Friend struct {
 	PresenceState string  `json:"presenceState"`
 	Reachability  string  `json:"reachability"`
 	ActiveNestID  *string `json:"activeNestId,omitempty"`
+	// Status is the line they share. Friends always see it while they are online.
+	Status *PersonStatus `json:"status,omitempty"`
 }
 
 type FriendRequest struct {
@@ -146,6 +150,8 @@ type TreeDetails struct {
 type HomeState struct {
 	User                   User                `json:"user"`
 	Presence               UserPresence        `json:"presence"`
+	// Status is the caller's own status, with when its line clears.
+	Status                 OwnStatus           `json:"status"`
 	Trees                  []Tree              `json:"trees"`
 	ActiveNests            []LauncherNest      `json:"activeNests"`
 	TemporaryNests         []LauncherNest      `json:"temporaryNests"`
@@ -170,6 +176,10 @@ func (s *Server) home(c *fiber.Ctx) error {
 		return err
 	}
 	presence, err := s.presenceForUser(user)
+	if err != nil {
+		return err
+	}
+	status, err := s.ownStatus(user.ID)
 	if err != nil {
 		return err
 	}
@@ -218,6 +228,7 @@ func (s *Server) home(c *fiber.Ctx) error {
 	return c.JSON(HomeState{
 		User:                   user,
 		Presence:               presence,
+		Status:                 status,
 		Trees:                  trees,
 		ActiveNests:            active,
 		TemporaryNests:         temporary,
@@ -387,7 +398,11 @@ func (s *Server) getTree(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.JSON(TreeDetails{Tree: tree, Members: members, ActiveNests: active, InactiveNests: inactive, JoinRequests: requests, Rules: rules, Notes: notes, Events: events, Library: library, Viewer: treeViewerFor(role)})
+	viewer := treeViewerFor(role)
+	if viewer.ShareStatus, err = s.sharesStatusIn(treeID, user.ID); err != nil {
+		return err
+	}
+	return c.JSON(TreeDetails{Tree: tree, Members: members, ActiveNests: active, InactiveNests: inactive, JoinRequests: requests, Rules: rules, Notes: notes, Events: events, Library: library, Viewer: viewer})
 }
 
 func (s *Server) searchTrees(c *fiber.Ctx) error {
@@ -1610,7 +1625,18 @@ func (s *Server) treeMembers(treeID, viewerID string) ([]TreeMember, error) {
 		applyEffectiveTreeMemberPresence(&member, presenceUpdatedAt.String)
 		members = append(members, member)
 	}
-	return members, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	statuses, err := s.statusesSeenBy(viewerID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range members {
+		members[i].Status = statusWhenPresent(statuses, members[i].UserID, members[i].PresenceState)
+	}
+	return members, nil
 }
 
 func (s *Server) findTreeMember(treeID, userID string) (TreeMember, error) {
@@ -1746,7 +1772,18 @@ func (s *Server) friendsForUser(userID string) ([]Friend, error) {
 		friend.ActiveNestID = effective.ActiveNestID
 		friends = append(friends, friend)
 	}
-	return friends, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	statuses, err := s.statusesSeenBy(userID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range friends {
+		friends[i].Status = statusWhenPresent(statuses, friends[i].UserID, friends[i].PresenceState)
+	}
+	return friends, nil
 }
 
 func (s *Server) friendRequestsForUser(userID string, pendingOnly bool) ([]FriendRequest, []FriendRequest, error) {

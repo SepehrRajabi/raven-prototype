@@ -1,0 +1,371 @@
+package http
+
+import (
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"raven/services/api/internal/database"
+
+	"github.com/gofiber/fiber/v2"
+)
+
+// A status is a line someone chooses to share: words and an emoji they type, and, when
+// they turn it on in the app, what they are using. Only the current one is stored.
+//
+// Others see it when the person is online and not Invisible, and the viewer is their
+// friend or shares a space with them where they share their status (off in every space
+// until they turn it on). Nobody else sees it, space owners and moderators included.
+
+const (
+	statusTextMaxRunes   = 80
+	statusEmojiMaxRunes  = 16
+	statusEmojiMaxBytes  = 64
+	activityNameMaxRunes = 64
+	// The furthest ahead a status may be set to clear.
+	statusClearsMax = 366 * 24 * time.Hour
+)
+
+// statusActivityKinds are the verbs an activity is shown with.
+var statusActivityKinds = map[string]bool{"playing": true, "listening": true, "watching": true, "using": true}
+
+var (
+	errStatusText     = fiber.NewError(fiber.StatusBadRequest, "A status can be up to 80 characters on one line.")
+	errStatusEmoji    = fiber.NewError(fiber.StatusBadRequest, "A status’s emoji must be one emoji.")
+	errStatusClears   = fiber.NewError(fiber.StatusBadRequest, "A status must clear at a time in the coming year.")
+	errActivityKind   = fiber.NewError(fiber.StatusBadRequest, "An activity is playing, listening, watching or using.")
+	errActivityName   = fiber.NewError(fiber.StatusBadRequest, "An activity needs a name of up to 64 characters.")
+	errStatusNotShown = fiber.NewError(fiber.StatusNotFound, "You are not a member of this space.")
+)
+
+// PersonStatus is someone's status as another person may see it. Every field is left
+// out when empty, and the whole status when there is nothing to show.
+type PersonStatus struct {
+	Text         string `json:"text,omitempty"`
+	Emoji        string `json:"emoji,omitempty"`
+	ActivityKind string `json:"activityKind,omitempty"`
+	ActivityName string `json:"activityName,omitempty"`
+}
+
+func (p PersonStatus) empty() bool {
+	return p.Text == "" && p.Emoji == "" && p.ActivityName == ""
+}
+
+// OwnStatus is the caller's own status, with when its line clears.
+type OwnStatus struct {
+	PersonStatus
+	ClearsAt *string `json:"clearsAt,omitempty"`
+}
+
+// storedStatus is a status row with the line already dropped once it has cleared.
+func storedStatus(text, emoji string, clearsAt sql.NullString, kind, name string, now time.Time) OwnStatus {
+	status := OwnStatus{PersonStatus: PersonStatus{Text: text, Emoji: emoji, ActivityKind: kind, ActivityName: name}}
+	if clearsAt.Valid && clearsAt.String != "" {
+		at, err := time.Parse(time.RFC3339Nano, clearsAt.String)
+		if err != nil || !at.After(now) {
+			status.Text, status.Emoji = "", ""
+		} else {
+			value := clearsAt.String
+			status.ClearsAt = &value
+		}
+	}
+	if status.Text == "" && status.Emoji == "" {
+		status.ClearsAt = nil
+	}
+	if status.ActivityName == "" {
+		status.ActivityKind = ""
+	}
+	return status
+}
+
+func (s *Server) ownStatus(userID string) (OwnStatus, error) {
+	var text, emoji, kind, name string
+	var clearsAt sql.NullString
+	err := s.db.QueryRow(
+		`SELECT text, emoji, clears_at, activity_kind, activity_name FROM user_status WHERE user_id = ?`, userID,
+	).Scan(&text, &emoji, &clearsAt, &kind, &name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return OwnStatus{}, nil
+	}
+	if err != nil {
+		return OwnStatus{}, err
+	}
+	return storedStatus(text, emoji, clearsAt, kind, name, time.Now().UTC()), nil
+}
+
+// statusesSeenBy returns the statuses viewerID may see, by person. It does not know
+// about presence: callers drop the status of anyone offline or Invisible
+// (statusWhenPresent).
+func (s *Server) statusesSeenBy(viewerID string) (map[string]PersonStatus, error) {
+	rows, err := s.db.Query(
+		`SELECT st.user_id, st.text, st.emoji, st.clears_at, st.activity_kind, st.activity_name
+		 FROM user_status st
+		 WHERE st.user_id <> ?
+		   AND (st.text <> '' OR st.emoji <> '' OR st.activity_name <> '')
+		   AND (st.user_id IN (SELECT friend_user_id FROM friendships WHERE user_id = ?)
+		     OR st.user_id IN (
+		       SELECT theirs.user_id FROM tree_members theirs
+		       JOIN tree_members mine ON mine.tree_id = theirs.tree_id
+		       JOIN trees t ON t.id = theirs.tree_id
+		       WHERE mine.user_id = ? AND mine.state = 'joined'
+		         AND theirs.state = 'joined' AND theirs.share_status = TRUE
+		         AND t.status = 'active'))`,
+		viewerID, viewerID, viewerID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	now := time.Now().UTC()
+	statuses := map[string]PersonStatus{}
+	for rows.Next() {
+		var userID, text, emoji, kind, name string
+		var clearsAt sql.NullString
+		if err := rows.Scan(&userID, &text, &emoji, &clearsAt, &kind, &name); err != nil {
+			return nil, err
+		}
+		if status := storedStatus(text, emoji, clearsAt, kind, name, now).PersonStatus; !status.empty() {
+			statuses[userID] = status
+		}
+	}
+	return statuses, rows.Err()
+}
+
+// statusWhenPresent is the status to show beside someone whose effective presence is
+// state: none while they are offline or Invisible, so a status never gives them away.
+func statusWhenPresent(statuses map[string]PersonStatus, userID, state string) *PersonStatus {
+	if state == "offline" || state == "invisible" {
+		return nil
+	}
+	status, ok := statuses[userID]
+	if !ok {
+		return nil
+	}
+	return &status
+}
+
+func cleanStatusText(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if !utf8.ValidString(value) || utf8.RuneCountInString(value) > statusTextMaxRunes {
+		return "", errStatusText
+	}
+	for _, r := range value {
+		if r == '\n' || r == '\r' || r == ' ' || r == ' ' || (unicode.IsControl(r) && r != '\t') {
+			return "", errStatusText
+		}
+	}
+	return strings.ReplaceAll(value, "\t", " "), nil
+}
+
+// cleanStatusEmoji accepts one emoji, however many code points it is made of (a flag,
+// a skin tone, a family). It refuses letters, digits, spaces and punctuation, so the
+// field cannot carry a second line of text.
+func cleanStatusEmoji(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+	if !utf8.ValidString(value) || len(value) > statusEmojiMaxBytes || utf8.RuneCountInString(value) > statusEmojiMaxRunes {
+		return "", errStatusEmoji
+	}
+	for _, r := range value {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsControl(r) {
+			// The keycap emoji (#️⃣, 1️⃣) start with an ASCII digit, # or *.
+			if (r >= '0' && r <= '9') || r == '#' || r == '*' {
+				if strings.ContainsRune(value, '⃣') {
+					continue
+				}
+			}
+			return "", errStatusEmoji
+		}
+	}
+	return value, nil
+}
+
+func cleanStatusClears(value *string, now time.Time) (*string, error) {
+	if value == nil || strings.TrimSpace(*value) == "" {
+		return nil, nil
+	}
+	at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*value))
+	if err != nil || !at.After(now) || at.Sub(now) > statusClearsMax {
+		return nil, errStatusClears
+	}
+	stamp := database.Timestamp(at)
+	return &stamp, nil
+}
+
+func (s *Server) statusChanged() {
+	s.events.publish(LiveUpdate{Type: "presence.changed", At: database.Now()})
+}
+
+// setStatus sets the caller's line. An empty line and emoji clear it; the activity is
+// left as it is.
+func (s *Server) setStatus(c *fiber.Ctx) error {
+	user := currentUser(c)
+	var body struct {
+		Text     string  `json:"text"`
+		Emoji    string  `json:"emoji"`
+		ClearsAt *string `json:"clearsAt"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid status payload")
+	}
+	text, err := cleanStatusText(body.Text)
+	if err != nil {
+		return err
+	}
+	emoji, err := cleanStatusEmoji(body.Emoji)
+	if err != nil {
+		return err
+	}
+	clearsAt, err := cleanStatusClears(body.ClearsAt, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	if text == "" && emoji == "" {
+		clearsAt = nil
+	}
+	now := database.Now()
+	if _, err := s.db.Exec(
+		`INSERT INTO user_status (user_id, text, emoji, clears_at, updated_at) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(user_id) DO UPDATE SET text = excluded.text, emoji = excluded.emoji, clears_at = excluded.clears_at, updated_at = excluded.updated_at`,
+		user.ID, text, emoji, nullableStringPtr(clearsAt), now,
+	); err != nil {
+		return err
+	}
+	return s.respondStatus(c, user.ID)
+}
+
+func (s *Server) clearStatus(c *fiber.Ctx) error {
+	user := currentUser(c)
+	if _, err := s.db.Exec(
+		`UPDATE user_status SET text = '', emoji = '', clears_at = NULL, updated_at = ? WHERE user_id = ?`,
+		database.Now(), user.ID,
+	); err != nil {
+		return err
+	}
+	return s.respondStatus(c, user.ID)
+}
+
+// setActivity is sent by the app when what it shows of the caller changes. The app
+// decides what counts (only the apps the person added) and sends nothing else.
+func (s *Server) setActivity(c *fiber.Ctx) error {
+	user := currentUser(c)
+	var body struct {
+		Kind string `json:"kind"`
+		Name string `json:"name"`
+	}
+	if err := c.BodyParser(&body); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid activity payload")
+	}
+	kind := strings.ToLower(strings.TrimSpace(body.Kind))
+	if !statusActivityKinds[kind] {
+		return errActivityKind
+	}
+	name, err := cleanStatusText(body.Name)
+	if err != nil || name == "" || utf8.RuneCountInString(name) > activityNameMaxRunes {
+		return errActivityName
+	}
+	now := database.Now()
+	if _, err := s.db.Exec(
+		`INSERT INTO user_status (user_id, activity_kind, activity_name, updated_at) VALUES (?, ?, ?, ?)
+		 ON CONFLICT(user_id) DO UPDATE SET activity_kind = excluded.activity_kind, activity_name = excluded.activity_name, updated_at = excluded.updated_at`,
+		user.ID, kind, name, now,
+	); err != nil {
+		return err
+	}
+	return s.respondStatus(c, user.ID)
+}
+
+func (s *Server) clearActivity(c *fiber.Ctx) error {
+	user := currentUser(c)
+	if err := s.clearActivityOf(user.ID); err != nil {
+		return err
+	}
+	return s.respondStatus(c, user.ID)
+}
+
+func (s *Server) clearActivityOf(userID string) error {
+	_, err := s.db.Exec(
+		`UPDATE user_status SET activity_kind = '', activity_name = '', updated_at = ? WHERE user_id = ? AND activity_name <> ''`,
+		database.Now(), userID,
+	)
+	return err
+}
+
+// clearLapsedActivities drops the activity of everyone who went offline without saying
+// goodbye (the app crashed, the computer slept), so it does not reappear from another
+// device of theirs later.
+func (s *Server) clearLapsedActivities(now time.Time) error {
+	_, err := s.db.Exec(
+		`UPDATE user_status SET activity_kind = '', activity_name = '', updated_at = ?
+		 WHERE activity_name <> ''
+		   AND user_id NOT IN (SELECT user_id FROM user_presence WHERE state <> 'offline' AND updated_at >= ?)`,
+		database.Timestamp(now), database.Timestamp(now.Add(-presenceHeartbeatTTL)),
+	)
+	return err
+}
+
+// clearExpiredStatuses empties the lines whose time has come, so they are not kept, and
+// reports whether there were any: connected clients are told, since nothing else would.
+func (s *Server) clearExpiredStatuses(now time.Time) (bool, error) {
+	result, err := s.db.Exec(
+		`UPDATE user_status SET text = '', emoji = '', clears_at = NULL, updated_at = ? WHERE clears_at IS NOT NULL AND clears_at <= ?`,
+		database.Timestamp(now), database.Timestamp(now),
+	)
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	return changed > 0, err
+}
+
+func (s *Server) respondStatus(c *fiber.Ctx, userID string) error {
+	status, err := s.ownStatus(userID)
+	if err != nil {
+		return err
+	}
+	s.statusChanged()
+	return c.JSON(fiber.Map{"status": status})
+}
+
+// setTreeShareStatus lets the caller choose whether the members of one space see their
+// status. Friends see it either way.
+func (s *Server) setTreeShareStatus(c *fiber.Ctx) error {
+	user := currentUser(c)
+	treeID := strings.TrimSpace(c.Params("id"))
+	var body struct {
+		Share *bool `json:"share"`
+	}
+	if err := c.BodyParser(&body); err != nil || body.Share == nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid share payload")
+	}
+	result, err := s.db.Exec(
+		`UPDATE tree_members SET share_status = ?, updated_at = ? WHERE tree_id = ? AND user_id = ? AND state = 'joined'`,
+		*body.Share, database.Now(), treeID, user.ID,
+	)
+	if err != nil {
+		return err
+	}
+	if changed, err := result.RowsAffected(); err != nil {
+		return err
+	} else if changed == 0 {
+		return errStatusNotShown
+	}
+	s.statusChanged()
+	return c.JSON(fiber.Map{"shareStatus": *body.Share})
+}
+
+func (s *Server) sharesStatusIn(treeID, userID string) (bool, error) {
+	var share bool
+	err := s.db.QueryRow(
+		`SELECT share_status FROM tree_members WHERE tree_id = ? AND user_id = ? AND state = 'joined'`, treeID, userID,
+	).Scan(&share)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return share, err
+}

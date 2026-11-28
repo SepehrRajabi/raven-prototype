@@ -82,9 +82,14 @@ This copy contains other people's messages. Keep it private.
 	if err != nil {
 		return err
 	}
+	status, err := s.ownStatus(user.ID)
+	if err != nil {
+		return err
+	}
 	if err := addJSON("account.json", fiber.Map{
 		"id": user.ID, "username": user.Username, "displayName": user.DisplayName, "role": user.Role,
 		"createdAt": user.CreatedAt, "preferences": user.Preferences, "chatSettings": chatSettings,
+		"status": status,
 	}); err != nil {
 		return err
 	}
@@ -99,7 +104,7 @@ This copy contains other people's messages. Keep it private.
 	}
 	// Presence is other people's business at the moment they were read, not part of a copy.
 	for i := range friends {
-		friends[i].PresenceState, friends[i].Reachability, friends[i].ActiveNestID = "", "", nil
+		friends[i].PresenceState, friends[i].Reachability, friends[i].ActiveNestID, friends[i].Status = "", "", nil, nil
 	}
 	if err := addJSON("friends.json", fiber.Map{"friends": friends, "incomingFriendRequests": incoming, "outgoingFriendRequests": outgoing}); err != nil {
 		return err
@@ -203,11 +208,13 @@ type exportTree struct {
 	Name     string  `json:"name"`
 	Role     string  `json:"role"`
 	JoinedAt *string `json:"joinedAt"`
+	// ShareStatus says whether its members see your status.
+	ShareStatus bool `json:"shareStatus"`
 }
 
 func (s *Server) exportTrees(userID string) ([]exportTree, error) {
 	rows, err := s.db.Query(
-		`SELECT t.id, t.name, tm.role, tm.joined_at FROM tree_members tm JOIN trees t ON t.id = tm.tree_id
+		`SELECT t.id, t.name, tm.role, tm.joined_at, tm.share_status FROM tree_members tm JOIN trees t ON t.id = tm.tree_id
 		 WHERE tm.user_id = ? AND tm.state = 'joined' ORDER BY t.name, t.id`, userID)
 	if err != nil {
 		return nil, err
@@ -217,7 +224,7 @@ func (s *Server) exportTrees(userID string) ([]exportTree, error) {
 	for rows.Next() {
 		var tree exportTree
 		var joinedAt sql.NullString
-		if err := rows.Scan(&tree.ID, &tree.Name, &tree.Role, &joinedAt); err != nil {
+		if err := rows.Scan(&tree.ID, &tree.Name, &tree.Role, &joinedAt, &tree.ShareStatus); err != nil {
 			return nil, err
 		}
 		tree.JoinedAt = nullStringPtr(joinedAt)

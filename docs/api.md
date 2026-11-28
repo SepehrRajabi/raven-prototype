@@ -304,6 +304,36 @@ A client that is in a Nest sends its `nestId`. The response then includes `nestA
 
 `actorId` and `actorName` are present only on updates addressed to specific users (`nest.entering`, `nest.entering.cancelled`, delivered to the people inside that Nest); they are never broadcast. The stream sends a comment line every 15 seconds while idle, and sets `X-Accel-Buffering: no`; reverse proxies must not buffer it (see `infra/homelab/nginx/mimir.conf`). A background task on the server expires stale Nest activity and broadcasts `presence.changed` when a user goes offline by missing heartbeats.
 
+## Statuses
+
+```http
+POST   /v1/status
+DELETE /v1/status
+POST   /v1/status/activity
+DELETE /v1/status/activity
+POST   /v1/trees/:id/share-status
+```
+
+A status is a line a person chooses to share: up to 80 characters on one line, and one emoji, either of which may be empty. `POST /v1/status` sets both together, with an optional `clearsAt` (RFC 3339, in the coming year) after which the line is gone. An empty `text` and `emoji` clear it, as `DELETE /v1/status` does.
+
+```json
+{ "text": "Mixing tonight", "emoji": "🎧", "clearsAt": "2026-11-28T23:59:59Z" }
+```
+
+The activity is what the desktop app shows the person as using: `kind` is `playing`, `listening`, `watching` or `using`, and `name` is up to 64 characters. The app works it out on the device from apps the person added and sends only the shown name, and only while they have sharing on and are not Invisible. Setting or clearing the activity leaves the line as it is. `/presence/goodbye`, signing out, and going offline by missing heartbeats clear the activity; the line stays.
+
+Each route answers `{ "status": … }` with the caller's own status. `GET /v1/home` carries it as `status`, with `clearsAt`; a server without statuses sends no `status`, and clients then hide the feature.
+
+Others see a status as `status` on `friends[]` in `/v1/home` and on `members[]` in `GET /v1/trees/:id` (`text`, `emoji`, `activityKind`, `activityName`, each left out when empty, without `clearsAt`). It is sent only:
+
+- while the person is online and not Invisible;
+- to their friends;
+- and to people who share a space with them where they turned sharing on.
+
+`POST /v1/trees/:id/share-status` with `{ "share": true }` turns sharing on for one space the caller belongs to, and `false` turns it off; anyone else gets `404`. Sharing starts off in every space, and leaving a space turns it off. `GET /v1/trees/:id` tells the caller their own choice as `viewer.shareStatus`. Space owners and moderators see no more than other members.
+
+The server keeps only the current status, with no history. Maintenance empties a line once its time has passed and sends `presence.changed`, as it does for every status change; the update says nothing about whose status changed or what it says. Account deletion removes the status, and the account export includes it (`account.json`) and each space's choice (`trees.json`).
+
 ## Call state
 
 ```http

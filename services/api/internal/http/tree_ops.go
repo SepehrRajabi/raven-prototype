@@ -207,7 +207,7 @@ func (s *Server) removeTreeMemberCore(treeID, userID, state string) error {
 		shown = access.textRoomsShownTo(userID, now)
 		// The role is dropped with the membership, so coming back later starts as a member.
 		if _, err := tx.Exec(
-			`UPDATE tree_members SET state = ?, role = 'member', left_at = ?, updated_at = ? WHERE tree_id = ? AND user_id = ? AND state = 'joined' AND role <> 'owner'`,
+			`UPDATE tree_members SET state = ?, role = 'member', share_status = FALSE, left_at = ?, updated_at = ? WHERE tree_id = ? AND user_id = ? AND state = 'joined' AND role <> 'owner'`,
 			state, now, now, treeID, userID,
 		); err != nil {
 			return err

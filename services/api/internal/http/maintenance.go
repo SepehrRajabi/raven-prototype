@@ -68,6 +68,14 @@ func (s *Server) runMaintenance(now time.Time) {
 	}
 	s.revalidateWorkshop("")
 	s.sweepWorkshopSessions()
+	if err := s.clearLapsedActivities(now); err != nil {
+		log.Printf("maintenance: clear lapsed activities: %v", err)
+	}
+	if cleared, err := s.clearExpiredStatuses(now); err != nil {
+		log.Printf("maintenance: clear expired statuses: %v", err)
+	} else if cleared {
+		s.statusChanged()
+	}
 	lapsed, err := s.sweepPresence(now)
 	if err != nil {
 		log.Printf("maintenance: sweep presence: %v", err)
@@ -136,6 +144,10 @@ func (s *Server) markPresenceAway(userID string) error {
 		`UPDATE user_presence SET active_nest_id = NULL, updated_at = ? WHERE user_id = ?`,
 		stale, userID,
 	); err != nil {
+		return err
+	}
+	// What they were using ends with the session; their typed line stays.
+	if err := s.clearActivityOf(userID); err != nil {
 		return err
 	}
 	s.presenceMu.Lock()

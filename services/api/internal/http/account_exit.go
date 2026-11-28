@@ -359,7 +359,7 @@ func (s *Server) deleteAccountCore(user User, erase bool) error {
 		{`DELETE FROM chat_members WHERE user_id = ? AND conversation_id IN (SELECT id FROM chat_conversations WHERE kind = 'nest')`, []any{user.ID}},
 		{`DELETE FROM chat_message_hides WHERE user_id = ?`, []any{user.ID}},
 		{`DELETE FROM chat_user_settings WHERE user_id = ?`, []any{user.ID}},
-		{`UPDATE tree_members SET state = 'left', role = 'member', left_at = ?, updated_at = ? WHERE user_id = ? AND state = 'joined'`, []any{now, now, user.ID}},
+		{`UPDATE tree_members SET state = 'left', role = 'member', share_status = FALSE, left_at = ?, updated_at = ? WHERE user_id = ? AND state = 'joined'`, []any{now, now, user.ID}},
 		{`DELETE FROM tree_join_requests WHERE user_id = ?`, []any{user.ID}},
 		{`DELETE FROM tree_access_rules WHERE subject_user_id = ?`, []any{user.ID}},
 		{`DELETE FROM nest_members WHERE user_id = ?`, []any{user.ID}},
@@ -370,6 +370,7 @@ func (s *Server) deleteAccountCore(user User, erase bool) error {
 		{`DELETE FROM knocks WHERE from_user_id = ? OR to_user_id = ?`, []any{user.ID, user.ID}},
 		{`UPDATE account_invites SET revoked_at = ? WHERE created_by_user_id = ? AND used_at IS NULL AND revoked_at IS NULL`, []any{now, user.ID}},
 		{`DELETE FROM user_presence WHERE user_id = ?`, []any{user.ID}},
+		{`DELETE FROM user_status WHERE user_id = ?`, []any{user.ID}},
 		{`DELETE FROM user_capability_overrides WHERE user_id = ?`, []any{user.ID}},
 		{`DELETE FROM auth_sessions WHERE user_id = ?`, []any{user.ID}},
 		// The personal GIF and sticker library goes, public items included. Maintenance

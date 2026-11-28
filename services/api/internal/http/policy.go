@@ -140,6 +140,8 @@ func treeRoleOutranks(actorRole, targetRole string) bool {
 type TreeViewer struct {
 	Role        string   `json:"role"`
 	Permissions []string `json:"permissions"`
+	// ShareStatus says whether this space's members see the viewer's status.
+	ShareStatus bool `json:"shareStatus"`
 }
 
 func treeViewerFor(role string) TreeViewer {
