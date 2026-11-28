@@ -8,6 +8,8 @@ use tauri::{Manager, RunEvent};
 #[cfg(not(mobile))]
 mod account_export;
 #[cfg(not(mobile))]
+mod activity;
+#[cfg(not(mobile))]
 mod theme_files;
 pub mod attachments;
 pub mod library;
@@ -135,6 +137,8 @@ pub fn run() {
             library::read_ravenpack,
             #[cfg(not(mobile))]
             account_export::save_export_file,
+            #[cfg(not(mobile))]
+            activity::activity_running_apps,
             #[cfg(not(mobile))]
             theme_files::open_theme_file,
             #[cfg(not(mobile))]

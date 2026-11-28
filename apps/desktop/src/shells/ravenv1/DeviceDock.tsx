@@ -59,7 +59,10 @@ import { focusPanelOnOpen } from "@/lib/focusHandoff";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/toast";
 import { type VideoQualityProfileId } from "@/lib/video";
-import { Activity, AlertTriangle, ArrowDown, ArrowLeftRight, ArrowUp, Check, ChevronUp, Coffee, Hand, HeadphoneOff, Headphones, Loader2, Mic, MicOff, MonitorPause, MonitorUp, PhoneOff, Settings, SignalLow, SlidersHorizontal, UserPlus, UserRound, Video, VideoOff, LogOut } from "lucide-react";
+import { Activity, AlertTriangle, ArrowDown, ArrowLeftRight, ArrowUp, Check, ChevronUp, Coffee, Hand, HeadphoneOff, Headphones, Loader2, Mic, MicOff, MonitorPause, MonitorUp, PhoneOff, Settings, SignalLow, SlidersHorizontal, Smile, UserPlus, UserRound, Video, VideoOff, LogOut } from "lucide-react";
+import { activityLine, statusClearsLine } from "@/lib/status";
+import { revealSettingsItem } from "./settingsSearch";
+import { StatusDialog } from "./StatusDialog";
 import { AccountSummary, ElapsedTime, InfoTooltip, LiveDot, PresenceDot } from "./atoms";
 import { displayNameFor, PRESENCE, presenceFromApi, SELECTABLE_PRESENCES, type RavenShellData, type RavenView } from "./state";
 import type { ChatStore } from "@/lib/chat/store";
@@ -145,6 +148,7 @@ export function DeviceDock({
   const [arranging, setArranging] = useState(false);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch>(null);
+  const [statusOpen, setStatusOpen] = useState(false);
   const confirmLeave = useConfirmLeave();
   const mediaRef = useRef(media);
   const alwaysJoinMutedRef = useRef(data.preferences.alwaysJoinMuted);
@@ -694,6 +698,15 @@ export function DeviceDock({
     }
     runSwitch(next);
   };
+  const ownLine = data.status?.text ?? "";
+  const ownActivity = activityLine(data.status);
+  const ownCaption = presence === "invisible" && (ownLine || data.status?.emoji || ownActivity)
+    ? "Hidden while you’re Invisible"
+    : ownLine || data.status?.emoji
+      ? statusClearsLine(data.status?.clearsAt, new Date()) || (ownActivity ? `And “${ownActivity}”` : "")
+      : ownActivity
+        ? `Others see “${ownActivity}”`
+        : "";
   const pendingSwitchName = pendingSwitch?.kind === "switch"
     ? pendingSwitch.account.displayName || pendingSwitch.account.username
     : "";
@@ -728,6 +741,20 @@ export function DeviceDock({
                   {value === presence ? <Check className="text-foreground" /> : null}
                 </DropdownMenuItem>
               ))}
+              {data.statusSupported ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => setStatusOpen(true)}>
+                    <span className="flex w-4 justify-center">
+                      {data.status?.emoji ? <span className="text-small leading-none">{data.status.emoji}</span> : <Smile className="h-3.5 w-3.5 text-muted-foreground" />}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{ownLine || (data.status?.emoji ? "Your status" : "Set a status…")}</span>
+                      {ownCaption ? <span className="block truncate text-caption text-muted-foreground">{ownCaption}</span> : null}
+                    </span>
+                  </DropdownMenuItem>
+                </>
+              ) : null}
               {connected && media.awaySupported ? (
                 <>
                   <DropdownMenuSeparator />
@@ -854,6 +881,19 @@ export function DeviceDock({
           </Tooltip>
         </div>
       </footer>
+
+      {data.statusSupported ? (
+        <StatusDialog
+          open={statusOpen}
+          onOpenChange={setStatusOpen}
+          data={data}
+          onChooseSpaces={() => {
+            setStatusOpen(false);
+            onNavigate({ kind: "settings", section: "status" });
+            revealSettingsItem("status", { section: `${data.labels.treePlural} that see it` });
+          }}
+        />
+      ) : null}
 
       {fullscreenHost
         ? createPortal(

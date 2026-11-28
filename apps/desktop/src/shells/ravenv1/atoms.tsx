@@ -2,10 +2,43 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Avatar } from "@/components/ui/avatar";
 import { Tooltip } from "@/components/ui/tooltip";
 import { accountCaption, type SavedAccount } from "@/lib/accounts";
-import { api } from "@/lib/api";
+import { api, type PersonStatus } from "@/lib/api";
+import { activityLine, statusLine } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { Info } from "lucide-react";
 import { PRESENCE, type Presence } from "./state";
+
+/**
+ * Someone's shared status. `inline` is one truncated line for rows and headers: the
+ * emoji and what they typed, or else what they are using. Otherwise the typed line and
+ * the activity each get a line. Nothing renders when there is no status.
+ */
+export function StatusText({ status, inline = false, className }: { status?: PersonStatus | null; inline?: boolean; className?: string }) {
+  if (!status) return null;
+  const typed = status.text?.trim() ?? "";
+  const activity = activityLine(status);
+  if (!typed && !status.emoji && !activity) return null;
+  if (inline) {
+    const line = statusLine(status);
+    return (
+      <span className={cn("min-w-0 truncate", className)} title={[status.emoji, typed, typed && activity ? `· ${activity}` : ""].filter(Boolean).join(" ")}>
+        {status.emoji ? <span>{status.emoji} </span> : null}
+        <bdi>{line}</bdi>
+      </span>
+    );
+  }
+  return (
+    <div className={cn("min-w-0 space-y-0.5", className)}>
+      {typed || status.emoji ? (
+        <p className="text-body">
+          {status.emoji ? <span className="mr-1.5">{status.emoji}</span> : null}
+          <bdi>{typed}</bdi>
+        </p>
+      ) : null}
+      {activity ? <p className="text-small text-muted-foreground"><bdi>{activity}</bdi></p> : null}
+    </div>
+  );
+}
 
 /** The raised content surface. The window canvas shows around it. */
 export function Island({ className, children, style }: { className?: string; children: ReactNode; style?: CSSProperties }) {

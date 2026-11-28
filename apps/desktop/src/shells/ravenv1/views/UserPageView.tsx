@@ -10,7 +10,7 @@ import { failureText } from "@/lib/chat/errors";
 import type { ChatStore } from "@/lib/chat/store";
 import { treeCan } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
-import { GroupedList, LiveDot, PresenceDot, SectionLabel } from "../atoms";
+import { GroupedList, LiveDot, PresenceDot, SectionLabel, StatusText } from "../atoms";
 import { personStatus } from "../people";
 import { profileActions, type ProfileAction } from "../profile";
 import { PRESENCE, type RavenShellData, type RavenView, type ShellPerson } from "../state";
@@ -210,6 +210,8 @@ export function UserPageView({
           </>
         }
       />
+
+      <StatusText status={person.status} className="mt-4" />
 
       {incoming && !isSelf ? (
         <p role="status" className="mt-6 text-body">

@@ -28,6 +28,8 @@ import type {
   UserReachability,
   KnockReply,
   NestDoor,
+  OwnStatus,
+  PersonStatus,
 } from "@/lib/api";
 
 export type Presence = "open" | "around" | "focused" | "dnd" | "invisible" | "offline";
@@ -73,6 +75,8 @@ export interface ShellPerson {
    * only through a friend request). `presence` is then a placeholder and must not be shown.
    */
   presenceUnknown?: boolean;
+  /** The status they share with you. Absent when they share none, or are offline or Invisible. */
+  status?: PersonStatus;
   treeIds: string[];
   activeNestIds: string[];
   relationship: "friend" | "context";
@@ -116,6 +120,9 @@ export interface RavenShellData {
   savedAccounts: SavedAccount[];
   home: HomeState | null;
   presence: UserPresence | null;
+  /** Your own status. Null on servers that do not have statuses (`statusSupported`). */
+  status: OwnStatus | null;
+  statusSupported: boolean;
   trees: Tree[];
   treeDetails: Record<string, TreeDetails>;
   nestDetails: Record<string, NestDetails>;
@@ -187,6 +194,11 @@ export interface RavenShellData {
   cancelFriendRequest: (requestId: string) => Promise<void>;
   removeFriend: (userId: string) => Promise<void>;
   setPresence: (presence: SelectablePresence) => Promise<void>;
+  /** Set the line you share. An empty text and emoji clear it. */
+  setStatus: (status: { text: string; emoji: string; clearsAt: string | null }) => Promise<void>;
+  clearStatus: () => Promise<void>;
+  /** Whether one space's members see your status. Friends see it either way. */
+  setTreeShareStatus: (treeId: string, share: boolean) => Promise<void>;
   joinNest: (nestId: string) => Promise<"joined" | "waiting">;
   knockUser: (userId: string) => Promise<void>;
   dismissKnock: (knockId: string) => Promise<void>;
@@ -250,7 +262,7 @@ export function presenceFromApi(presence?: Pick<UserPresence, "state" | "reachab
 }
 
 /** You, shaped like anyone else, for your own profile page. `people` never holds you. */
-export function selfPerson(data: Pick<RavenShellData, "user" | "presence" | "trees">): ShellPerson | undefined {
+export function selfPerson(data: Pick<RavenShellData, "user" | "presence" | "trees"> & Partial<Pick<RavenShellData, "status">>): ShellPerson | undefined {
   const user = data.user;
   if (!user) return undefined;
   return {
@@ -258,6 +270,7 @@ export function selfPerson(data: Pick<RavenShellData, "user" | "presence" | "tre
     name: displayNameFor(user),
     username: user.username || undefined,
     presence: presenceFromApi(data.presence),
+    status: data.status ?? undefined,
     treeIds: data.trees.map((tree) => tree.id),
     activeNestIds: [],
     relationship: "context",

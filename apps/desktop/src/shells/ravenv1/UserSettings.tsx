@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { PasswordChangeForm } from "./PasswordChangeForm";
 import { InvitationsSettings } from "./InvitationsSettings";
 import { YourDataSettings } from "./YourDataSettings";
+import { StatusSettings } from "./StatusSettings";
 import { WorkshopSettings } from "./WorkshopSettings";
 import { capabilitiesOf } from "@/lib/permissions";
-import { Bell, Check, Sticker as StickerIcon, Download, Info, Keyboard, MessageSquare, MonitorUp, Palette, PanelBottom, RefreshCw, Server as ServerIcon, ShieldCheck, Ticket, User as UserIcon, Video, Wrench } from "lucide-react";
+import { Bell, Check, Smile, Sticker as StickerIcon, Download, Info, Keyboard, MessageSquare, MonitorUp, Palette, PanelBottom, RefreshCw, Server as ServerIcon, ShieldCheck, Ticket, User as UserIcon, Video, Wrench } from "lucide-react";
 import { ChatSettingsPage } from "@/components/chat/ChatSettings";
 import { LibrarySettingsPage } from "@/components/library/LibrarySettings";
 import type { ChatStore } from "@/lib/chat/store";
@@ -58,6 +59,7 @@ export type { UserSettingsSection } from "./settingsSearch";
 
 const ICONS: Record<UserSettingsSection, ReactNode> = {
   profile: <UserIcon />,
+  status: <Smile />,
   messages: <MessageSquare />,
   library: <StickerIcon />,
   sessions: <ShieldCheck />,
@@ -78,7 +80,7 @@ const ICONS: Record<UserSettingsSection, ReactNode> = {
 const category = (id: UserSettingsSection) => ({ id, label: SETTINGS_PAGE_LABELS[id], icon: ICONS[id] });
 
 const GROUPS: SettingsCategoryGroup[] = [
-  { label: "You", categories: (["profile", "messages", "library", "sessions", "data", "invitations"] as const).map(category) },
+  { label: "You", categories: (["profile", "status", "messages", "library", "sessions", "data", "invitations"] as const).map(category) },
   { label: "App", categories: (["appearance", "audio-video", "hotkeys", "voice-overlay", "tray", "notifications"] as const).map(category) },
   { label: "System", categories: (["server", "workshop", "updates", "about"] as const).map(category) },
 ];
@@ -174,6 +176,8 @@ function UserSettingsPage({
   switch (section) {
     case "profile":
       return <ProfileSettings data={data} />;
+    case "status":
+      return <StatusSettings data={data} />;
     case "messages":
       return <ChatSettingsPage chat={chat} labels={data.labels} />;
     case "library":

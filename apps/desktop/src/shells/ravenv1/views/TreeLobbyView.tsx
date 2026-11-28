@@ -26,6 +26,7 @@ import { pinnedEvents, upcomingEvents } from "@/lib/events";
 import { useNow } from "../useNow";
 import { TreeNestsSection } from "./TreeNestsSection";
 import { usePendingActions } from "../usePendingActions";
+import { statusCaption } from "@/lib/status";
 
 /** A tree's lobby answers: what is alive in this group right now? */
 export function TreeLobbyView({
@@ -449,6 +450,8 @@ function MemberRow({
   const presence = presenceFromApi({ state: member.presenceState, reachability: member.reachability });
   const away = presence === "offline" || presence === "invisible";
   const status = away ? null : nestName ? `In ${nestName}` : presence === "around" ? null : PRESENCE[presence].label;
+  // Sent only when they share it with you, and never while they are away.
+  const shared = away ? "" : statusCaption(member.status);
   const tags = isSelf
     ? `You · ${TREE_ROLE_LABEL[member.role]}`
     : member.role !== "member" ? TREE_ROLE_LABEL[member.role] : "";
@@ -461,7 +464,7 @@ function MemberRow({
       <PersonAvatar id={member.userId} name={displayNameFor(member)} presence={presence} className={cn("h-7 w-7", away && "opacity-60")} />
       <span className="min-w-0 flex-1">
         <span className={cn("block truncate text-small", away ? "text-muted-foreground" : "text-foreground")}>{displayNameFor(member)}</span>
-        {status || tags ? <span className="block truncate text-caption text-muted-foreground">{[status, tags].filter(Boolean).join(" · ")}</span> : null}
+        {status || shared || tags ? <span className="block truncate text-caption text-muted-foreground">{[status, shared, tags].filter(Boolean).join(" · ")}</span> : null}
       </span>
     </button>
   );

@@ -31,6 +31,7 @@ import type { ChatStore } from "@/lib/chat/store";
 import type { ChatAttachment, ChatMember, ChatMessage, ChatPollDraft, ConversationState, PreparedAttachment } from "@/lib/chat/types";
 import { EmptyState, PersonAvatar } from "../atoms";
 import { personNestAction, personStatus } from "../people";
+import { statusCaption } from "@/lib/status";
 import { displayNameFor, PRESENCE, type RavenShellData, type RavenView, type ShellPerson } from "../state";
 import type { NestEntryController } from "../useNestEntry";
 import { useProfileKnock } from "../useProfileKnock";
@@ -395,7 +396,9 @@ function OpenConversation({
 
   // Their presence and status, as in the sidebar. "Around" needs no words there, but here
   // the line would otherwise be empty, so it is said.
-  const status = peer && !peer.presenceUnknown ? personStatus(peer, data) ?? PRESENCE[peer.presence].label : null;
+  const status = peer && !peer.presenceUnknown
+    ? [personStatus(peer, data) ?? PRESENCE[peer.presence].label, statusCaption(peer.status)].filter(Boolean).join(" · ")
+    : null;
   const subtitle: ReactNode = connection === "offline"
     ? <span className="text-warning">Reconnecting… Messages you send will go when Raven is back online.</span>
     : summary.kind === "dm"

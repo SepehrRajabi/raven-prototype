@@ -16,6 +16,7 @@ import { defaultPreferences, displayNameFor, labelsForPreference, presenceFromAp
 import { ApiError, type KnockReply, type NestDoor, type ProfileKnockState } from "@/lib/api";
 import { toast } from "@/components/ui/toast";
 import { answerToast, answerUntil, knockAnswers, newKnockAnswers } from "./knockReplies";
+import { useActivitySharing } from "./useActivitySharing";
 
 /**
  * How long an entry notice is kept if it is neither cancelled nor replaced. The toast
@@ -925,6 +926,40 @@ export function useRavenShellData(): RavenShellData {
       }),
     [home?.presence.activeNestId, runMutation],
   );
+  const setStatus = useCallback(
+    (status: { text: string; emoji: string; clearsAt: string | null }) =>
+      runMutation(async () => {
+        await api.setStatus(status);
+      }),
+    [runMutation],
+  );
+  const clearStatus = useCallback(
+    () =>
+      runMutation(async () => {
+        await api.clearStatus();
+      }),
+    [runMutation],
+  );
+  const setTreeShareStatus = useCallback(
+    (treeId: string, share: boolean) =>
+      runMutation(async () => {
+        await api.setTreeShareStatus(treeId, share);
+      }),
+    [runMutation],
+  );
+  const statusSupported = Boolean(home?.status);
+  useActivitySharing(home?.user.id, statusSupported && home?.presence.state !== "invisible");
+
+  // Your own line clears at its time: fetch again then, so it goes from your dock too.
+  const statusClearsAt = home?.status?.clearsAt;
+  useEffect(() => {
+    if (!statusClearsAt) return;
+    const delay = Date.parse(statusClearsAt) - Date.now() + 1000;
+    if (!Number.isFinite(delay) || delay > 24 * 60 * 60_000) return;
+    const timer = window.setTimeout(() => void refresh().catch(() => undefined), Math.max(delay, 0));
+    return () => window.clearTimeout(timer);
+  }, [refresh, statusClearsAt]);
+
   const updatePreferences = useCallback(
     (patch: Parameters<typeof api.updatePreferences>[0]) =>
       runMutation(async () => {
@@ -956,6 +991,8 @@ export function useRavenShellData(): RavenShellData {
     savedAccounts,
     home,
     presence: home?.presence ?? null,
+    status: home?.status ?? null,
+    statusSupported,
     trees,
     treeDetails,
     nestDetails,
@@ -1019,6 +1056,9 @@ export function useRavenShellData(): RavenShellData {
     cancelFriendRequest,
     removeFriend,
     setPresence,
+    setStatus,
+    clearStatus,
+    setTreeShareStatus,
     joinNest,
     knockUser,
     dismissKnock,
@@ -1060,6 +1100,7 @@ export function derivePeople(home: HomeState | null, treeDetails: Record<string,
     person.relationship = "friend";
     located.add(person.id);
     person.presence = presenceFromApi({ state: friend.presenceState, reachability: friend.reachability });
+    if (friend.status) person.status = friend.status;
     if (friend.activeNestId && !person.activeNestIds.includes(friend.activeNestId)) person.activeNestIds.push(friend.activeNestId);
   }
 
@@ -1072,6 +1113,8 @@ export function derivePeople(home: HomeState | null, treeDetails: Record<string,
       if (person.relationship !== "friend") {
         person.presence = presenceFromApi({ state: member.presenceState, reachability: member.reachability });
       }
+      // The server sends the same status in every space it sends it in at all.
+      if (!person.status && member.status) person.status = member.status;
       if (!person.treeIds.includes(details.tree.id)) person.treeIds.push(details.tree.id);
     }
   }

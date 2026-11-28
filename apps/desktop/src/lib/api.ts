@@ -349,6 +349,27 @@ export interface TreeMember {
   presenceState: UserPresenceState;
   reachability: UserReachability;
   activeNestId?: string | null;
+  /** The line they share, when they share it with you. */
+  status?: PersonStatus;
+}
+
+/** What someone is shown as using: an app they chose to share, never one Raven guessed. */
+export type ActivityKind = "playing" | "listening" | "watching" | "using";
+
+/**
+ * A status as someone else sees it. The server sends it only to the person's friends and
+ * to members of the spaces they chose, and never while they are offline or Invisible.
+ */
+export interface PersonStatus {
+  text?: string;
+  emoji?: string;
+  activityKind?: ActivityKind;
+  activityName?: string;
+}
+
+/** Your own status, with when its line clears. */
+export interface OwnStatus extends PersonStatus {
+  clearsAt?: string;
 }
 
 export interface TreeJoinRequest {
@@ -409,6 +430,8 @@ export interface Friend {
   presenceState: UserPresenceState;
   reachability: UserReachability;
   activeNestId?: string | null;
+  /** The line they share. Friends always see it while they are online. */
+  status?: PersonStatus;
 }
 
 export interface FriendRequest {
@@ -522,7 +545,8 @@ export interface TreeDetails {
   /** Scheduled events that are not over, pinned first. Absent from older servers. */
   events?: TreeEvent[];
   /** The asker's role here and what it allows, decided by the server. */
-  viewer?: { role: TreeRole; permissions: string[] };
+  /** `shareStatus`: whether this space's members see your status. Absent from older servers. */
+  viewer?: { role: TreeRole; permissions: string[]; shareStatus?: boolean };
   /** The space's sticker settings. Absent from servers without GIFs and stickers. */
   library?: { savedStickersPublishable: boolean };
 }
@@ -530,6 +554,8 @@ export interface TreeDetails {
 export interface HomeState {
   user: User;
   presence: UserPresence;
+  /** Your own status. Absent from servers that do not have statuses. */
+  status?: OwnStatus;
   trees: Tree[];
   activeNests: LauncherNest[];
   temporaryNests: LauncherNest[];
@@ -1551,6 +1577,31 @@ export class ApiClient {
   /** Go offline for everyone right away (the app is closing or signing out). */
   presenceGoodbye() {
     return this.request<void>("/v1/presence/goodbye", { method: "POST", keepalive: true });
+  }
+
+  /** Set the line you share. An empty text and emoji clear it; the activity stays. */
+  setStatus(status: { text: string; emoji: string; clearsAt?: string | null }) {
+    return this.request<{ status: OwnStatus }>("/v1/status", { method: "POST", body: JSON.stringify(status) });
+  }
+
+  clearStatus() {
+    return this.request<{ status: OwnStatus }>("/v1/status", { method: "DELETE" });
+  }
+
+  setActivity(kind: ActivityKind, name: string) {
+    return this.request<{ status: OwnStatus }>("/v1/status/activity", { method: "POST", body: JSON.stringify({ kind, name }) });
+  }
+
+  clearActivity() {
+    return this.request<{ status: OwnStatus }>("/v1/status/activity", { method: "DELETE" });
+  }
+
+  /** Whether the members of one space see your status. Friends see it either way. */
+  setTreeShareStatus(treeId: string, share: boolean) {
+    return this.request<{ shareStatus: boolean }>(`/v1/trees/${encodeURIComponent(treeId)}/share-status`, {
+      method: "POST",
+      body: JSON.stringify({ share }),
+    });
   }
 
   createKnock(payload: { toUserId?: string; username?: string; nestId?: string; message?: string }) {

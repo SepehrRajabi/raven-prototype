@@ -12,6 +12,7 @@ import type { UILabelCopy } from "./state";
 
 export type UserSettingsSection =
   | "profile"
+  | "status"
   | "messages"
   | "library"
   | "sessions"
@@ -30,6 +31,7 @@ export type UserSettingsSection =
 
 export const SETTINGS_PAGE_LABELS: Record<UserSettingsSection, string> = {
   profile: "Profile",
+  status: "Status",
   messages: "Messages",
   library: "GIFs and stickers",
   sessions: "Password and devices",
@@ -102,6 +104,19 @@ function pages({ labels, mac }: SettingsSearchContext): PageSpec[] {
         { title: "Picture and name", keywords: ["avatar", "photo", "image", "profile picture"], items: [{ title: "Display name", keywords: ["nickname", "rename", "name"] }] },
         { title: "Account", items: [{ title: "Username", keywords: ["handle", "login"] }] },
         { title: "Sign out", items: [{ title: "Sign out of Raven on this device", keywords: ["log out", "logout", "sign off"] }] },
+      ],
+    },
+    {
+      page: "status",
+      keywords: ["custom status", "what i'm doing", "activity", "playing", "presence", "mood"],
+      sections: [
+        { title: "Your status", keywords: ["set status", "clear status", "emoji"] },
+        { title: `${labels.treePlural} that see it`, keywords: ["share status", "who sees", "privacy", "visibility"] },
+        {
+          title: "What you’re using",
+          keywords: ["activity", "game", "playing", "listening", "apps", "rich presence"],
+          items: ["Share what you’re using"],
+        },
       ],
     },
     {
