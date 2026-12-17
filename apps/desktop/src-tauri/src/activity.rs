@@ -2,15 +2,19 @@
 //!
 //! The page asks only while the person has activity sharing on, or while they are picking
 //! apps to add. It matches the list against the apps they added and sends the server the
-//! name of one of those, or nothing. The list itself never leaves the device. Only app
-//! names and identifiers are read: never window titles, documents or anything inside an
-//! app.
+//! name of one of those, or nothing. The list itself never leaves the device. Window
+//! titles and what is inside an app are never read. On Linux the command each program was
+//! started with is compared with the app menu, and not kept (`activity/linux.rs`).
+
+// Its tests run on any Unix, against a pretend /proc.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod linux;
 
 #[derive(serde::Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RunningApp {
-    /// Stable across launches: the bundle identifier on macOS, the program's file name
-    /// elsewhere.
+    /// Stable across launches: the bundle identifier on macOS, the program's file name on
+    /// Windows, the menu entry's name on Linux.
     id: String,
     /// What the system calls it.
     name: String,
@@ -33,14 +37,15 @@ fn tidy(apps: Result<Vec<RunningApp>, String>) -> Result<Vec<RunningApp>, String
             (!id.is_empty() && !name.is_empty() && !is_raven(&id)).then_some(RunningApp { id, name })
         })
         .collect();
+    let mut seen = std::collections::HashSet::new();
+    apps.retain(|app| seen.insert(app.id.clone()));
     apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.id.cmp(&b.id)));
-    apps.dedup_by(|a, b| a.id == b.id);
     Ok(apps)
 }
 
 fn is_raven(id: &str) -> bool {
     let id = id.to_ascii_lowercase();
-    id == "app.raven.desktop" || id == "raven-desktop" || id == "raven-desktop.exe" || id == "raven.exe"
+    id == "app.raven.desktop" || id == "raven" || id == "raven-desktop" || id == "raven-desktop.exe" || id == "raven.exe"
 }
 
 #[cfg(target_os = "macos")]
@@ -51,18 +56,21 @@ mod platform {
     /// Apps with a Dock icon. NSWorkspace needs no permission and is safe off the main
     /// thread.
     pub fn running_apps() -> Result<Vec<RunningApp>, String> {
-        let apps = NSWorkspace::sharedWorkspace().runningApplications();
-        let mut out = Vec::new();
-        for app in apps.iter() {
-            if app.isTerminated() || app.activationPolicy() != NSApplicationActivationPolicy::Regular {
-                continue;
+        // The worker thread has no pool of its own, and this runs every 15 seconds.
+        objc2::rc::autoreleasepool(|_| {
+            let apps = NSWorkspace::sharedWorkspace().runningApplications();
+            let mut out = Vec::new();
+            for app in apps.iter() {
+                if app.isTerminated() || app.activationPolicy() != NSApplicationActivationPolicy::Regular {
+                    continue;
+                }
+                let (Some(id), Some(name)) = (app.bundleIdentifier(), app.localizedName()) else {
+                    continue;
+                };
+                out.push(RunningApp { id: id.to_string(), name: name.to_string() });
             }
-            let (Some(id), Some(name)) = (app.bundleIdentifier(), app.localizedName()) else {
-                continue;
-            };
-            out.push(RunningApp { id: id.to_string(), name: name.to_string() });
-        }
-        Ok(out)
+            Ok(out)
+        })
     }
 }
 
@@ -75,18 +83,25 @@ mod platform {
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindow, GetWindowThreadProcessId, IsWindowVisible, GW_OWNER,
+        EnumChildWindows, EnumWindows, GetClassNameW, GetWindow, GetWindowThreadProcessId, IsWindowVisible, GW_OWNER,
     };
 
     /// Programs that have a visible top-level window, like the apps on the taskbar.
+    ///
+    /// A Store app's window belongs to the system's frame host, with the app's own window
+    /// inside it while it is open. Minimised or suspended, the app's window is outside the
+    /// frame and hidden in a way `IsWindowVisible` does not see, so it does not count.
     pub fn running_apps() -> Result<Vec<RunningApp>, String> {
         let mut pids: Vec<u32> = Vec::new();
         unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
             let pids = &mut *(data.0 as *mut Vec<u32>);
             let owned = GetWindow(hwnd, GW_OWNER).map(|owner| !owner.is_invalid()).unwrap_or(false);
             if IsWindowVisible(hwnd).as_bool() && !owned {
-                let mut pid = 0u32;
-                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                let pid = match class_name(hwnd).as_str() {
+                    "Windows.UI.Core.CoreWindow" => 0,
+                    "ApplicationFrameWindow" => framed_pid(hwnd),
+                    _ => window_pid(hwnd),
+                };
                 if pid != 0 && !pids.contains(&pid) {
                     pids.push(pid);
                 }
@@ -108,6 +123,39 @@ mod platform {
             out.push(RunningApp { id: file.to_ascii_lowercase(), name });
         }
         Ok(out)
+    }
+
+    unsafe fn window_pid(hwnd: HWND) -> u32 {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        pid
+    }
+
+    unsafe fn class_name(hwnd: HWND) -> String {
+        let mut buffer = [0u16; 64];
+        let len = GetClassNameW(hwnd, &mut buffer).max(0) as usize;
+        String::from_utf16_lossy(&buffer[..len])
+    }
+
+    /// The process of the app inside a Store app's frame, or 0 when the frame is empty.
+    unsafe fn framed_pid(frame: HWND) -> u32 {
+        struct Search {
+            host: u32,
+            found: u32,
+        }
+        unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> BOOL {
+            let search = &mut *(data.0 as *mut Search);
+            let pid = window_pid(hwnd);
+            if pid != 0 && pid != search.host {
+                search.found = pid;
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+        let mut search = Search { host: window_pid(frame), found: 0 };
+        // Its result says nothing: stopping early looks like a failure.
+        let _ = EnumChildWindows(frame, Some(visit), LPARAM(&mut search as *mut Search as isize));
+        search.found
     }
 
     fn image_path(pid: u32) -> Option<String> {
@@ -133,48 +181,11 @@ mod platform {
 
 #[cfg(target_os = "linux")]
 mod platform {
-    use super::RunningApp;
-    use std::fs;
-    use std::os::unix::fs::MetadataExt;
+    use super::{linux, RunningApp};
 
-    /// The person's own programs that run in their desktop session (they have a display
-    /// in their environment), named as the kernel names them.
     pub fn running_apps() -> Result<Vec<RunningApp>, String> {
         let uid = unsafe { libc::getuid() };
-        let entries = fs::read_dir("/proc").map_err(|err| format!("Couldn't list open apps: {err}"))?;
-        let mut out = Vec::new();
-        for entry in entries.flatten() {
-            let is_process = entry.file_name().to_str().is_some_and(|pid| pid.bytes().all(|b| b.is_ascii_digit()));
-            if !is_process {
-                continue;
-            }
-            let dir = entry.path();
-            if fs::metadata(&dir).map(|meta| meta.uid() != uid).unwrap_or(true) {
-                continue;
-            }
-            let Ok(environ) = fs::read(dir.join("environ")) else { continue };
-            let graphical = environ
-                .split(|b| *b == 0)
-                .any(|var| var.starts_with(b"DISPLAY=") || var.starts_with(b"WAYLAND_DISPLAY="));
-            if !graphical {
-                continue;
-            }
-            let Ok(comm) = fs::read_to_string(dir.join("comm")) else { continue };
-            let comm = comm.trim().to_string();
-            if comm.is_empty() || is_session_helper(&comm) {
-                continue;
-            }
-            out.push(RunningApp { id: comm.clone(), name: comm });
-        }
-        Ok(out)
-    }
-
-    /// Shells and session plumbing that run in every desktop session.
-    fn is_session_helper(comm: &str) -> bool {
-        matches!(comm, "bash" | "zsh" | "fish" | "sh" | "dbus-daemon" | "dbus-launch" | "systemd" | "pipewire" | "wireplumber" | "pipewire-pulse" | "gnome-shell" | "plasmashell" | "kwin_wayland" | "kwin_x11" | "Xwayland" | "at-spi-bus-laun" | "at-spi2-registr" | "xdg-desktop-por" | "xdg-document-po" | "xdg-permission-" | "gvfsd" | "ibus-daemon" | "sleep" | "ssh-agent" | "gpg-agent")
-            || comm.starts_with("gvfs")
-            || comm.starts_with("gsd-")
-            || comm.starts_with("evolution-")
+        linux::running_apps(std::path::Path::new("/proc"), uid, &linux::entry_dirs(|name| std::env::var_os(name)))
     }
 }
 
@@ -202,6 +213,8 @@ mod tests {
             app("app.raven.desktop", "Raven"),
             app("com.apple.Music", "Music"),
             app("org.blender", "Blender"),
+            // The same app again under another name that sorts elsewhere.
+            app("com.apple.Music", "A player"),
             app(" ", "Nameless"),
             app("x", "  "),
             app("chess", "chess"),

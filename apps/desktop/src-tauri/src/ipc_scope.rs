@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn only_the_main_window_reaches_capture_and_workshop() {
-        for command in ["video_start_camera", "video_start_display_share", "workshop_publish", "library_stage"] {
+        for command in ["video_start_camera", "video_start_display_share", "workshop_publish", "library_stage", "activity_running_apps"] {
             assert!(allowed(command, "main"));
             assert!(!allowed(command, "voice-overlay"));
             assert!(!allowed(command, "pip-camera-x"));
