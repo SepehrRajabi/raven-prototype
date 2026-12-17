@@ -149,7 +149,8 @@ Message. No history, no "last seen", no statistics.
 
 A shared status is never drawn for someone offline or Invisible: the server does not send
 it then. In one-line places (Home, member list, a direct message's header) it follows
-their presence words as "🎧 Mixing tonight", or "Playing Chess" when they typed nothing. A
+their presence words as "🎧 Mixing tonight", or "Playing Chess" when they typed nothing
+(`PresenceLine`). Someone's role stands apart from it, at the end of the row. A
 sidebar row has room for one phrase, so it shows the status only when there are no presence
 words. Settings › Status chooses the spaces that see yours and the apps that may be
 shown as what you are using; that list stays on the device (`lib/status.ts`).

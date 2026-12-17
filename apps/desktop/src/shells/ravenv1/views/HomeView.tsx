@@ -6,13 +6,12 @@ import { toast } from "@/components/ui/toast";
 import { ConversationRow, UnreadDot } from "@/components/chat/ConversationRow";
 import type { ChatStore } from "@/lib/chat/store";
 import { useProfileKnock } from "../useProfileKnock";
-import { EmptyState, GroupedList, NestGlyph, PersonAvatar, SectionLabel } from "../atoms";
+import { EmptyState, GroupedList, NestGlyph, PersonAvatar, PresenceLine, SectionLabel } from "../atoms";
 import { PendingList } from "../Inbox";
 import { unreadConversations } from "../home";
 import { readLastVisited } from "../lastVisited";
 import { mentionNames } from "../mentionNames";
 import { personStatus, reachRank } from "../people";
-import { statusCaption } from "@/lib/status";
 import { PRESENCE, type RavenShellData, type RavenView, type ShellPerson } from "../state";
 import { focusGlobalSearch } from "../searchFocus";
 import { usePendingActions } from "../usePendingActions";
@@ -259,7 +258,7 @@ export function ReachableRow({ person, data, onNavigate }: { person: ShellPerson
         <span className="min-w-0">
           <span className="block truncate text-small font-medium">{person.name}</span>
           <span className="block truncate text-caption text-muted-foreground">
-            {[personStatus(person, data) ?? PRESENCE[person.presence].label, statusCaption(person.status)].filter(Boolean).join(" · ")}
+            <PresenceLine words={personStatus(person, data) ?? PRESENCE[person.presence].label} status={person.status} />
           </span>
         </span>
       </button>

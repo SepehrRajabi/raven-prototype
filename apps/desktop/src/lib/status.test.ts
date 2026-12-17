@@ -10,6 +10,7 @@ import {
   statusCaption,
   statusClearsAt,
   statusClearsLine,
+  statusHasCleared,
   statusLine,
   writeActivitySettings,
   type ActivityApp,
@@ -98,6 +99,7 @@ describe("status lines", () => {
   test("say who sees it, in the person's own words", () => {
     const nouns = { treeSingular: "Space", treePlural: "Spaces" };
     expect(statusAudience(0, nouns)).toBe("Your friends see it while you’re online. No spaces see it.");
+    expect(statusAudience(null, nouns)).toBe("Your friends see it while you’re online. Your spaces haven’t all loaded, so some of them may see it too.");
     expect(statusAudience(1, nouns)).toBe("Your friends see it while you’re online, and so do the members of 1 space.");
     expect(statusAudience(3, { treeSingular: "Tree", treePlural: "Trees" })).toBe("Your friends see it while you’re online, and so do the members of 3 trees.");
   });
@@ -125,4 +127,13 @@ describe("when a status clears", () => {
     expect(statusClearsLine(new Date(2026, 10, 29, 9, 0).toISOString(), now)).toMatch(/^Clears tomorrow at /);
     expect(statusClearsLine(new Date(2026, 11, 5, 9, 0).toISOString(), now)).toMatch(/^Clears .+ at /);
   });
+});
+
+test("a clearing time that has come is gone, and no time never comes", () => {
+  const now = new Date("2026-11-28T18:01:00Z");
+  expect(statusHasCleared("2026-11-28T18:00:00Z", now)).toBe(true);
+  expect(statusHasCleared("2026-11-28T18:01:00Z", now)).toBe(true);
+  expect(statusHasCleared("2026-11-28T18:02:00Z", now)).toBe(false);
+  expect(statusHasCleared("not a time", now)).toBe(true);
+  expect(statusHasCleared(null, now)).toBe(false);
 });

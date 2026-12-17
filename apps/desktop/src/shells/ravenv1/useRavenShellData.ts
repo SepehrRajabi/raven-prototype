@@ -1112,9 +1112,10 @@ export function derivePeople(home: HomeState | null, treeDetails: Record<string,
       located.add(person.id);
       if (person.relationship !== "friend") {
         person.presence = presenceFromApi({ state: member.presenceState, reachability: member.reachability });
+        // The server sends the same status in every space it sends it in at all. A friend's
+        // comes with the friends list, which is newer than a space's details.
+        if (!person.status && member.status) person.status = member.status;
       }
-      // The server sends the same status in every space it sends it in at all.
-      if (!person.status && member.status) person.status = member.status;
       if (!person.treeIds.includes(details.tree.id)) person.treeIds.push(details.tree.id);
     }
   }

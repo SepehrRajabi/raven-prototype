@@ -33,6 +33,7 @@ export function StatusSettings({ data }: { data: RavenShellData }) {
   const tree = data.labels.treeSingular.toLowerCase();
   const status = data.status;
   const line = [status?.emoji, status?.text].filter(Boolean).join(" ");
+  const showing = data.presence?.state === "invisible" ? "" : activityLine(status);
 
   if (!data.statusSupported) {
     return (
@@ -50,7 +51,7 @@ export function StatusSettings({ data }: { data: RavenShellData }) {
       <SettingsSection title="Your status">
         <SettingsRow
           label={line || "No status"}
-          description={line ? statusClearsLine(status?.clearsAt, new Date()) || "Stays until you clear it" : "Friends see nothing but how you appear."}
+          description={line ? statusClearsLine(status?.clearsAt, new Date()) || "Stays until you clear it" : showing ? `Friends see “${showing}”, from what you’re using.` : "Friends see nothing but how you appear."}
           control={
             <div className="flex gap-2">
               {line ? (
@@ -68,7 +69,7 @@ export function StatusSettings({ data }: { data: RavenShellData }) {
 
       <SettingsSection
         title={`${trees} that see it`}
-        description={`Your friends see your status in every ${tree}. Other members of a ${tree} see it only when you turn it on for that ${tree}. Each one starts off.`}
+        description={`Your friends see your status in every ${tree}. Other members of a ${tree} see it only when you turn it on for that ${tree}: your line, and what you’re using if you share that. Each one starts off.`}
       >
         {data.trees.length === 0 ? (
           <SettingsHint>You aren’t in any {trees.toLowerCase()} yet.</SettingsHint>
@@ -80,6 +81,7 @@ export function StatusSettings({ data }: { data: RavenShellData }) {
                 <SettingsToggleRow
                   key={item.id}
                   label={item.name}
+                  description={viewer ? undefined : "This hasn’t loaded, so your choice can’t be shown."}
                   checked={Boolean(viewer?.shareStatus)}
                   disabled={!viewer}
                   onChange={(share) => void data.setTreeShareStatus(item.id, share).catch(() => undefined)}
@@ -90,7 +92,7 @@ export function StatusSettings({ data }: { data: RavenShellData }) {
         )}
       </SettingsSection>
 
-      <ActivitySection userId={data.user?.id ?? null} shown={status ?? null} invisible={data.presence?.state === "invisible"} />
+      <ActivitySection userId={data.user?.id ?? null} shown={status ?? null} invisible={data.presence?.state === "invisible"} trees={trees.toLowerCase()} />
 
       <StatusDialog
         open={editing}
@@ -132,7 +134,17 @@ function useLasting(value: boolean) {
   return value && lasting;
 }
 
-function ActivitySection({ userId, shown, invisible }: { userId: string | null; shown: { activityKind?: ActivityKind; activityName?: string } | null; invisible: boolean }) {
+function ActivitySection({
+  userId,
+  shown,
+  invisible,
+  trees,
+}: {
+  userId: string | null;
+  shown: { activityKind?: ActivityKind; activityName?: string } | null;
+  invisible: boolean;
+  trees: string;
+}) {
   const [settings, update] = useActivitySettings(userId);
   const detects = canDetectActivity();
   const showing = activityLine(shown);
@@ -149,7 +161,7 @@ function ActivitySection({ userId, shown, invisible }: { userId: string | null; 
   return (
     <SettingsSection
       title="What you’re using"
-      description="Raven can show one of the apps you add here while it is open, like “Playing Chess”. It looks at which apps are open on this computer every 15 seconds. The list of open apps stays on this computer: only the name you give the app is sent, and only while you’re online and not Invisible."
+      description={`Raven can show one of the apps you add here while it is open, like “Playing Chess”. Your friends see it, and so do the ${trees} you turned on above. Raven looks at which apps are open on this computer every 15 seconds. That list stays on this computer: only the words and the name you choose for the app are sent, and only while you’re not Invisible.`}
     >
       {!detects ? <SettingsHint>Only the desktop app can see which apps are open.</SettingsHint> : null}
       <SettingsToggleRow
@@ -158,7 +170,7 @@ function ActivitySection({ userId, shown, invisible }: { userId: string | null; 
           !settings.enabled
             ? lingers
               ? `Off on this computer, but “${showing}” is still showing. It goes away within a few minutes, unless another of your computers shares it.`
-              : "Off. Nothing about your apps is looked at or sent."
+              : "Off. Nothing about your apps is sent, and Raven looks at them only when you add one."
             : settings.apps.length === 0
               ? "Add an app below. Until then nothing is shown."
               : invisible
@@ -231,7 +243,7 @@ function ActivityAppRow({
       <Input
         value={name}
         maxLength={ACTIVITY_NAME_MAX}
-        aria-label="Name shown"
+        aria-label={`Name shown for ${app.name}`}
         onChange={(event) => setName(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {

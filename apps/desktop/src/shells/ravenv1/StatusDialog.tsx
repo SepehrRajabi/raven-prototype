@@ -13,6 +13,7 @@ import {
   statusAudience,
   statusClearsAt,
   statusClearsLine,
+  statusHasCleared,
   type StatusClearChoice,
 } from "@/lib/status";
 import { cn } from "@/lib/utils";
@@ -39,38 +40,61 @@ export function StatusDialog({
   const current = data.status;
   const [text, setText] = useState("");
   const [emoji, setEmoji] = useState("");
-  // "keep" leaves the time a status that is already set clears at.
+  // "keep" leaves the time a status that is already set clears at: `kept`, as it was when
+  // the dialog opened, since the status itself is gone once that time comes.
   const [clear, setClear] = useState<StatusClearChoice | "keep">("today");
+  const [kept, setKept] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const textId = useId();
   const clearId = useId();
+  const countId = useId();
 
   useEffect(() => {
     if (!open) return;
     setText(current?.text ?? "");
     setEmoji(current?.emoji ?? "");
     setClear(current?.text || current?.emoji ? (current.clearsAt ? "keep" : "never") : "today");
+    setKept(current?.clearsAt ?? null);
     setSaving(false);
     // Filled from what is set when it opens, not while it is open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // The kept time can come while the dialog is open. Then it cannot be kept, and the
+  // choice goes back to the usual one rather than to a status that never clears.
+  useEffect(() => {
+    if (!open || !kept) return;
+    const expire = () => {
+      setKept(null);
+      setClear((choice) => (choice === "keep" ? "today" : choice));
+    };
+    const left = Date.parse(kept) - Date.now();
+    if (!(left > 0)) return expire();
+    if (left > 24 * 60 * 60_000) return;
+    const timer = window.setTimeout(expire, left);
+    return () => window.clearTimeout(timer);
+  }, [open, kept]);
 
   const typed = text.replace(/\s+/g, " ").trim();
   const length = Array.from(typed).length;
   const tooLong = length > STATUS_TEXT_MAX;
   const hasLine = Boolean(typed || emoji);
   const hadLine = Boolean(current?.text || current?.emoji);
-  const sharedSpaces = data.trees.filter((tree) => data.treeDetails[tree.id]?.viewer?.shareStatus).length;
+  const viewers = data.trees.map((tree) => data.treeDetails[tree.id]?.viewer);
+  const sharedSpaces = viewers.every(Boolean) ? viewers.filter((viewer) => viewer?.shareStatus).length : null;
   const invisible = data.presence?.state === "invisible";
-  const keptTime = current?.clearsAt ? statusClearsLine(current.clearsAt, new Date()) : "";
+  const keptTime = statusClearsLine(kept, new Date());
 
   const save = async () => {
     if (tooLong || saving) return;
     setSaving(true);
+    const now = new Date();
+    // The computer may have slept past the kept time with the dialog open.
+    const keeps = clear === "keep" && kept && !statusHasCleared(kept, now);
     try {
       if (!hasLine) await data.clearStatus();
-      else await data.setStatus({ text: typed, emoji, clearsAt: clear === "keep" ? current?.clearsAt ?? null : statusClearsAt(clear, new Date()) });
+      else await data.setStatus({ text: typed, emoji, clearsAt: keeps ? kept : statusClearsAt(clear === "keep" ? "today" : clear, now) });
       onOpenChange(false);
     } catch {
       // Shown as a toast by the shell. The dialog stays so nothing typed is lost.
@@ -124,7 +148,8 @@ export function StatusDialog({
               <Input
                 id={textId}
                 value={text}
-                maxLength={STATUS_TEXT_MAX + 20}
+                aria-invalid={tooLong || undefined}
+                aria-describedby={countId}
                 placeholder="Say what you’re up to"
                 onChange={(event) => setText(event.target.value)}
                 className={cn(hasLine && "pr-9")}
@@ -145,9 +170,14 @@ export function StatusDialog({
               ) : null}
             </div>
           </div>
-          <p className={cn("text-right text-caption tabular-nums", tooLong ? "text-destructive" : "text-subtle")}>
-            {length} / {STATUS_TEXT_MAX}
-          </p>
+          <div className="flex justify-between gap-4 text-caption">
+            <p role="alert" className="text-destructive">
+              {tooLong ? `A status can be up to ${STATUS_TEXT_MAX} characters.` : null}
+            </p>
+            <p id={countId} className={cn("tabular-nums", tooLong ? "text-destructive" : "text-subtle")}>
+              {length} / {STATUS_TEXT_MAX}
+            </p>
+          </div>
         </div>
 
         <div className="flex items-center justify-between gap-4">

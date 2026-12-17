@@ -75,6 +75,20 @@ describe("derivePeople statuses", () => {
     expect(byId.gus.status).toEqual({ activityKind: "playing", activityName: "Chess" });
     expect(byId.hal.status).toBeUndefined();
   });
+
+  test("a friend who went offline shows nothing, whatever a space still says", () => {
+    const left = { ...friend, presenceState: "offline", status: undefined };
+    const details = {
+      t: {
+        tree: { id: "t" },
+        members: [{ treeId: "t", userId: friend.userId, username: "fay", displayName: "fay", role: "member", state: "joined", presenceState: "available", reachability: "around", status: { text: "Mixing tonight" } }],
+      },
+    } as never;
+    const home = { user: { id: "me" }, friends: [left], activeNests: [], temporaryNests: [], pendingKnocks: [], pendingInvites: [], pendingRequests: [], incomingFriendRequests: [], outgoingFriendRequests: [], trees: [] } as never;
+    const person = derivePeople(home, details).find((item) => item.id === friend.userId);
+    expect(person?.presence).toBe("offline");
+    expect(person?.status).toBeUndefined();
+  });
 });
 
 describe("personNestAction", () => {

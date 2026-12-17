@@ -703,7 +703,7 @@ export function DeviceDock({
   const ownCaption = presence === "invisible" && (ownLine || data.status?.emoji || ownActivity)
     ? "Hidden while you’re Invisible"
     : ownLine || data.status?.emoji
-      ? statusClearsLine(data.status?.clearsAt, new Date()) || (ownActivity ? `And “${ownActivity}”` : "")
+      ? [ownActivity && `And “${ownActivity}”`, statusClearsLine(data.status?.clearsAt, new Date())].filter(Boolean).join(" · ")
       : ownActivity
         ? `Others see “${ownActivity}”`
         : "";

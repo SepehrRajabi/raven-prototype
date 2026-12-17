@@ -155,13 +155,20 @@ export function statusClearsAt(choice: StatusClearChoice, now: Date): string | n
   return end.toISOString();
 }
 
+/** Whether the time a line was to clear at is gone. False for a line that does not clear. */
+export function statusHasCleared(clearsAt: string | null | undefined, now: Date) {
+  return Boolean(clearsAt) && !(Date.parse(clearsAt!) > now.getTime());
+}
+
 /**
- * Who sees your status, in one sentence. `spaces` is how many spaces you share it with;
- * the nouns are the person's own words for a space.
+ * Who sees your status, in one sentence. `spaces` is how many spaces you share it with,
+ * or null while that is not known for all of them; the nouns are the person's own words
+ * for a space.
  */
-export function statusAudience(spaces: number, nouns: { treeSingular: string; treePlural: string }) {
+export function statusAudience(spaces: number | null, nouns: { treeSingular: string; treePlural: string }) {
   const one = nouns.treeSingular.toLowerCase();
   const many = nouns.treePlural.toLowerCase();
+  if (spaces === null) return `Your friends see it while you’re online. Your ${many} haven’t all loaded, so some of them may see it too.`;
   if (spaces === 0) return `Your friends see it while you’re online. No ${many} see it.`;
   if (spaces === 1) return `Your friends see it while you’re online, and so do the members of 1 ${one}.`;
   return `Your friends see it while you’re online, and so do the members of ${spaces} ${many}.`;
