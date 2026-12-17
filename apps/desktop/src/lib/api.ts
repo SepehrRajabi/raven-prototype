@@ -1588,12 +1588,14 @@ export class ApiClient {
     return this.request<{ status: OwnStatus }>("/v1/status", { method: "DELETE" });
   }
 
-  setActivity(kind: ActivityKind, name: string) {
-    return this.request<{ status: OwnStatus }>("/v1/status/activity", { method: "POST", body: JSON.stringify({ kind, name }) });
+  /** `repeat` keeps what this device shows; it never replaces what another one does. */
+  setActivity(kind: ActivityKind, name: string, repeat: boolean, signal?: AbortSignal) {
+    return this.request<{ status: OwnStatus }>("/v1/status/activity", { method: "POST", body: JSON.stringify({ kind, name, repeat }), signal });
   }
 
-  clearActivity() {
-    return this.request<{ status: OwnStatus }>("/v1/status/activity", { method: "DELETE" });
+  /** Takes down what this device shows. Another device's activity stays. */
+  clearActivity(signal?: AbortSignal) {
+    return this.request<{ status: OwnStatus }>("/v1/status/activity", { method: "DELETE", signal });
   }
 
   /** Whether the members of one space see your status. Friends see it either way. */

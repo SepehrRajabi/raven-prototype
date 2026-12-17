@@ -120,10 +120,23 @@ function useActivitySettings(userId: string | null) {
   return [settings, update] as const;
 }
 
+/** True once `value` has held for a few seconds, so what passes in a moment is not mentioned. */
+function useLasting(value: boolean) {
+  const [lasting, setLasting] = useState(false);
+  useEffect(() => {
+    setLasting(false);
+    if (!value) return;
+    const timer = window.setTimeout(() => setLasting(true), 3_000);
+    return () => window.clearTimeout(timer);
+  }, [value]);
+  return value && lasting;
+}
+
 function ActivitySection({ userId, shown, invisible }: { userId: string | null; shown: { activityKind?: ActivityKind; activityName?: string } | null; invisible: boolean }) {
   const [settings, update] = useActivitySettings(userId);
   const detects = canDetectActivity();
   const showing = activityLine(shown);
+  const lingers = useLasting(!settings.enabled && !invisible && Boolean(showing));
 
   const setApps = (apps: ActivityApp[]) => update({ ...settings, apps });
   const move = (index: number, by: -1 | 1) => {
@@ -143,14 +156,16 @@ function ActivitySection({ userId, shown, invisible }: { userId: string | null; 
         label="Share what you’re using"
         description={
           !settings.enabled
-            ? "Off. Nothing about your apps is looked at or sent."
+            ? lingers
+              ? `Off on this computer, but “${showing}” is still showing. It goes away within a few minutes, unless another of your computers shares it.`
+              : "Off. Nothing about your apps is looked at or sent."
             : settings.apps.length === 0
               ? "Add an app below. Until then nothing is shown."
               : invisible
                 ? "Paused while you’re Invisible."
                 : showing
                   ? `Showing “${showing}”.`
-                  : "None of your apps is open, so nothing is shown."
+                  : "Nothing is shown right now. When one of your apps is open, it appears here."
         }
         checked={settings.enabled}
         disabled={!detects}

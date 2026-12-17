@@ -30,6 +30,9 @@ const (
 	// statusChangesPerMinute bounds how often one person sets their line, their activity or
 	// a space's choice, counted apart. The app looks at what is open four times a minute.
 	statusChangesPerMinute = 60
+	// activityTTL is how long an activity is kept without being reported again. The app
+	// repeats it every minute, so this allows for one report that is lost or late.
+	activityTTL = 150 * time.Second
 )
 
 // statusActivityKinds are the verbs an activity is shown with.
@@ -315,13 +318,16 @@ func (s *Server) clearStatus(c *fiber.Ctx) error {
 	return s.respondStatus(c, user.ID, changed)
 }
 
-// setActivity is sent by the app when what it shows of the caller changes. The app
-// decides what counts (only the apps the person added) and sends nothing else.
+// setActivity is sent by the app when what it shows of the caller changes, and again every
+// minute while it stays (repeat). The app decides what counts (only the apps the person
+// added) and sends nothing else. With several devices the latest change is shown: a repeat
+// fills in when nothing is, and never replaces what another device shows.
 func (s *Server) setActivity(c *fiber.Ctx) error {
-	user := currentUser(c)
+	user, sessionID := currentUser(c), authSessionID(c)
 	var body struct {
-		Kind string `json:"kind"`
-		Name string `json:"name"`
+		Kind   string `json:"kind"`
+		Name   string `json:"name"`
+		Repeat bool   `json:"repeat"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid activity payload")
@@ -334,11 +340,24 @@ func (s *Server) setActivity(c *fiber.Ctx) error {
 	if err != nil || name == "" || utf8.RuneCountInString(name) > activityNameMaxRunes {
 		return errActivityName
 	}
+	now := database.Now()
+	// Nothing anyone sees changes when this device shows the same already.
+	same, err := rowsChanged(s.db.Exec(
+		`UPDATE user_status SET activity_at = ? WHERE user_id = ? AND activity_session_id = ? AND activity_kind = ? AND activity_name = ?`,
+		now, user.ID, sessionID, kind, name,
+	))
+	if err != nil {
+		return err
+	}
+	if same {
+		return s.respondStatus(c, user.ID, false)
+	}
 	changed, err := rowsChanged(s.db.Exec(
-		`INSERT INTO user_status (user_id, activity_kind, activity_name, updated_at) VALUES (?, ?, ?, ?)
-		 ON CONFLICT(user_id) DO UPDATE SET activity_kind = excluded.activity_kind, activity_name = excluded.activity_name, updated_at = excluded.updated_at
-		 WHERE user_status.activity_kind <> excluded.activity_kind OR user_status.activity_name <> excluded.activity_name`,
-		user.ID, kind, name, database.Now(),
+		`INSERT INTO user_status (user_id, activity_kind, activity_name, activity_session_id, activity_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(user_id) DO UPDATE SET activity_kind = excluded.activity_kind, activity_name = excluded.activity_name,
+		   activity_session_id = excluded.activity_session_id, activity_at = excluded.activity_at, updated_at = excluded.updated_at
+		 WHERE user_status.activity_name = '' OR user_status.activity_session_id = excluded.activity_session_id OR ? = FALSE`,
+		user.ID, kind, name, sessionID, now, now, body.Repeat,
 	))
 	if err != nil {
 		return err
@@ -346,21 +365,33 @@ func (s *Server) setActivity(c *fiber.Ctx) error {
 	return s.respondStatus(c, user.ID, changed)
 }
 
+// clearActivity takes down what the calling device shows. What another device of theirs
+// shows stays: that device still has sharing on.
 func (s *Server) clearActivity(c *fiber.Ctx) error {
 	user := currentUser(c)
-	changed, err := s.clearActivityOf(user.ID)
+	changed, err := s.clearActivityOf(authSessionID(c))
 	if err != nil {
 		return err
 	}
 	return s.respondStatus(c, user.ID, changed)
 }
 
-// clearActivityOf reports whether there was an activity to clear.
-func (s *Server) clearActivityOf(userID string) (bool, error) {
+// clearActivityOf drops the activity a sign-in reported, and says whether there was one.
+func (s *Server) clearActivityOf(sessionID string) (bool, error) {
 	return rowsChanged(s.db.Exec(
-		`UPDATE user_status SET activity_kind = '', activity_name = '', updated_at = ? WHERE user_id = ? AND activity_name <> ''`,
-		database.Now(), userID,
+		`UPDATE user_status SET activity_kind = '', activity_name = '', activity_session_id = '', activity_at = '', updated_at = ?
+		 WHERE activity_session_id = ? AND activity_name <> ''`,
+		database.Now(), sessionID,
 	))
+}
+
+// endActivityOf is clearActivityOf for a device that is leaving or was signed out.
+func (s *Server) endActivityOf(sessionID string) error {
+	changed, err := s.clearActivityOf(sessionID)
+	if changed {
+		s.statusChanged()
+	}
+	return err
 }
 
 func rowsChanged(result sql.Result, err error) (bool, error) {
@@ -371,17 +402,15 @@ func rowsChanged(result sql.Result, err error) (bool, error) {
 	return changed > 0, err
 }
 
-// clearLapsedActivities drops the activity of everyone who went offline without saying
-// goodbye (the app crashed, the computer slept), so it does not reappear from another
-// device of theirs later.
-func (s *Server) clearLapsedActivities(now time.Time) error {
-	_, err := s.db.Exec(
-		`UPDATE user_status SET activity_kind = '', activity_name = '', updated_at = ?
-		 WHERE activity_name <> ''
-		   AND user_id NOT IN (SELECT user_id FROM user_presence WHERE state <> 'offline' AND updated_at >= ?)`,
-		database.Timestamp(now), database.Timestamp(now.Add(-presenceHeartbeatTTL)),
-	)
-	return err
+// clearLapsedActivities drops every activity its device stopped reporting without saying
+// so (the app crashed, the computer slept), and reports whether there were any. Being
+// online is not enough to keep one: that may be another device of theirs.
+func (s *Server) clearLapsedActivities(now time.Time) (bool, error) {
+	return rowsChanged(s.db.Exec(
+		`UPDATE user_status SET activity_kind = '', activity_name = '', activity_session_id = '', activity_at = '', updated_at = ?
+		 WHERE activity_name <> '' AND activity_at < ?`,
+		database.Timestamp(now), database.Timestamp(now.Add(-activityTTL)),
+	))
 }
 
 // clearExpiredStatuses empties the lines whose time has come, so they are not kept, and

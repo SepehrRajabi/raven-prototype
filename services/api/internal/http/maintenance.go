@@ -68,12 +68,15 @@ func (s *Server) runMaintenance(now time.Time) {
 	}
 	s.revalidateWorkshop("")
 	s.sweepWorkshopSessions()
-	if err := s.clearLapsedActivities(now); err != nil {
+	lapsedActivities, err := s.clearLapsedActivities(now)
+	if err != nil {
 		log.Printf("maintenance: clear lapsed activities: %v", err)
 	}
-	if cleared, err := s.clearExpiredStatuses(now); err != nil {
+	expiredStatuses, err := s.clearExpiredStatuses(now)
+	if err != nil {
 		log.Printf("maintenance: clear expired statuses: %v", err)
-	} else if cleared {
+	}
+	if lapsedActivities || expiredStatuses {
 		s.statusChanged()
 	}
 	lapsed, err := s.sweepPresence(now)
@@ -131,6 +134,10 @@ func (s *Server) sweepPresence(now time.Time) (bool, error) {
 // the heartbeat window. The status they chose is left in place for their next session;
 // only its freshness is cleared, which is exactly what a lapsed heartbeat looks like.
 func (s *Server) presenceGoodbye(c *fiber.Ctx) error {
+	// What this device showed them using ends with it; their typed line stays.
+	if _, err := s.clearActivityOf(authSessionID(c)); err != nil {
+		return err
+	}
 	if err := s.markPresenceAway(currentUser(c).ID); err != nil {
 		return err
 	}
@@ -144,10 +151,6 @@ func (s *Server) markPresenceAway(userID string) error {
 		`UPDATE user_presence SET active_nest_id = NULL, updated_at = ? WHERE user_id = ?`,
 		stale, userID,
 	); err != nil {
-		return err
-	}
-	// What they were using ends with the session; their typed line stays.
-	if _, err := s.clearActivityOf(userID); err != nil {
 		return err
 	}
 	s.presenceMu.Lock()

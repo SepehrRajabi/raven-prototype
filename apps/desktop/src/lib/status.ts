@@ -7,8 +7,8 @@ import type { ActivityKind, PersonStatus } from "./api";
  * The activity is worked out here, on the device. The person adds the apps that may be
  * shown and turns sharing on. While it is on, and they are not Invisible, the app looks
  * at which apps are open every `ACTIVITY_POLL_MS` and sends the server the first of their
- * apps that is (in their order), or tells it to clear. The list of open apps and the list
- * of chosen apps stay on this device.
+ * apps that is (in their order), or tells it to clear (`activitySharing.ts`). The list of
+ * open apps and the list of chosen apps stay on this device.
  */
 
 export const STATUS_TEXT_MAX = 80;

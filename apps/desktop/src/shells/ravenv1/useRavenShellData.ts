@@ -948,7 +948,7 @@ export function useRavenShellData(): RavenShellData {
     [runMutation],
   );
   const statusSupported = Boolean(home?.status);
-  useActivitySharing(home?.user.id, statusSupported && home?.presence.state !== "invisible");
+  useActivitySharing(statusSupported ? home?.user.id ?? null : null, home?.presence.state !== "invisible");
 
   // Your own line clears at its time: fetch again then, so it goes from your dock too.
   const statusClearsAt = home?.status?.clearsAt;

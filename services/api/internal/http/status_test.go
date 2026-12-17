@@ -220,21 +220,114 @@ func TestActivityEndsWithTheSession(t *testing.T) {
 	if own := statusHome(t, server, alice).Status; own.ActivityName != "" || own.Text != "Around" {
 		t.Fatalf("goodbye should end the activity and keep the line: %+v", own)
 	}
+}
 
-	// Going quiet without a goodbye.
-	statusOnline(t, server, alice)
-	chatDo(t, server, http.MethodPost, alice.token, "/v1/status/activity", map[string]string{"kind": "using", "name": "Blender"}, http.StatusOK)
-	if err := server.clearLapsedActivities(time.Now().UTC()); err != nil {
-		t.Fatal(err)
+// statusDevice signs person in on one more device.
+func statusDevice(t *testing.T, server *Server, person chatPerson) chatPerson {
+	t.Helper()
+	return chatPerson{user: person.user, token: loginTestUser(t, server, person.user.Username)}
+}
+
+func statusShow(t *testing.T, server *Server, device chatPerson, name string, repeat bool) {
+	t.Helper()
+	chatDo(t, server, http.MethodPost, device.token, "/v1/status/activity", map[string]any{"kind": "playing", "name": name, "repeat": repeat}, http.StatusOK)
+}
+
+func TestAnActivityLapsesWhenItsDeviceGoesQuietWhateverElseIsOnline(t *testing.T) {
+	server, desktop, bob, _ := chatPair(t)
+	laptop := statusDevice(t, server, desktop)
+	statusOnline(t, server, desktop, laptop, bob)
+	statusShow(t, server, desktop, "Chess", false)
+	// The time of the last report, moved back instead of waiting.
+	reported := func(ago time.Duration) {
+		t.Helper()
+		if _, err := server.db.Exec(`UPDATE user_status SET activity_at = ? WHERE user_id = ?`, database.Timestamp(time.Now().Add(-ago)), desktop.user.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if own := statusHome(t, server, alice).Status; own.ActivityName != "Blender" {
-		t.Fatalf("someone still online keeps their activity: %+v", own)
+	seen := func() string {
+		t.Helper()
+		if got := statusOfFriend(t, server, bob, desktop.user.ID); got != nil {
+			return got.ActivityName
+		}
+		return ""
 	}
-	if err := server.clearLapsedActivities(time.Now().Add(2 * presenceHeartbeatTTL).UTC()); err != nil {
-		t.Fatal(err)
+	stream := server.events.subscribe("observer")
+
+	reported(activityTTL - 20*time.Second)
+	server.runMaintenance(time.Now().UTC())
+	if seen() != "Chess" || statusUpdates(t, stream) != 0 {
+		t.Fatal("one late report should not end it")
 	}
-	if own := statusHome(t, server, alice).Status; own.ActivityName != "" {
-		t.Fatalf("a lapsed session should end the activity: %+v", own)
+	// Repeating it keeps it, and tells nobody anything.
+	statusShow(t, server, desktop, "Chess", true)
+	server.runMaintenance(time.Now().Add(activityTTL - 20*time.Second).UTC())
+	if seen() != "Chess" {
+		t.Fatal("a repeat should keep it")
+	}
+	statusUpdates(t, stream)
+
+	// The desktop sleeps. The laptop keeps the person online, and shows nothing.
+	reported(activityTTL + time.Second)
+	statusOnline(t, server, laptop)
+	server.runMaintenance(time.Now().UTC())
+	if got := seen(); got != "" {
+		t.Fatalf("the desktop went quiet, but friends still see %q", got)
+	}
+	if statusUpdates(t, stream, desktop.user.ID, "Chess") == 0 {
+		t.Fatal("friends should be told to look again")
+	}
+	// It wakes, and its next repeat brings the activity back.
+	statusShow(t, server, desktop, "Chess", true)
+	if got := seen(); got != "Chess" {
+		t.Fatalf("the repeat should bring it back, got %q", got)
+	}
+}
+
+func TestOneDeviceDoesNotEndWhatAnotherShows(t *testing.T) {
+	server, desktop, _, _ := chatPair(t)
+	laptop := statusDevice(t, server, desktop)
+	statusOnline(t, server, desktop, laptop)
+	showing := func(want, why string) {
+		t.Helper()
+		if got := statusHome(t, server, desktop).Status.ActivityName; got != want {
+			t.Fatalf("%s: showing %q, want %q", why, got, want)
+		}
+	}
+	statusShow(t, server, desktop, "Chess", false)
+	chatDo(t, server, http.MethodDelete, laptop.token, "/v1/status/activity", nil, http.StatusOK)
+	showing("Chess", "the laptop has sharing off")
+	chatDo(t, server, http.MethodPost, laptop.token, "/v1/presence/goodbye", nil, http.StatusNoContent)
+	showing("Chess", "the laptop was closed")
+
+	// The latest change is shown, and repeats do not take turns.
+	statusShow(t, server, laptop, "Go", false)
+	showing("Go", "the laptop started something")
+	stream := server.events.subscribe("observer")
+	statusShow(t, server, desktop, "Chess", true)
+	statusShow(t, server, laptop, "Go", true)
+	showing("Go", "both repeat")
+	if got := statusUpdates(t, stream); got != 0 {
+		t.Fatalf("repeats should not be announced, got %d", got)
+	}
+	chatDo(t, server, http.MethodPost, laptop.token, "/v1/auth/logout", nil, http.StatusNoContent)
+	showing("", "the laptop signed out")
+	statusShow(t, server, desktop, "Chess", true)
+	showing("Chess", "the desktop's repeat fills in")
+}
+
+func TestSigningADeviceOutEndsItsActivity(t *testing.T) {
+	server, desktop, _, _ := chatPair(t)
+	laptop := statusDevice(t, server, desktop)
+	statusOnline(t, server, desktop, laptop)
+	statusShow(t, server, laptop, "Chess", false)
+	stream := server.events.subscribe("observer")
+	chatDo(t, server, http.MethodDelete, desktop.token, "/v1/auth/sessions/"+testSessionPublicID(server, laptop.token), nil, http.StatusOK)
+	if own := statusHome(t, server, desktop).Status; own.ActivityName != "" {
+		t.Fatalf("a device signed out from elsewhere still shows %q", own.ActivityName)
+	}
+	if got := statusUpdates(t, stream, "Chess"); got != 1 {
+		t.Fatalf("friends should be told once, got %d", got)
 	}
 }
 
@@ -368,7 +461,7 @@ func TestMaintenanceEndsWhatLapsedAndAnnouncesALineThatCleared(t *testing.T) {
 		t.Fatalf("a line that cleared itself should be announced once, got %d", got)
 	}
 	// Then their app goes quiet.
-	server.runMaintenance(now.Add(2 * presenceHeartbeatTTL))
+	server.runMaintenance(now.Add(activityTTL + time.Minute))
 	if _, activity := stored(); activity != "" {
 		t.Fatalf("a lapsed session should end the activity, still %q", activity)
 	}

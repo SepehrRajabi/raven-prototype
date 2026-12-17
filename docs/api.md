@@ -320,7 +320,9 @@ A status is a line a person chooses to share: up to 80 characters on one line, a
 { "text": "Mixing tonight", "emoji": "🎧", "clearsAt": "2026-11-28T23:59:59Z" }
 ```
 
-The activity is what the desktop app shows the person as using: `kind` is `playing`, `listening`, `watching` or `using`, and `name` is up to 64 characters. The app works it out on the device from apps the person added and sends only that kind and name, and only while they have sharing on and are not Invisible. Setting or clearing the activity leaves the line as it is. `/presence/goodbye`, signing out, and going offline by missing heartbeats clear the activity; the line stays.
+The activity is what the desktop app shows the person as using: `kind` is `playing`, `listening`, `watching` or `using`, and `name` is up to 64 characters. The app works it out on the device from apps the person added and sends only that kind and name, and only while they have sharing on and are not Invisible. Setting or clearing the activity leaves the line as it is.
+
+An activity belongs to the sign-in that reported it. The app sends it again every minute with `"repeat": true`, and the server drops one it has not heard of for 150 seconds, whichever other devices are online, so a computer that sleeps or crashes leaves nothing behind. `/presence/goodbye`, signing out and revoking the sign-in clear it at once; the line stays. `DELETE /v1/status/activity` clears only what the calling device reported. With several devices the latest change is shown: a repeat is taken when nothing is shown, and never replaces what another device shows.
 
 The four `/v1/status` routes answer `{ "status": … }` with the caller's own status. `GET /v1/home` carries it as `status`, with `clearsAt`; a server without statuses sends no `status`, and the desktop app then offers no status to set and says so in Settings › Status.
 
