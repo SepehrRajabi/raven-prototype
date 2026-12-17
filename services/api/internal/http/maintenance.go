@@ -147,7 +147,7 @@ func (s *Server) markPresenceAway(userID string) error {
 		return err
 	}
 	// What they were using ends with the session; their typed line stays.
-	if err := s.clearActivityOf(userID); err != nil {
+	if _, err := s.clearActivityOf(userID); err != nil {
 		return err
 	}
 	s.presenceMu.Lock()

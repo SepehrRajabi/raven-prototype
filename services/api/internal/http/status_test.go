@@ -1,6 +1,7 @@
 package http
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -182,9 +183,7 @@ func TestStatusRefusesWhatIsNotAStatus(t *testing.T) {
 	for _, body := range bad {
 		chatDo(t, server, http.MethodPost, alice.token, "/v1/status", body, http.StatusBadRequest)
 	}
-	for _, emoji := range []string{"🎧", "👩🏽‍💻", "🇮🇷", "1️⃣", "❤️"} {
-		chatDo(t, server, http.MethodPost, alice.token, "/v1/status", map[string]string{"emoji": emoji}, http.StatusOK)
-	}
+	chatDo(t, server, http.MethodPost, alice.token, "/v1/status", map[string]string{"emoji": "👩🏽‍💻"}, http.StatusOK)
 	chatDo(t, server, http.MethodPost, alice.token, "/v1/status", map[string]string{"text": strings.Repeat("ب", 80)}, http.StatusOK)
 
 	for _, body := range []map[string]string{
@@ -250,5 +249,218 @@ func TestLeavingASpaceForgetsItsStatusChoice(t *testing.T) {
 	chatDo(t, server, http.MethodPost, alice.token, "/v1/trees/"+tree.id+"/members", map[string]string{"username": "carol"}, http.StatusCreated)
 	if statusTree(t, server, carol, tree.id).Viewer.ShareStatus {
 		t.Fatal("coming back should start with sharing off")
+	}
+}
+
+func TestStatusEmojiIsExactlyOneEmoji(t *testing.T) {
+	for _, emoji := range []string{
+		"🎧", "👩🏽‍💻", "🇮🇷", "1️⃣", "#️⃣", "❤️", "☺️", "👨‍👩‍👧", "🧑🏻‍❤️‍💋‍🧑🏼", "🏳️‍🌈", "🏴\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",
+		// Raven's picker offers these, though Unicode files them as punctuation, a letter or a sign.
+		"‼️", "⁉️", "〰️", "〽️", "ℹ️", "©️", "®️", "™️", "↔️", "Ⓜ️", "㊗️",
+	} {
+		if got, err := cleanStatusEmoji(" " + emoji + " "); err != nil || got != emoji {
+			t.Errorf("%q should be one emoji: %q %v", emoji, got, err)
+		}
+	}
+	for _, text := range []string{
+		"a", "hi", "7", "$$$", "<+>", "ⓗⓔⓛⓛⓞ", "🅵🆄🅽", "🎧🎧", "🎧 🎧", "👍1️⃣", "0912345678\u20e3", "\u20e3",
+		"🇮", "🇮🇷🇮🇷", "\u202e", "\u200b", "\u200d", "\ufe0f", "🎧\u200d", "🏽‍", "あ", "\xff",
+	} {
+		if got, err := cleanStatusEmoji(text); err == nil {
+			t.Errorf("%q is not one emoji, but was kept as %q", text, got)
+		}
+	}
+}
+
+// statusUpdates drains what a stream has received, and fails if any of it says whose
+// status changed or what it says.
+func statusUpdates(t *testing.T, stream *streamClient, secrets ...string) int {
+	t.Helper()
+	count := 0
+	for {
+		select {
+		case frame := <-stream.frames:
+			var update map[string]any
+			if err := json.Unmarshal(frame.data, &update); err != nil {
+				t.Fatal(err)
+			}
+			if update["type"] != "presence.changed" || update["at"] == nil || len(update) != 2 {
+				t.Fatalf("a status change should say only that something changed: %s", frame.data)
+			}
+			for _, secret := range secrets {
+				if strings.Contains(string(frame.data), secret) {
+					t.Fatalf("the update gives away %q: %s", secret, frame.data)
+				}
+			}
+			count++
+		default:
+			return count
+		}
+	}
+}
+
+func TestStatusChangesAreAnnouncedOnceAndNameNobody(t *testing.T) {
+	server, aliceToken := newTestServer(t)
+	alice := chatAlice(t, server, aliceToken)
+	tree := chatNewTree(t, server, alice, "Studio")
+	statusOnline(t, server, alice)
+	stream := server.events.subscribe("observer")
+	clears := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	for _, step := range []struct {
+		what, method, path string
+		body               any
+		want               int
+	}{
+		{"clearing nothing", http.MethodDelete, "/v1/status", nil, 0},
+		{"an empty line over nothing", http.MethodPost, "/v1/status", map[string]string{"text": " "}, 0},
+		{"a new line", http.MethodPost, "/v1/status", map[string]string{"text": "Mixing", "emoji": "🎧"}, 1},
+		{"the same line", http.MethodPost, "/v1/status", map[string]string{"text": "Mixing", "emoji": "🎧"}, 0},
+		{"another emoji", http.MethodPost, "/v1/status", map[string]string{"text": "Mixing", "emoji": "🎛️"}, 1},
+		{"a clearing time", http.MethodPost, "/v1/status", map[string]string{"text": "Mixing", "emoji": "🎛️", "clearsAt": clears}, 1},
+		{"the same clearing time", http.MethodPost, "/v1/status", map[string]string{"text": "Mixing", "emoji": "🎛️", "clearsAt": clears}, 0},
+		{"no clearing time", http.MethodPost, "/v1/status", map[string]string{"text": "Mixing", "emoji": "🎛️"}, 1},
+		{"clearing no activity", http.MethodDelete, "/v1/status/activity", nil, 0},
+		{"an activity", http.MethodPost, "/v1/status/activity", map[string]string{"kind": "using", "name": "Blender"}, 1},
+		{"the same activity", http.MethodPost, "/v1/status/activity", map[string]string{"kind": "using", "name": "Blender"}, 0},
+		{"another verb", http.MethodPost, "/v1/status/activity", map[string]string{"kind": "playing", "name": "Blender"}, 1},
+		{"clearing the activity", http.MethodDelete, "/v1/status/activity", nil, 1},
+		{"an emptied line", http.MethodPost, "/v1/status", map[string]string{}, 1},
+		{"a space left off", http.MethodPost, "/v1/trees/" + tree.id + "/share-status", map[string]bool{"share": false}, 0},
+		{"a space turned on", http.MethodPost, "/v1/trees/" + tree.id + "/share-status", map[string]bool{"share": true}, 1},
+		{"a space still on", http.MethodPost, "/v1/trees/" + tree.id + "/share-status", map[string]bool{"share": true}, 0},
+	} {
+		chatDo(t, server, step.method, alice.token, step.path, step.body, http.StatusOK)
+		if got := statusUpdates(t, stream, alice.user.ID, "alice", "Mixing", "Blender", tree.id); got != step.want {
+			t.Errorf("%s: %d updates, want %d", step.what, got, step.want)
+		}
+	}
+	if own := statusHome(t, server, alice).Status; own != (OwnStatus{}) {
+		t.Fatalf("everything was cleared: %+v", own)
+	}
+}
+
+func TestMaintenanceEndsWhatLapsedAndAnnouncesALineThatCleared(t *testing.T) {
+	server, aliceToken := newTestServer(t)
+	alice := chatAlice(t, server, aliceToken)
+	statusOnline(t, server, alice)
+	now := time.Now().UTC()
+	chatDo(t, server, http.MethodPost, alice.token, "/v1/status", map[string]string{"text": "Back soon", "clearsAt": now.Add(20 * time.Second).Format(time.RFC3339Nano)}, http.StatusOK)
+	chatDo(t, server, http.MethodPost, alice.token, "/v1/status/activity", map[string]string{"kind": "using", "name": "Blender"}, http.StatusOK)
+	stored := func() (text, activity string) {
+		t.Helper()
+		if err := server.db.QueryRow(`SELECT text, activity_name FROM user_status WHERE user_id = ?`, alice.user.ID).Scan(&text, &activity); err != nil {
+			t.Fatal(err)
+		}
+		return text, activity
+	}
+	stream := server.events.subscribe("observer")
+
+	server.runMaintenance(now)
+	if text, activity := stored(); text != "Back soon" || activity != "Blender" || statusUpdates(t, stream) != 0 {
+		t.Fatalf("nothing was due yet: %q %q", text, activity)
+	}
+	// The line's time passes while the person is still online.
+	server.runMaintenance(now.Add(30 * time.Second))
+	if text, activity := stored(); text != "" || activity != "Blender" {
+		t.Fatalf("only the line was due: %q %q", text, activity)
+	}
+	if got := statusUpdates(t, stream, alice.user.ID, "Back soon"); got != 1 {
+		t.Fatalf("a line that cleared itself should be announced once, got %d", got)
+	}
+	// Then their app goes quiet.
+	server.runMaintenance(now.Add(2 * presenceHeartbeatTTL))
+	if _, activity := stored(); activity != "" {
+		t.Fatalf("a lapsed session should end the activity, still %q", activity)
+	}
+}
+
+func TestStatusChangesAreLimitedButClearingIsNot(t *testing.T) {
+	server, alice, bob, _ := chatPair(t)
+	set := func(person chatPerson, path string, body any) int {
+		t.Helper()
+		status, _, _, err := chatCall(server, http.MethodPost, person.token, path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return status
+	}
+	line := map[string]string{"text": "Mixing"}
+	for i := 0; i < statusChangesPerMinute; i++ {
+		if got := set(alice, "/v1/status", line); got != http.StatusOK {
+			t.Fatalf("change %d: %d", i, got)
+		}
+	}
+	if got := set(alice, "/v1/status", line); got != http.StatusTooManyRequests {
+		t.Fatalf("one change too many: %d", got)
+	}
+	// Nobody else is held up, nor is anything else of theirs, and clearing always works.
+	if got := set(bob, "/v1/status", line); got != http.StatusOK {
+		t.Fatalf("another person: %d", got)
+	}
+	if got := set(alice, "/v1/status/activity", map[string]string{"kind": "using", "name": "Blender"}); got != http.StatusOK {
+		t.Fatalf("the activity is counted apart: %d", got)
+	}
+	chatDo(t, server, http.MethodDelete, alice.token, "/v1/status", nil, http.StatusOK)
+	chatDo(t, server, http.MethodDelete, alice.token, "/v1/status/activity", nil, http.StatusOK)
+	if own := statusHome(t, server, alice).Status; own != (OwnStatus{}) {
+		t.Fatalf("clearing should not be held up: %+v", own)
+	}
+}
+
+func TestAccountExportHoldsYourStatusAndNobodyElses(t *testing.T) {
+	server, alice, bob, _ := chatPair(t)
+	shared := chatNewTree(t, server, alice, "Studio", bob)
+	chatNewTree(t, server, alice, "Elsewhere")
+	statusOnline(t, server, alice, bob)
+	statusShare(t, server, alice, shared.id, true)
+	statusShare(t, server, bob, shared.id, true)
+	chatDo(t, server, http.MethodPost, alice.token, "/v1/status", map[string]string{"text": "Mixing tonight"}, http.StatusOK)
+	chatDo(t, server, http.MethodPost, bob.token, "/v1/status", map[string]string{"text": "Bob is fishing"}, http.StatusOK)
+	chatDo(t, server, http.MethodPost, bob.token, "/v1/status/activity", map[string]string{"kind": "playing", "name": "Chess"}, http.StatusOK)
+	if got := statusOfFriend(t, server, alice, bob.user.ID); got == nil || got.Text != "Bob is fishing" {
+		t.Fatalf("alice can see bob's status, so the export could hold it: %+v", got)
+	}
+
+	status, raw, _, err := chatCall(server, http.MethodGet, alice.token, "/v1/account/export", nil)
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("export: status %d err %v", status, err)
+	}
+	files := readExportZip(t, raw)
+	var account struct {
+		Status OwnStatus `json:"status"`
+	}
+	if err := json.Unmarshal(files["account.json"], &account); err != nil || account.Status.Text != "Mixing tonight" {
+		t.Fatalf("the export should hold your own status: %+v %v", account.Status, err)
+	}
+	var spaces struct {
+		Trees []struct {
+			Name        string `json:"name"`
+			ShareStatus bool   `json:"shareStatus"`
+		} `json:"trees"`
+	}
+	if err := json.Unmarshal(files["trees.json"], &spaces); err != nil {
+		t.Fatal(err)
+	}
+	choices := map[string]bool{}
+	for _, tree := range spaces.Trees {
+		choices[tree.Name] = tree.ShareStatus
+	}
+	if len(choices) != 2 || !choices["Studio"] || choices["Elsewhere"] {
+		t.Fatalf("the export should hold each space's choice: %v", choices)
+	}
+	for name, content := range files {
+		if strings.Contains(string(content), "Bob is fishing") || strings.Contains(string(content), "Chess") {
+			t.Fatalf("%s holds a friend's status", name)
+		}
+	}
+}
+
+func TestDeletingAnAccountRemovesItsStatus(t *testing.T) {
+	server, _, bob, _ := chatPair(t)
+	chatDo(t, server, http.MethodPost, bob.token, "/v1/status", map[string]string{"text": "Fishing"}, http.StatusOK)
+	chatDo(t, server, http.MethodPost, bob.token, "/v1/account/delete", deleteAccountBody(bob.user, "keep"), http.StatusNoContent)
+	var left int
+	if err := server.db.QueryRow(`SELECT COUNT(*) FROM user_status WHERE user_id = ?`, bob.user.ID).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("the status should go with the account: %d left, %v", left, err)
 	}
 }

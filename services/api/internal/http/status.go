@@ -27,6 +27,9 @@ const (
 	activityNameMaxRunes = 64
 	// The furthest ahead a status may be set to clear.
 	statusClearsMax = 366 * 24 * time.Hour
+	// statusChangesPerMinute bounds how often one person sets their line, their activity or
+	// a space's choice, counted apart. The app looks at what is open four times a minute.
+	statusChangesPerMinute = 60
 )
 
 // statusActivityKinds are the verbs an activity is shown with.
@@ -160,29 +163,74 @@ func cleanStatusText(value string) (string, error) {
 	return strings.ReplaceAll(value, "\t", " "), nil
 }
 
-// cleanStatusEmoji accepts one emoji, however many code points it is made of (a flag,
-// a skin tone, a family). It refuses letters, digits, spaces and punctuation, so the
-// field cannot carry a second line of text.
+// cleanStatusEmoji accepts exactly one emoji, however many code points it is made of, so
+// the field cannot carry a second line of text.
 func cleanStatusEmoji(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", nil
 	}
-	if !utf8.ValidString(value) || len(value) > statusEmojiMaxBytes || utf8.RuneCountInString(value) > statusEmojiMaxRunes {
+	if !utf8.ValidString(value) || len(value) > statusEmojiMaxBytes || utf8.RuneCountInString(value) > statusEmojiMaxRunes || !isOneEmoji([]rune(value)) {
 		return "", errStatusEmoji
 	}
-	for _, r := range value {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsControl(r) {
-			// The keycap emoji (#️⃣, 1️⃣) start with an ASCII digit, # or *.
-			if (r >= '0' && r <= '9') || r == '#' || r == '*' {
-				if strings.ContainsRune(value, '⃣') {
-					continue
-				}
-			}
-			return "", errStatusEmoji
+	return value, nil
+}
+
+const (
+	emojiJoiner   = 0x200d
+	emojiVariant  = 0xfe0f
+	emojiKeycap   = 0x20e3
+	emojiTagFirst = 0xe0020
+	emojiTagLast  = 0xe007f
+)
+
+// isOneEmoji reports whether runes are a single emoji: a keycap (1️⃣), a flag made of two
+// regional letters (🇮🇷), or symbols joined into one picture (👩🏽‍💻), each with its skin tone,
+// variation selector or tags (🏴󠁧󠁢󠁳󠁣󠁴󠁿).
+func isOneEmoji(runes []rune) bool {
+	if first := runes[0]; (first >= '0' && first <= '9') || first == '#' || first == '*' {
+		rest := runes[1:]
+		if len(rest) > 0 && rest[0] == emojiVariant {
+			rest = rest[1:]
+		}
+		return len(rest) == 1 && rest[0] == emojiKeycap
+	}
+	if isRegionalLetter(runes[0]) {
+		return len(runes) == 2 && isRegionalLetter(runes[1])
+	}
+	for at := 0; ; at++ {
+		if at >= len(runes) || !isEmojiBase(runes[at]) {
+			return false
+		}
+		at++
+		for at < len(runes) && isEmojiModifier(runes[at]) {
+			at++
+		}
+		if at == len(runes) {
+			return true
+		}
+		if runes[at] != emojiJoiner {
+			return false
 		}
 	}
-	return value, nil
+}
+
+func isRegionalLetter(r rune) bool { return r >= 0x1f1e6 && r <= 0x1f1ff }
+
+func isEmojiModifier(r rune) bool {
+	return r == emojiVariant || (r >= 0x1f3fb && r <= 0x1f3ff) || (r >= emojiTagFirst && r <= emojiTagLast)
+}
+
+func isEmojiBase(r rune) bool {
+	switch r {
+	case '©', '®', '‼', '⁉', 'ℹ', '〰', '〽':
+		// Emoji that Unicode files under letters and punctuation, or outside the ranges below.
+		return true
+	}
+	if r >= 0x1f000 && r <= 0x1faff {
+		return !isRegionalLetter(r)
+	}
+	return r >= 0x2100 && r <= 0x3299 && unicode.In(r, unicode.So, unicode.Sm)
 }
 
 func cleanStatusClears(value *string, now time.Time) (*string, error) {
@@ -197,6 +245,21 @@ func cleanStatusClears(value *string, now time.Time) (*string, error) {
 	return &stamp, nil
 }
 
+// registerStatusRoutes limits what sets something, since each change makes every client
+// look again. Clearing is never refused, so nobody is kept from taking a status down; it
+// announces nothing unless there was something to clear.
+func (s *Server) registerStatusRoutes(service fiber.Router) {
+	limit := func(route string) fiber.Handler {
+		return s.userLimiter(route, statusChangesPerMinute, time.Minute, "You’re changing your status too quickly. Try again in a moment.")
+	}
+	service.Post("/status", limit("status"), s.setStatus)
+	service.Delete("/status", s.clearStatus)
+	service.Post("/status/activity", limit("status activity"), s.setActivity)
+	service.Delete("/status/activity", s.clearActivity)
+	service.Post("/trees/:id/share-status", limit("share status"), s.setTreeShareStatus)
+}
+
+// statusChanged tells connected clients to look again. It never says whose status it was.
 func (s *Server) statusChanged() {
 	s.events.publish(LiveUpdate{Type: "presence.changed", At: database.Now()})
 }
@@ -226,28 +289,30 @@ func (s *Server) setStatus(c *fiber.Ctx) error {
 		return err
 	}
 	if text == "" && emoji == "" {
-		clearsAt = nil
+		return s.clearStatus(c)
 	}
-	now := database.Now()
-	if _, err := s.db.Exec(
+	changed, err := rowsChanged(s.db.Exec(
 		`INSERT INTO user_status (user_id, text, emoji, clears_at, updated_at) VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT(user_id) DO UPDATE SET text = excluded.text, emoji = excluded.emoji, clears_at = excluded.clears_at, updated_at = excluded.updated_at`,
-		user.ID, text, emoji, nullableStringPtr(clearsAt), now,
-	); err != nil {
+		 ON CONFLICT(user_id) DO UPDATE SET text = excluded.text, emoji = excluded.emoji, clears_at = excluded.clears_at, updated_at = excluded.updated_at
+		 WHERE user_status.text <> excluded.text OR user_status.emoji <> excluded.emoji OR COALESCE(user_status.clears_at, '') <> COALESCE(excluded.clears_at, '')`,
+		user.ID, text, emoji, nullableStringPtr(clearsAt), database.Now(),
+	))
+	if err != nil {
 		return err
 	}
-	return s.respondStatus(c, user.ID)
+	return s.respondStatus(c, user.ID, changed)
 }
 
 func (s *Server) clearStatus(c *fiber.Ctx) error {
 	user := currentUser(c)
-	if _, err := s.db.Exec(
-		`UPDATE user_status SET text = '', emoji = '', clears_at = NULL, updated_at = ? WHERE user_id = ?`,
+	changed, err := rowsChanged(s.db.Exec(
+		`UPDATE user_status SET text = '', emoji = '', clears_at = NULL, updated_at = ? WHERE user_id = ? AND (text <> '' OR emoji <> '')`,
 		database.Now(), user.ID,
-	); err != nil {
+	))
+	if err != nil {
 		return err
 	}
-	return s.respondStatus(c, user.ID)
+	return s.respondStatus(c, user.ID, changed)
 }
 
 // setActivity is sent by the app when what it shows of the caller changes. The app
@@ -269,31 +334,41 @@ func (s *Server) setActivity(c *fiber.Ctx) error {
 	if err != nil || name == "" || utf8.RuneCountInString(name) > activityNameMaxRunes {
 		return errActivityName
 	}
-	now := database.Now()
-	if _, err := s.db.Exec(
+	changed, err := rowsChanged(s.db.Exec(
 		`INSERT INTO user_status (user_id, activity_kind, activity_name, updated_at) VALUES (?, ?, ?, ?)
-		 ON CONFLICT(user_id) DO UPDATE SET activity_kind = excluded.activity_kind, activity_name = excluded.activity_name, updated_at = excluded.updated_at`,
-		user.ID, kind, name, now,
-	); err != nil {
+		 ON CONFLICT(user_id) DO UPDATE SET activity_kind = excluded.activity_kind, activity_name = excluded.activity_name, updated_at = excluded.updated_at
+		 WHERE user_status.activity_kind <> excluded.activity_kind OR user_status.activity_name <> excluded.activity_name`,
+		user.ID, kind, name, database.Now(),
+	))
+	if err != nil {
 		return err
 	}
-	return s.respondStatus(c, user.ID)
+	return s.respondStatus(c, user.ID, changed)
 }
 
 func (s *Server) clearActivity(c *fiber.Ctx) error {
 	user := currentUser(c)
-	if err := s.clearActivityOf(user.ID); err != nil {
+	changed, err := s.clearActivityOf(user.ID)
+	if err != nil {
 		return err
 	}
-	return s.respondStatus(c, user.ID)
+	return s.respondStatus(c, user.ID, changed)
 }
 
-func (s *Server) clearActivityOf(userID string) error {
-	_, err := s.db.Exec(
+// clearActivityOf reports whether there was an activity to clear.
+func (s *Server) clearActivityOf(userID string) (bool, error) {
+	return rowsChanged(s.db.Exec(
 		`UPDATE user_status SET activity_kind = '', activity_name = '', updated_at = ? WHERE user_id = ? AND activity_name <> ''`,
 		database.Now(), userID,
-	)
-	return err
+	))
+}
+
+func rowsChanged(result sql.Result, err error) (bool, error) {
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	return changed > 0, err
 }
 
 // clearLapsedActivities drops the activity of everyone who went offline without saying
@@ -312,23 +387,20 @@ func (s *Server) clearLapsedActivities(now time.Time) error {
 // clearExpiredStatuses empties the lines whose time has come, so they are not kept, and
 // reports whether there were any: connected clients are told, since nothing else would.
 func (s *Server) clearExpiredStatuses(now time.Time) (bool, error) {
-	result, err := s.db.Exec(
+	return rowsChanged(s.db.Exec(
 		`UPDATE user_status SET text = '', emoji = '', clears_at = NULL, updated_at = ? WHERE clears_at IS NOT NULL AND clears_at <= ?`,
 		database.Timestamp(now), database.Timestamp(now),
-	)
-	if err != nil {
-		return false, err
-	}
-	changed, err := result.RowsAffected()
-	return changed > 0, err
+	))
 }
 
-func (s *Server) respondStatus(c *fiber.Ctx, userID string) error {
+func (s *Server) respondStatus(c *fiber.Ctx, userID string, changed bool) error {
 	status, err := s.ownStatus(userID)
 	if err != nil {
 		return err
 	}
-	s.statusChanged()
+	if changed {
+		s.statusChanged()
+	}
 	return c.JSON(fiber.Map{"status": status})
 }
 
@@ -343,19 +415,29 @@ func (s *Server) setTreeShareStatus(c *fiber.Ctx) error {
 	if err := c.BodyParser(&body); err != nil || body.Share == nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid share payload")
 	}
-	result, err := s.db.Exec(
-		`UPDATE tree_members SET share_status = ?, updated_at = ? WHERE tree_id = ? AND user_id = ? AND state = 'joined'`,
-		*body.Share, database.Now(), treeID, user.ID,
-	)
+	var shared bool
+	err := s.db.QueryRow(
+		`SELECT share_status FROM tree_members WHERE tree_id = ? AND user_id = ? AND state = 'joined'`, treeID, user.ID,
+	).Scan(&shared)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errStatusNotShown
+	}
 	if err != nil {
 		return err
 	}
-	if changed, err := result.RowsAffected(); err != nil {
-		return err
-	} else if changed == 0 {
-		return errStatusNotShown
+	if shared != *body.Share {
+		changed, err := rowsChanged(s.db.Exec(
+			`UPDATE tree_members SET share_status = ?, updated_at = ? WHERE tree_id = ? AND user_id = ? AND state = 'joined'`,
+			*body.Share, database.Now(), treeID, user.ID,
+		))
+		if err != nil {
+			return err
+		}
+		if !changed {
+			return errStatusNotShown
+		}
+		s.statusChanged()
 	}
-	s.statusChanged()
 	return c.JSON(fiber.Map{"shareStatus": *body.Share})
 }
 

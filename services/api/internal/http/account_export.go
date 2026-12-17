@@ -59,9 +59,9 @@ func (s *Server) writeAccountExport(ctx context.Context, w io.Writer, user User,
 
 	readme := fmt.Sprintf(`Your Raven data from %s, downloaded %s.
 
-account.json        Your profile and settings.
+account.json        Your profile, settings and current status.
 friends.json        Your friends and open friend requests.
-trees.json          The %s you belong to and your role in each.
+trees.json          The %s you belong to and your role in each, and whether its members see your status.
 room-access.json    Rooms where the owner set how much you may do, and until when.
 calls.json          When you joined and left calls. Calls are never recorded.
 conversations/      Every conversation you can read, as .txt and .json.
