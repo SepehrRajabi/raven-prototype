@@ -102,24 +102,38 @@ func (s *Server) ownStatus(userID string) (OwnStatus, error) {
 	return storedStatus(text, emoji, clearsAt, kind, name, time.Now().UTC()), nil
 }
 
+const (
+	statusOfFriendsSQL = `st.user_id IN (SELECT friend_user_id FROM friendships WHERE user_id = ?)`
+	statusInSpacesSQL  = `st.user_id IN (
+		SELECT theirs.user_id FROM tree_members theirs
+		JOIN tree_members mine ON mine.tree_id = theirs.tree_id
+		JOIN trees t ON t.id = theirs.tree_id
+		WHERE mine.user_id = ? AND mine.state = 'joined'
+		  AND theirs.state = 'joined' AND theirs.share_status = TRUE
+		  AND t.status = 'active')`
+)
+
 // statusesSeenBy returns the statuses viewerID may see, by person. It does not know
 // about presence: callers drop the status of anyone offline or Invisible
 // (statusWhenPresent).
 func (s *Server) statusesSeenBy(viewerID string) (map[string]PersonStatus, error) {
+	return s.statusesWhere(viewerID, statusOfFriendsSQL+" OR "+statusInSpacesSQL, viewerID, viewerID)
+}
+
+// friendStatusesSeenBy is statusesSeenBy for friends alone. Every client asks for its
+// friends four times a minute, so it does not go through everyone in their spaces.
+func (s *Server) friendStatusesSeenBy(viewerID string) (map[string]PersonStatus, error) {
+	return s.statusesWhere(viewerID, statusOfFriendsSQL, viewerID)
+}
+
+func (s *Server) statusesWhere(viewerID, seen string, args ...any) (map[string]PersonStatus, error) {
 	rows, err := s.db.Query(
 		`SELECT st.user_id, st.text, st.emoji, st.clears_at, st.activity_kind, st.activity_name
 		 FROM user_status st
 		 WHERE st.user_id <> ?
 		   AND (st.text <> '' OR st.emoji <> '' OR st.activity_name <> '')
-		   AND (st.user_id IN (SELECT friend_user_id FROM friendships WHERE user_id = ?)
-		     OR st.user_id IN (
-		       SELECT theirs.user_id FROM tree_members theirs
-		       JOIN tree_members mine ON mine.tree_id = theirs.tree_id
-		       JOIN trees t ON t.id = theirs.tree_id
-		       WHERE mine.user_id = ? AND mine.state = 'joined'
-		         AND theirs.state = 'joined' AND theirs.share_status = TRUE
-		         AND t.status = 'active'))`,
-		viewerID, viewerID, viewerID,
+		   AND (`+seen+`)`,
+		append([]any{viewerID}, args...)...,
 	)
 	if err != nil {
 		return nil, err
@@ -153,8 +167,20 @@ func statusWhenPresent(statuses map[string]PersonStatus, userID, state string) *
 	return &status
 }
 
+// cleanStatusText tidies a line or an activity's name. Marks that override or embed a text
+// direction are dropped: a status stands beside names and roles and must not rearrange
+// them. The joiners and plain direction marks that Persian and Arabic use stay, but a line
+// of nothing else is empty.
 func cleanStatusText(value string) (string, error) {
-	value = strings.TrimSpace(value)
+	value = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(value, "\x00")))
+	if strings.IndexFunc(value, func(r rune) bool { return !unicode.IsSpace(r) && !unicode.Is(unicode.Cf, r) }) < 0 {
+		return "", nil
+	}
 	if !utf8.ValidString(value) || utf8.RuneCountInString(value) > statusTextMaxRunes {
 		return "", errStatusText
 	}

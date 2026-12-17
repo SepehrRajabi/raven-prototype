@@ -557,3 +557,21 @@ func TestDeletingAnAccountRemovesItsStatus(t *testing.T) {
 		t.Fatalf("the status should go with the account: %d left, %v", left, err)
 	}
 }
+
+func TestAStatusCannotRearrangeWhatIsAroundIt(t *testing.T) {
+	for given, want := range map[string]string{
+		"\u202erenwO":            "renwO",
+		"a\u2066b\u2069c\u202ad": "abcd",
+		"\u202e\u200b":           "",
+		"\u200f \u200b":          "",
+		"می\u200cخواهم":          "می\u200cخواهم",
+		"\u200fسلام!":            "\u200fسلام!",
+	} {
+		if got, err := cleanStatusText(given); err != nil || got != want {
+			t.Errorf("%q became %q, want %q (%v)", given, got, want, err)
+		}
+	}
+	if _, err := cleanStatusText("a\xffb"); err == nil {
+		t.Error("broken text should be refused")
+	}
+}

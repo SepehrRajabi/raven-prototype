@@ -1776,7 +1776,7 @@ func (s *Server) friendsForUser(userID string) ([]Friend, error) {
 		return nil, err
 	}
 	rows.Close()
-	statuses, err := s.statusesSeenBy(userID)
+	statuses, err := s.friendStatusesSeenBy(userID)
 	if err != nil {
 		return nil, err
 	}

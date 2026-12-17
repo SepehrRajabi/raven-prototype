@@ -314,13 +314,13 @@ DELETE /v1/status/activity
 POST   /v1/trees/:id/share-status
 ```
 
-A status is a line a person chooses to share: up to 80 characters on one line, and one emoji, either of which may be empty. `POST /v1/status` sets both together, with an optional `clearsAt` (RFC 3339, in the coming year) after which the line is gone. An empty `text` and `emoji` clear it, as `DELETE /v1/status` does.
+A status is a line a person chooses to share: up to 80 characters on one line, and one emoji, either of which may be empty. Marks that override or embed a text direction are dropped from the line and from an activity's name, so neither can rearrange what stands beside it. `POST /v1/status` sets both together, with an optional `clearsAt` (RFC 3339, in the coming year) after which the line is gone. An empty `text` and `emoji` clear it, as `DELETE /v1/status` does.
 
 ```json
 { "text": "Mixing tonight", "emoji": "🎧", "clearsAt": "2026-11-28T23:59:59Z" }
 ```
 
-The activity is what the desktop app shows the person as using: `kind` is `playing`, `listening`, `watching` or `using`, and `name` is up to 64 characters. The app works it out on the device from apps the person added and sends only that kind and name, and only while they have sharing on and are not Invisible. Setting or clearing the activity leaves the line as it is.
+The activity is what the desktop app shows the person as using: `kind` is `playing`, `listening`, `watching` or `using`, and `name` is up to 64 characters. The app works it out on the device, from apps the person added that are open (on Linux, only apps with an entry in the app menu), and sends only that kind and name, and only while they have sharing on and are not Invisible. Setting or clearing the activity leaves the line as it is.
 
 An activity belongs to the sign-in that reported it. The app sends it again every minute with `"repeat": true`, and the server drops one it has not heard of for 150 seconds, whichever other devices are online, so a computer that sleeps or crashes leaves nothing behind. `/presence/goodbye`, signing out and revoking the sign-in clear it at once; the line stays. `DELETE /v1/status/activity` clears only what the calling device reported. With several devices the latest change is shown: a repeat is taken when nothing is shown, and never replaces what another device shows.
 
