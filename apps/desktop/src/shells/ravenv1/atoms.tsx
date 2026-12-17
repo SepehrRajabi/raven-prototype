@@ -30,12 +30,12 @@ export function StatusText({ status, inline = false, className }: { status?: Per
   return (
     <div className={cn("min-w-0 space-y-0.5", className)}>
       {typed || status.emoji ? (
-        <p className="text-body">
+        <p className="break-words text-body">
           {status.emoji ? <span className="mr-1.5">{status.emoji}</span> : null}
           <bdi>{typed}</bdi>
         </p>
       ) : null}
-      {activity ? <p className="text-small text-muted-foreground"><bdi>{activity}</bdi></p> : null}
+      {activity ? <p className="break-words text-small text-muted-foreground"><bdi>{activity}</bdi></p> : null}
     </div>
   );
 }

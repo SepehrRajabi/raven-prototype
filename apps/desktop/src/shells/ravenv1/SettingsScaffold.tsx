@@ -150,7 +150,7 @@ export function SettingsRow({
       className={cn("flex min-h-12 items-center justify-between gap-4 rounded-card bg-secondary/50 px-4 py-2.5", className)}
     >
       <div className="min-w-0">
-        <div className="text-body">{label}</div>
+        <div className="break-words text-body">{label}</div>
         {description ? <div className="mt-0.5 text-caption text-muted-foreground">{description}</div> : null}
       </div>
       {control ? <div className="shrink-0">{control}</div> : null}
