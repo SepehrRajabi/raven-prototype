@@ -24,14 +24,19 @@ type OpenStream = (handlers: EventStreamHandlers) => () => void;
  *
  * The stream opens when the first listener arrives and closes when the last one leaves,
  * so one part of the app re-subscribing does not drop the connection another part is
- * relying on.
+ * relying on. It is open only while someone is signed in: parts of the app listen from
+ * the start, before anyone has signed in, and a stream opened then would be refused and
+ * never come back.
  */
 export class EventStreamHub {
   private readonly listeners = new Set<EventStreamListener>();
   private close: (() => void) | null = null;
   private isOpen = false;
 
-  constructor(private readonly open: OpenStream) {}
+  constructor(
+    private readonly open: OpenStream,
+    private readonly signedIn: () => boolean = () => true,
+  ) {}
 
   subscribe(listener: EventStreamListener): () => void {
     this.listeners.add(listener);
@@ -50,6 +55,7 @@ export class EventStreamHub {
   }
 
   private start() {
+    if (!this.signedIn()) return;
     this.close = this.open({
       onOpen: (reconnected) => {
         this.isOpen = true;
@@ -93,6 +99,18 @@ export class EventStreamHub {
     this.start();
   }
 
+  /**
+   * Someone signed in or out, or another account is in use: the stream that was open
+   * belongs to the old sign-in. Close it and, if anyone is listening, open one for the new
+   * sign-in.
+   */
+  sessionChanged() {
+    const wasOpen = this.isOpen;
+    this.stop();
+    if (wasOpen) for (const listener of [...this.listeners]) listener.onClose?.();
+    if (this.listeners.size > 0) this.start();
+  }
+
   private stop() {
     this.close?.();
     this.close = null;
@@ -100,7 +118,9 @@ export class EventStreamHub {
   }
 }
 
-export const eventStream = new EventStreamHub((handlers) => api.openEventStream(handlers));
+export const eventStream = new EventStreamHub((handlers) => api.openEventStream(handlers), () => api.getSessionId() !== "");
+
+api.onSessionChange(() => eventStream.sessionChanged());
 
 subscribeUpdateRequired((required) => {
   if (!required) eventStream.restart();

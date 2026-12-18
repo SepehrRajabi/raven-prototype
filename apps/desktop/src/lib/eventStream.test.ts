@@ -261,3 +261,126 @@ describe("limits and restarts", () => {
     leave();
   });
 });
+
+describe("signing in and out", () => {
+  function hubWithSession(signedIn: { value: boolean }) {
+    let opened = 0;
+    let closed = 0;
+    let handlers: EventStreamHandlers | null = null;
+    const hub = new EventStreamHub((next) => {
+      opened += 1;
+      handlers = next;
+      return () => {
+        closed += 1;
+        handlers = null;
+      };
+    }, () => signedIn.value);
+    return { hub, opened: () => opened, closed: () => closed, emit: () => handlers! };
+  }
+
+  test("nothing is opened before anyone signs in, and the stream opens once they do", () => {
+    const signedIn = { value: false };
+    const { hub, opened } = hubWithSession(signedIn);
+    const leaveFirst = hub.subscribe({});
+    const leaveSecond = hub.subscribe({});
+    expect(opened()).toBe(0);
+
+    signedIn.value = true;
+    hub.sessionChanged();
+    expect(opened()).toBe(1);
+    leaveFirst();
+    leaveSecond();
+  });
+
+  test("signing out closes the stream and says so; the next sign-in opens a new one", () => {
+    const signedIn = { value: true };
+    const { hub, opened, closed, emit } = hubWithSession(signedIn);
+    const events: string[] = [];
+    const leave = hub.subscribe({ onOpen: (reconnected) => events.push(reconnected ? "reopen" : "open"), onClose: () => events.push("close") });
+    emit().onOpen?.(false);
+
+    signedIn.value = false;
+    hub.sessionChanged();
+    expect(closed()).toBe(1);
+    expect(opened()).toBe(1);
+    expect(events).toEqual(["open", "close"]);
+
+    signedIn.value = true;
+    hub.sessionChanged();
+    expect(opened()).toBe(2);
+    leave();
+  });
+
+  test("a session the server ended is replaced by the next sign-in", () => {
+    const signedIn = { value: true };
+    const { hub, opened, emit } = hubWithSession(signedIn);
+    let told = 0;
+    const leave = hub.subscribe({ onUnauthorized: () => told += 1 });
+    emit().onUnauthorized?.();
+    expect(told).toBe(1);
+
+    // The shell forgets the session, then someone signs in again.
+    signedIn.value = false;
+    hub.sessionChanged();
+    signedIn.value = true;
+    hub.sessionChanged();
+    expect(opened()).toBe(2);
+    leave();
+  });
+
+  test("with nobody listening, a sign-in opens nothing", () => {
+    const signedIn = { value: false };
+    const { hub, opened } = hubWithSession(signedIn);
+    signedIn.value = true;
+    hub.sessionChanged();
+    expect(opened()).toBe(0);
+  });
+
+  test("the client reports a change of sign-in, and not a new id for the same one", async () => {
+    storage.clear();
+    const client = new ApiClient();
+    let changes = 0;
+    const stop = client.onSessionChange(() => changes += 1);
+
+    client.setSessionId("first");
+    expect(changes).toBe(1);
+    client.setSessionId("first-rotated");
+    client.setSessionId("first-rotated");
+    expect(changes).toBe(1);
+    client.clearSession();
+    expect(changes).toBe(2);
+    client.clearSession();
+    expect(changes).toBe(2);
+
+    await client.activateAccount({ serverUrl: client.getBaseUrl(), sessionId: "second", userId: "u2", username: "kian", displayName: "kian", serverName: "", lastUsedAt: 0 });
+    expect(changes).toBe(3);
+    await client.beginAddAccount();
+    expect(changes).toBe(4);
+    stop();
+    client.setSessionId("third");
+    expect(changes).toBe(4);
+  });
+
+  test("a real client: no request before sign-in, then one with the new session", async () => {
+    storage.clear();
+    const client = new ApiClient();
+    const sent: Array<string | null> = [];
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      sent.push(new Headers(init?.headers).get("X-Session-ID"));
+      return streamOf(": connected\n\n");
+    }) as typeof fetch;
+    const hub = new EventStreamHub((handlers) => client.openEventStream(handlers, { initialReconnectDelayMs: 1000 }), () => client.getSessionId() !== "");
+    const stop = client.onSessionChange(() => hub.sessionChanged());
+    const opens: boolean[] = [];
+    const leave = hub.subscribe({ onOpen: (reconnected) => opens.push(reconnected) });
+    await Bun.sleep(10);
+    expect(sent).toEqual([]);
+
+    client.setSessionId("signed-in");
+    await waitFor(() => opens.length === 1);
+    expect(sent).toEqual(["signed-in"]);
+    expect(opens).toEqual([false]);
+    leave();
+    stop();
+  });
+});
