@@ -208,13 +208,15 @@ type exportTree struct {
 	Name     string  `json:"name"`
 	Role     string  `json:"role"`
 	JoinedAt *string `json:"joinedAt"`
-	// ShareStatus says whether its members see your status.
-	ShareStatus bool `json:"shareStatus"`
+	// ShareStatus says whether its members see your status line, and ShareActivity
+	// whether they see what you are using.
+	ShareStatus   bool `json:"shareStatus"`
+	ShareActivity bool `json:"shareActivity"`
 }
 
 func (s *Server) exportTrees(userID string) ([]exportTree, error) {
 	rows, err := s.db.Query(
-		`SELECT t.id, t.name, tm.role, tm.joined_at, tm.share_status FROM tree_members tm JOIN trees t ON t.id = tm.tree_id
+		`SELECT t.id, t.name, tm.role, tm.joined_at, tm.share_status, tm.share_activity FROM tree_members tm JOIN trees t ON t.id = tm.tree_id
 		 WHERE tm.user_id = ? AND tm.state = 'joined' ORDER BY t.name, t.id`, userID)
 	if err != nil {
 		return nil, err
@@ -224,7 +226,7 @@ func (s *Server) exportTrees(userID string) ([]exportTree, error) {
 	for rows.Next() {
 		var tree exportTree
 		var joinedAt sql.NullString
-		if err := rows.Scan(&tree.ID, &tree.Name, &tree.Role, &joinedAt, &tree.ShareStatus); err != nil {
+		if err := rows.Scan(&tree.ID, &tree.Name, &tree.Role, &joinedAt, &tree.ShareStatus, &tree.ShareActivity); err != nil {
 			return nil, err
 		}
 		tree.JoinedAt = nullStringPtr(joinedAt)

@@ -331,12 +331,18 @@ Setting a line, setting an activity and changing a space's choice are each limit
 Others see a status as `status` on `friends[]` in `/v1/home` and `/v1/friends`, and on `members[]` in `GET /v1/trees/:id` (`text`, `emoji`, `activityKind`, `activityName`, each left out when empty, without `clearsAt`). It is sent only:
 
 - while the person is online and not Invisible;
-- to their friends;
-- and to people who share a space with them where they turned sharing on.
+- to their friends, who see the line and the activity;
+- and to people who share a space with them where they turned it on, who see only what was turned on there.
 
-`POST /v1/trees/:id/share-status` with `{ "share": true }` turns sharing on for one space the caller belongs to, and `false` turns it off; anyone else gets `404`. It answers `{ "shareStatus": true }` with the choice now in place, which covers the line and the activity alike. Sharing starts off in every space, and leaving a space turns it off. `GET /v1/trees/:id` tells the caller their own choice as `viewer.shareStatus`. Space owners and moderators see no more than other members.
+`POST /v1/trees/:id/share-status` sets what the members of one space the caller belongs to see: `shareStatus` for the line, `shareActivity` for the activity. Either may be left out, and then stays as it is; a body with neither gets `400`, and anyone not in the space gets `404`. It answers with both choices now in place:
 
-The server keeps only the current status, with no history. It is stored as plain text, so whoever runs the server can read it in the database. Maintenance empties a line once its time has passed. Every change sends `presence.changed`, which says nothing about whose status changed or what it says; a request that changes nothing sends no update. Account deletion removes the status, and the account export includes it (`account.json`) and each space's choice (`trees.json`).
+```json
+{ "shareStatus": true, "shareActivity": false }
+```
+
+Both start off in every space, and leaving a space turns both off. `GET /v1/trees/:id` tells the caller their own choices as `viewer.shareStatus` and `viewer.shareActivity`. Space owners and moderators see no more than other members.
+
+The server keeps only the current status, with no history. It is stored as plain text, so whoever runs the server can read it in the database. Maintenance empties a line once its time has passed. Every change sends `presence.changed`, which says nothing about whose status changed or what it says; a request that changes nothing sends no update. Account deletion removes the status, and the account export includes it (`account.json`) and each space's choices (`trees.json`).
 
 ## Call state
 

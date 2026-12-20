@@ -4,8 +4,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
-import type { ActivityKind } from "@/lib/api";
+import type { ActivityKind, TreeStatusSharing } from "@/lib/api";
 import {
   ACTIVITY_KINDS,
   ACTIVITY_NAME_MAX,
@@ -69,7 +70,7 @@ export function StatusSettings({ data }: { data: RavenShellData }) {
 
       <SettingsSection
         title={`${trees} that see it`}
-        description={`Your friends see your status in every ${tree}. Other members of a ${tree} see it only when you turn it on for that ${tree}: your line, and what you’re using if you share that. Each one starts off.`}
+        description={`Your friends see your status and what you’re using in every ${tree}. Other members of a ${tree} see only what you turn on for that ${tree}. Both start off.`}
       >
         {data.trees.length === 0 ? (
           <SettingsHint>You aren’t in any {trees.toLowerCase()} yet.</SettingsHint>
@@ -77,14 +78,30 @@ export function StatusSettings({ data }: { data: RavenShellData }) {
           <SettingsRows>
             {data.trees.map((item) => {
               const viewer = data.treeDetails[item.id]?.viewer;
+              const share = (choice: TreeStatusSharing) => void data.setTreeShareStatus(item.id, choice).catch(() => undefined);
               return (
-                <SettingsToggleRow
+                <SettingsRow
                   key={item.id}
                   label={item.name}
-                  description={viewer ? undefined : "This hasn’t loaded, so your choice can’t be shown."}
-                  checked={Boolean(viewer?.shareStatus)}
-                  disabled={!viewer}
-                  onChange={(share) => void data.setTreeShareStatus(item.id, share).catch(() => undefined)}
+                  description={viewer ? undefined : "This hasn’t loaded, so your choices can’t be shown."}
+                  control={
+                    <div className="flex items-center gap-5">
+                      <ShareSwitch
+                        label="Status"
+                        description={`Show your status to ${item.name}`}
+                        checked={Boolean(viewer?.shareStatus)}
+                        disabled={!viewer}
+                        onChange={(shareStatus) => share({ shareStatus })}
+                      />
+                      <ShareSwitch
+                        label="What you’re using"
+                        description={`Show what you’re using to ${item.name}`}
+                        checked={Boolean(viewer?.shareActivity)}
+                        disabled={!viewer}
+                        onChange={(shareActivity) => share({ shareActivity })}
+                      />
+                    </div>
+                  }
                 />
               );
             })}
@@ -104,6 +121,28 @@ export function StatusSettings({ data }: { data: RavenShellData }) {
         }}
       />
     </SettingsPage>
+  );
+}
+
+/** One of a space's two choices: a short visible label, and the whole question for screen readers. */
+function ShareSwitch({
+  label,
+  description,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  description: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="flex items-center gap-2 text-small text-muted-foreground">
+      {label}
+      <Switch aria-label={description} checked={checked} disabled={disabled} onCheckedChange={onChange} />
+    </label>
   );
 }
 
@@ -161,7 +200,7 @@ function ActivitySection({
   return (
     <SettingsSection
       title="What you’re using"
-      description={`Raven can show one of the apps you add here while it is open, like “Playing Chess”. Your friends see it, and so do the ${trees} you turned on above. Raven looks at which apps are open on this computer every 15 seconds. That list stays on this computer: only the words and the name you choose for the app are sent, and only while you’re not Invisible.`}
+      description={`Raven can show one of the apps you add here while it is open, like “Playing Chess”. Your friends see it, and so do the members of the ${trees} where you turned on “What you’re using” above. Raven looks at which apps are open on this computer every 15 seconds. That list stays on this computer: only the words and the name you choose for the app are sent, and only while you’re not Invisible.`}
     >
       {!detects ? <SettingsHint>Only the desktop app can see which apps are open.</SettingsHint> : null}
       <SettingsToggleRow

@@ -30,6 +30,7 @@ import type {
   NestDoor,
   OwnStatus,
   PersonStatus,
+  TreeStatusSharing,
 } from "@/lib/api";
 
 export type Presence = "open" | "around" | "focused" | "dnd" | "invisible" | "offline";
@@ -197,8 +198,8 @@ export interface RavenShellData {
   /** Set the line you share. An empty text and emoji clear it. */
   setStatus: (status: { text: string; emoji: string; clearsAt: string | null }) => Promise<void>;
   clearStatus: () => Promise<void>;
-  /** Whether one space's members see your status. Friends see it either way. */
-  setTreeShareStatus: (treeId: string, share: boolean) => Promise<void>;
+  /** What one space's members see: your line, what you are using, or both. Friends see both. */
+  setTreeShareStatus: (treeId: string, choice: TreeStatusSharing) => Promise<void>;
   joinNest: (nestId: string) => Promise<"joined" | "waiting">;
   knockUser: (userId: string) => Promise<void>;
   dismissKnock: (knockId: string) => Promise<void>;

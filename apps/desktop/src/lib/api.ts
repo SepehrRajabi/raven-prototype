@@ -358,7 +358,8 @@ export type ActivityKind = "playing" | "listening" | "watching" | "using";
 
 /**
  * A status as someone else sees it. The server sends it only to the person's friends and
- * to members of the spaces they chose, and never while they are offline or Invisible.
+ * to members of the spaces they chose, with only the parts chosen for that space, and
+ * never while they are offline or Invisible.
  */
 export interface PersonStatus {
   text?: string;
@@ -370,6 +371,12 @@ export interface PersonStatus {
 /** Your own status, with when its line clears. */
 export interface OwnStatus extends PersonStatus {
   clearsAt?: string;
+}
+
+/** What one space's members see of your status: the line, what you are using, or both. */
+export interface TreeStatusSharing {
+  shareStatus?: boolean;
+  shareActivity?: boolean;
 }
 
 export interface TreeJoinRequest {
@@ -545,8 +552,11 @@ export interface TreeDetails {
   /** Scheduled events that are not over, pinned first. Absent from older servers. */
   events?: TreeEvent[];
   /** The asker's role here and what it allows, decided by the server. */
-  /** `shareStatus`: whether this space's members see your status. Absent from older servers. */
-  viewer?: { role: TreeRole; permissions: string[]; shareStatus?: boolean };
+  /**
+   * Whether this space's members see your status line (`shareStatus`) and what you are
+   * using (`shareActivity`). Absent from older servers.
+   */
+  viewer?: { role: TreeRole; permissions: string[]; shareStatus?: boolean; shareActivity?: boolean };
   /** The space's sticker settings. Absent from servers without GIFs and stickers. */
   library?: { savedStickersPublishable: boolean };
 }
@@ -1598,11 +1608,14 @@ export class ApiClient {
     return this.request<{ status: OwnStatus }>("/v1/status/activity", { method: "DELETE", signal });
   }
 
-  /** Whether the members of one space see your status. Friends see it either way. */
-  setTreeShareStatus(treeId: string, share: boolean) {
-    return this.request<{ shareStatus: boolean }>(`/v1/trees/${encodeURIComponent(treeId)}/share-status`, {
+  /**
+   * What the members of one space see: your line, what you are using, or both. A choice
+   * left out stays as it is. Friends see both either way.
+   */
+  setTreeShareStatus(treeId: string, choice: TreeStatusSharing) {
+    return this.request<Required<TreeStatusSharing>>(`/v1/trees/${encodeURIComponent(treeId)}/share-status`, {
       method: "POST",
-      body: JSON.stringify({ share }),
+      body: JSON.stringify(choice),
     });
   }
 

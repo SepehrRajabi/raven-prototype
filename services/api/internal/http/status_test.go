@@ -55,9 +55,15 @@ func statusOfMember(t *testing.T, server *Server, viewer chatPerson, treeID, mem
 	return nil
 }
 
+// statusShare sets whether a space sees person's line.
 func statusShare(t *testing.T, server *Server, person chatPerson, treeID string, share bool) {
 	t.Helper()
-	chatDo(t, server, http.MethodPost, person.token, "/v1/trees/"+treeID+"/share-status", map[string]bool{"share": share}, http.StatusOK)
+	statusShareChoice(t, server, person, treeID, map[string]bool{"shareStatus": share})
+}
+
+func statusShareChoice(t *testing.T, server *Server, person chatPerson, treeID string, choice map[string]bool) TreeViewer {
+	t.Helper()
+	return chatDecode[TreeViewer](t, chatDo(t, server, http.MethodPost, person.token, "/v1/trees/"+treeID+"/share-status", choice, http.StatusOK))
 }
 
 func TestStatusReachesFriendsAndTheSpacesChosen(t *testing.T) {
@@ -134,6 +140,64 @@ func TestStatusReachesFriendsAndTheSpacesChosen(t *testing.T) {
 	}
 }
 
+func TestASpaceSeesOnlyWhatWasTurnedOnForIt(t *testing.T) {
+	server, aliceToken := newTestServer(t)
+	alice := chatAlice(t, server, aliceToken)
+	bob := chatNewPerson(t, server, "bob")
+	carol := chatNewPerson(t, server, "carol")
+	chatBefriend(t, server, alice, bob)
+	tree := chatNewTree(t, server, alice, "Studio", bob, carol)
+	statusOnline(t, server, alice, bob, carol)
+	chatDo(t, server, http.MethodPost, alice.token, "/v1/status", map[string]string{"text": "Mixing tonight", "emoji": "🎧"}, http.StatusOK)
+	chatDo(t, server, http.MethodPost, alice.token, "/v1/status/activity", map[string]string{"kind": "using", "name": "Blender"}, http.StatusOK)
+	both := PersonStatus{Text: "Mixing tonight", Emoji: "🎧", ActivityKind: "using", ActivityName: "Blender"}
+	line := PersonStatus{Text: "Mixing tonight", Emoji: "🎧"}
+	activity := PersonStatus{ActivityKind: "using", ActivityName: "Blender"}
+	seen := func(got *PersonStatus) PersonStatus {
+		if got == nil {
+			return PersonStatus{}
+		}
+		return *got
+	}
+
+	for _, step := range []struct {
+		what   string
+		choice map[string]bool
+		viewer TreeViewer
+		carol  PersonStatus
+	}{
+		{"the line alone", map[string]bool{"shareStatus": true}, TreeViewer{ShareStatus: true}, line},
+		{"both", map[string]bool{"shareActivity": true}, TreeViewer{ShareStatus: true, ShareActivity: true}, both},
+		{"the activity alone", map[string]bool{"shareStatus": false}, TreeViewer{ShareActivity: true}, activity},
+		{"neither", map[string]bool{"shareStatus": false, "shareActivity": false}, TreeViewer{}, PersonStatus{}},
+	} {
+		answer := statusShareChoice(t, server, alice, tree.id, step.choice)
+		if answer.ShareStatus != step.viewer.ShareStatus || answer.ShareActivity != step.viewer.ShareActivity {
+			t.Errorf("%s: answered %+v", step.what, answer)
+		}
+		if viewer := statusTree(t, server, alice, tree.id).Viewer; viewer.ShareStatus != step.viewer.ShareStatus || viewer.ShareActivity != step.viewer.ShareActivity {
+			t.Errorf("%s: the space says %+v", step.what, viewer)
+		}
+		if got := seen(statusOfMember(t, server, carol, tree.id, alice.user.ID)); got != step.carol {
+			t.Errorf("%s: a member sees %+v, want %+v", step.what, got, step.carol)
+		}
+		// A friend sees both, in the space as in their friends list.
+		if got := seen(statusOfMember(t, server, bob, tree.id, alice.user.ID)); got != both {
+			t.Errorf("%s: a friend in the space sees %+v", step.what, got)
+		}
+		if got := seen(statusOfFriend(t, server, bob, alice.user.ID)); got != both {
+			t.Errorf("%s: a friend sees %+v", step.what, got)
+		}
+	}
+
+	// With only the activity on, a member sees nothing while there is no activity.
+	statusShareChoice(t, server, alice, tree.id, map[string]bool{"shareActivity": true})
+	chatDo(t, server, http.MethodDelete, alice.token, "/v1/status/activity", nil, http.StatusOK)
+	if got := statusOfMember(t, server, carol, tree.id, alice.user.ID); got != nil {
+		t.Fatalf("only the line is left, and the space does not see it: %+v", got)
+	}
+}
+
 func TestStatusClearsAtTheChosenTime(t *testing.T) {
 	server, alice, bob, _ := chatPair(t)
 	statusOnline(t, server, alice, bob)
@@ -193,8 +257,10 @@ func TestStatusRefusesWhatIsNotAStatus(t *testing.T) {
 	} {
 		chatDo(t, server, http.MethodPost, alice.token, "/v1/status/activity", body, http.StatusBadRequest)
 	}
-	chatDo(t, server, http.MethodPost, alice.token, "/v1/trees/nowhere/share-status", map[string]bool{"share": true}, http.StatusNotFound)
+	chatDo(t, server, http.MethodPost, alice.token, "/v1/trees/nowhere/share-status", map[string]bool{"shareStatus": true}, http.StatusNotFound)
+	chatDo(t, server, http.MethodPost, alice.token, "/v1/trees/nowhere/share-status", map[string]bool{"shareActivity": true}, http.StatusNotFound)
 	chatDo(t, server, http.MethodPost, alice.token, "/v1/trees/nowhere/share-status", map[string]string{}, http.StatusBadRequest)
+	chatDo(t, server, http.MethodPost, alice.token, "/v1/trees/nowhere/share-status", map[string]bool{"share": true}, http.StatusBadRequest)
 }
 
 func TestActivityEndsWithTheSession(t *testing.T) {
@@ -336,12 +402,12 @@ func TestLeavingASpaceForgetsItsStatusChoice(t *testing.T) {
 	alice := chatAlice(t, server, aliceToken)
 	carol := chatNewPerson(t, server, "carol")
 	tree := chatNewTree(t, server, alice, "Studio", carol)
-	statusShare(t, server, carol, tree.id, true)
+	statusShareChoice(t, server, carol, tree.id, map[string]bool{"shareStatus": true, "shareActivity": true})
 	chatDo(t, server, http.MethodPost, carol.token, "/v1/trees/"+tree.id+"/leave", nil, http.StatusNoContent)
-	chatDo(t, server, http.MethodPost, carol.token, "/v1/trees/"+tree.id+"/share-status", map[string]bool{"share": true}, http.StatusNotFound)
+	chatDo(t, server, http.MethodPost, carol.token, "/v1/trees/"+tree.id+"/share-status", map[string]bool{"shareStatus": true}, http.StatusNotFound)
 	chatDo(t, server, http.MethodPost, alice.token, "/v1/trees/"+tree.id+"/members", map[string]string{"username": "carol"}, http.StatusCreated)
-	if statusTree(t, server, carol, tree.id).Viewer.ShareStatus {
-		t.Fatal("coming back should start with sharing off")
+	if viewer := statusTree(t, server, carol, tree.id).Viewer; viewer.ShareStatus || viewer.ShareActivity {
+		t.Fatalf("coming back should start with sharing off: %+v", viewer)
 	}
 }
 
@@ -418,9 +484,12 @@ func TestStatusChangesAreAnnouncedOnceAndNameNobody(t *testing.T) {
 		{"another verb", http.MethodPost, "/v1/status/activity", map[string]string{"kind": "playing", "name": "Blender"}, 1},
 		{"clearing the activity", http.MethodDelete, "/v1/status/activity", nil, 1},
 		{"an emptied line", http.MethodPost, "/v1/status", map[string]string{}, 1},
-		{"a space left off", http.MethodPost, "/v1/trees/" + tree.id + "/share-status", map[string]bool{"share": false}, 0},
-		{"a space turned on", http.MethodPost, "/v1/trees/" + tree.id + "/share-status", map[string]bool{"share": true}, 1},
-		{"a space still on", http.MethodPost, "/v1/trees/" + tree.id + "/share-status", map[string]bool{"share": true}, 0},
+		{"a space left off", http.MethodPost, "/v1/trees/" + tree.id + "/share-status", map[string]bool{"shareStatus": false}, 0},
+		{"a space turned on", http.MethodPost, "/v1/trees/" + tree.id + "/share-status", map[string]bool{"shareStatus": true}, 1},
+		{"a space still on", http.MethodPost, "/v1/trees/" + tree.id + "/share-status", map[string]bool{"shareStatus": true}, 0},
+		{"its activity turned on", http.MethodPost, "/v1/trees/" + tree.id + "/share-status", map[string]bool{"shareActivity": true}, 1},
+		{"both as they are", http.MethodPost, "/v1/trees/" + tree.id + "/share-status", map[string]bool{"shareStatus": true, "shareActivity": true}, 0},
+		{"both turned off", http.MethodPost, "/v1/trees/" + tree.id + "/share-status", map[string]bool{"shareStatus": false, "shareActivity": false}, 1},
 	} {
 		chatDo(t, server, step.method, alice.token, step.path, step.body, http.StatusOK)
 		if got := statusUpdates(t, stream, alice.user.ID, "alice", "Mixing", "Blender", tree.id); got != step.want {
@@ -505,7 +574,7 @@ func TestAccountExportHoldsYourStatusAndNobodyElses(t *testing.T) {
 	shared := chatNewTree(t, server, alice, "Studio", bob)
 	chatNewTree(t, server, alice, "Elsewhere")
 	statusOnline(t, server, alice, bob)
-	statusShare(t, server, alice, shared.id, true)
+	statusShareChoice(t, server, alice, shared.id, map[string]bool{"shareActivity": true})
 	statusShare(t, server, bob, shared.id, true)
 	chatDo(t, server, http.MethodPost, alice.token, "/v1/status", map[string]string{"text": "Mixing tonight"}, http.StatusOK)
 	chatDo(t, server, http.MethodPost, bob.token, "/v1/status", map[string]string{"text": "Bob is fishing"}, http.StatusOK)
@@ -527,18 +596,19 @@ func TestAccountExportHoldsYourStatusAndNobodyElses(t *testing.T) {
 	}
 	var spaces struct {
 		Trees []struct {
-			Name        string `json:"name"`
-			ShareStatus bool   `json:"shareStatus"`
+			Name          string `json:"name"`
+			ShareStatus   bool   `json:"shareStatus"`
+			ShareActivity bool   `json:"shareActivity"`
 		} `json:"trees"`
 	}
 	if err := json.Unmarshal(files["trees.json"], &spaces); err != nil {
 		t.Fatal(err)
 	}
-	choices := map[string]bool{}
+	choices := map[string][2]bool{}
 	for _, tree := range spaces.Trees {
-		choices[tree.Name] = tree.ShareStatus
+		choices[tree.Name] = [2]bool{tree.ShareStatus, tree.ShareActivity}
 	}
-	if len(choices) != 2 || !choices["Studio"] || choices["Elsewhere"] {
+	if len(choices) != 2 || choices["Studio"] != [2]bool{false, true} || choices["Elsewhere"] != [2]bool{} {
 		t.Fatalf("the export should hold each space's choice: %v", choices)
 	}
 	for name, content := range files {

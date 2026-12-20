@@ -152,7 +152,8 @@ it then. In one-line places (Home, member list, a direct message's header) it fo
 their presence words as "🎧 Mixing tonight", or "Playing Chess" when they typed nothing
 (`PresenceLine`). Someone's role stands apart from it, at the end of the row. A
 sidebar row has room for one phrase, so it shows the status only when there are no presence
-words. Settings › Status chooses the spaces that see yours and the apps that may be
+words. Settings › Status chooses, for each space, whether it sees your line and what you are
+using (two switches on the space's row), and the apps that may be
 shown as what you are using; that list stays on the device (`lib/status.ts`).
 
 ### Conversation — `views/ChatView.tsx`

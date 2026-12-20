@@ -17,8 +17,9 @@ import (
 // they turn it on in the app, what they are using. Only the current one is stored.
 //
 // Others see it when the person is online and not Invisible, and the viewer is their
-// friend or shares a space with them where they share their status (off in every space
-// until they turn it on). Nobody else sees it, space owners and moderators included.
+// friend or shares a space with them where they turned it on. The line and the activity
+// are turned on apart, and both start off in every space. Nobody else sees it, space
+// owners and moderators included.
 
 const (
 	statusTextMaxRunes   = 80
@@ -102,38 +103,52 @@ func (s *Server) ownStatus(userID string) (OwnStatus, error) {
 	return storedStatus(text, emoji, clearsAt, kind, name, time.Now().UTC()), nil
 }
 
-const (
-	statusOfFriendsSQL = `st.user_id IN (SELECT friend_user_id FROM friendships WHERE user_id = ?)`
-	statusInSpacesSQL  = `st.user_id IN (
+const statusOfFriendsSQL = `st.user_id IN (SELECT friend_user_id FROM friendships WHERE user_id = ?)`
+
+// statusInSpacesSQL matches the people who turned column on in an active space the viewer
+// is also a member of.
+func statusInSpacesSQL(column string) string {
+	return `st.user_id IN (
 		SELECT theirs.user_id FROM tree_members theirs
 		JOIN tree_members mine ON mine.tree_id = theirs.tree_id
 		JOIN trees t ON t.id = theirs.tree_id
 		WHERE mine.user_id = ? AND mine.state = 'joined'
-		  AND theirs.state = 'joined' AND theirs.share_status = TRUE
+		  AND theirs.state = 'joined' AND theirs.` + column + ` = TRUE
 		  AND t.status = 'active')`
-)
+}
 
-// statusesSeenBy returns the statuses viewerID may see, by person. It does not know
+// statusesSeenBy returns the statuses viewerID may see, by person: friends see the line
+// and the activity, members of a space only what was turned on for it. It does not know
 // about presence: callers drop the status of anyone offline or Invisible
 // (statusWhenPresent).
 func (s *Server) statusesSeenBy(viewerID string) (map[string]PersonStatus, error) {
-	return s.statusesWhere(viewerID, statusOfFriendsSQL+" OR "+statusInSpacesSQL, viewerID, viewerID)
+	return s.statusesWhere(viewerID,
+		statusOfFriendsSQL+" OR "+statusInSpacesSQL("share_status"),
+		statusOfFriendsSQL+" OR "+statusInSpacesSQL("share_activity"),
+		viewerID, viewerID)
 }
 
 // friendStatusesSeenBy is statusesSeenBy for friends alone. Every client asks for its
 // friends four times a minute, so it does not go through everyone in their spaces.
 func (s *Server) friendStatusesSeenBy(viewerID string) (map[string]PersonStatus, error) {
-	return s.statusesWhere(viewerID, statusOfFriendsSQL, viewerID)
+	return s.statusesWhere(viewerID, statusOfFriendsSQL, statusOfFriendsSQL, viewerID)
 }
 
-func (s *Server) statusesWhere(viewerID, seen string, args ...any) (map[string]PersonStatus, error) {
+// statusesWhere returns the statuses of the people lineSeen or activitySeen match, each
+// with only the part it matched. args fill the placeholders of each condition in turn.
+func (s *Server) statusesWhere(viewerID, lineSeen, activitySeen string, args ...any) (map[string]PersonStatus, error) {
+	params := append(append(append([]any{}, args...), args...), viewerID)
 	rows, err := s.db.Query(
-		`SELECT st.user_id, st.text, st.emoji, st.clears_at, st.activity_kind, st.activity_name
-		 FROM user_status st
-		 WHERE st.user_id <> ?
-		   AND (st.text <> '' OR st.emoji <> '' OR st.activity_name <> '')
-		   AND (`+seen+`)`,
-		append([]any{viewerID}, args...)...,
+		`SELECT user_id, text, emoji, clears_at, activity_kind, activity_name, line_seen, activity_seen FROM (
+		   SELECT st.user_id, st.text, st.emoji, st.clears_at, st.activity_kind, st.activity_name,
+		     CASE WHEN `+lineSeen+` THEN 1 ELSE 0 END AS line_seen,
+		     CASE WHEN `+activitySeen+` THEN 1 ELSE 0 END AS activity_seen
+		   FROM user_status st
+		   WHERE st.user_id <> ?
+		     AND (st.text <> '' OR st.emoji <> '' OR st.activity_name <> '')
+		 ) seen
+		 WHERE (line_seen = 1 AND (text <> '' OR emoji <> '')) OR (activity_seen = 1 AND activity_name <> '')`,
+		params...,
 	)
 	if err != nil {
 		return nil, err
@@ -144,10 +159,18 @@ func (s *Server) statusesWhere(viewerID, seen string, args ...any) (map[string]P
 	for rows.Next() {
 		var userID, text, emoji, kind, name string
 		var clearsAt sql.NullString
-		if err := rows.Scan(&userID, &text, &emoji, &clearsAt, &kind, &name); err != nil {
+		var lineShown, activityShown int
+		if err := rows.Scan(&userID, &text, &emoji, &clearsAt, &kind, &name, &lineShown, &activityShown); err != nil {
 			return nil, err
 		}
-		if status := storedStatus(text, emoji, clearsAt, kind, name, now).PersonStatus; !status.empty() {
+		status := storedStatus(text, emoji, clearsAt, kind, name, now).PersonStatus
+		if lineShown == 0 {
+			status.Text, status.Emoji = "", ""
+		}
+		if activityShown == 0 {
+			status.ActivityKind, status.ActivityName = "", ""
+		}
+		if !status.empty() {
 			statuses[userID] = status
 		}
 	}
@@ -459,50 +482,59 @@ func (s *Server) respondStatus(c *fiber.Ctx, userID string, changed bool) error 
 	return c.JSON(fiber.Map{"status": status})
 }
 
-// setTreeShareStatus lets the caller choose whether the members of one space see their
-// status. Friends see it either way.
+// setTreeShareStatus lets the caller choose what the members of one space see: their
+// line (shareStatus), what they are using (shareActivity), or both. A choice left out
+// stays as it is. Friends see both either way.
 func (s *Server) setTreeShareStatus(c *fiber.Ctx) error {
 	user := currentUser(c)
 	treeID := strings.TrimSpace(c.Params("id"))
 	var body struct {
-		Share *bool `json:"share"`
+		ShareStatus   *bool `json:"shareStatus"`
+		ShareActivity *bool `json:"shareActivity"`
 	}
-	if err := c.BodyParser(&body); err != nil || body.Share == nil {
+	if err := c.BodyParser(&body); err != nil || (body.ShareStatus == nil && body.ShareActivity == nil) {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid share payload")
 	}
-	var shared bool
-	err := s.db.QueryRow(
-		`SELECT share_status FROM tree_members WHERE tree_id = ? AND user_id = ? AND state = 'joined'`, treeID, user.ID,
-	).Scan(&shared)
-	if errors.Is(err, sql.ErrNoRows) {
-		return errStatusNotShown
-	}
+	line, activity, member, err := s.statusSharing(treeID, user.ID)
 	if err != nil {
 		return err
 	}
-	if shared != *body.Share {
-		changed, err := rowsChanged(s.db.Exec(
-			`UPDATE tree_members SET share_status = ?, updated_at = ? WHERE tree_id = ? AND user_id = ? AND state = 'joined'`,
-			*body.Share, database.Now(), treeID, user.ID,
-		))
-		if err != nil {
-			return err
-		}
-		if !changed {
-			return errStatusNotShown
-		}
+	if !member {
+		return errStatusNotShown
+	}
+	if body.ShareStatus != nil {
+		line = *body.ShareStatus
+	}
+	if body.ShareActivity != nil {
+		activity = *body.ShareActivity
+	}
+	changed, err := rowsChanged(s.db.Exec(
+		`UPDATE tree_members SET share_status = ?, share_activity = ?, updated_at = ?
+		 WHERE tree_id = ? AND user_id = ? AND state = 'joined' AND (share_status <> ? OR share_activity <> ?)`,
+		line, activity, database.Now(), treeID, user.ID, line, activity,
+	))
+	if err != nil {
+		return err
+	}
+	if changed {
 		s.statusChanged()
 	}
-	return c.JSON(fiber.Map{"shareStatus": *body.Share})
+	return c.JSON(fiber.Map{"shareStatus": line, "shareActivity": activity})
 }
 
-func (s *Server) sharesStatusIn(treeID, userID string) (bool, error) {
-	var share bool
-	err := s.db.QueryRow(
-		`SELECT share_status FROM tree_members WHERE tree_id = ? AND user_id = ? AND state = 'joined'`, treeID, userID,
-	).Scan(&share)
+// sharesStatusIn says whether userID shows their line and their activity in a space,
+// false for both when they are not a member.
+func (s *Server) sharesStatusIn(treeID, userID string) (line, activity bool, err error) {
+	line, activity, _, err = s.statusSharing(treeID, userID)
+	return line, activity, err
+}
+
+func (s *Server) statusSharing(treeID, userID string) (line, activity, member bool, err error) {
+	err = s.db.QueryRow(
+		`SELECT share_status, share_activity FROM tree_members WHERE tree_id = ? AND user_id = ? AND state = 'joined'`, treeID, userID,
+	).Scan(&line, &activity)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return false, false, false, nil
 	}
-	return share, err
+	return line, activity, err == nil, err
 }

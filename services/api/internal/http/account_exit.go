@@ -359,7 +359,7 @@ func (s *Server) deleteAccountCore(user User, erase bool) error {
 		{`DELETE FROM chat_members WHERE user_id = ? AND conversation_id IN (SELECT id FROM chat_conversations WHERE kind = 'nest')`, []any{user.ID}},
 		{`DELETE FROM chat_message_hides WHERE user_id = ?`, []any{user.ID}},
 		{`DELETE FROM chat_user_settings WHERE user_id = ?`, []any{user.ID}},
-		{`UPDATE tree_members SET state = 'left', role = 'member', share_status = FALSE, left_at = ?, updated_at = ? WHERE user_id = ? AND state = 'joined'`, []any{now, now, user.ID}},
+		{`UPDATE tree_members SET state = 'left', role = 'member', share_status = FALSE, share_activity = FALSE, left_at = ?, updated_at = ? WHERE user_id = ? AND state = 'joined'`, []any{now, now, user.ID}},
 		{`DELETE FROM tree_join_requests WHERE user_id = ?`, []any{user.ID}},
 		{`DELETE FROM tree_access_rules WHERE subject_user_id = ?`, []any{user.ID}},
 		{`DELETE FROM nest_members WHERE user_id = ?`, []any{user.ID}},

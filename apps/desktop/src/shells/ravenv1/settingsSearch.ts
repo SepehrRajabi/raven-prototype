@@ -111,7 +111,7 @@ function pages({ labels, mac }: SettingsSearchContext): PageSpec[] {
       keywords: ["custom status", "what i'm doing", "activity", "playing", "presence", "mood"],
       sections: [
         { title: "Your status", keywords: ["set status", "clear status", "emoji"] },
-        { title: `${labels.treePlural} that see it`, keywords: ["share status", "who sees", "privacy", "visibility"] },
+        { title: `${labels.treePlural} that see it`, keywords: ["share status", "share activity", "who sees", "privacy", "visibility"] },
         {
           title: "What you’re using",
           keywords: ["activity", "game", "playing", "listening", "apps", "rich presence"],

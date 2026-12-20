@@ -399,7 +399,7 @@ func (s *Server) getTree(c *fiber.Ctx) error {
 		return err
 	}
 	viewer := treeViewerFor(role)
-	if viewer.ShareStatus, err = s.sharesStatusIn(treeID, user.ID); err != nil {
+	if viewer.ShareStatus, viewer.ShareActivity, err = s.sharesStatusIn(treeID, user.ID); err != nil {
 		return err
 	}
 	return c.JSON(TreeDetails{Tree: tree, Members: members, ActiveNests: active, InactiveNests: inactive, JoinRequests: requests, Rules: rules, Notes: notes, Events: events, Library: library, Viewer: viewer})

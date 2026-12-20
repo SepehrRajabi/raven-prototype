@@ -13,7 +13,7 @@ import { stopAllSessions } from "@/lib/workshop";
 import { knockAge, loadNotificationSettings, newProfileKnocks, notificationCommands, type SeenKnocks } from "@/lib/notifications";
 import type { NestEntryNotice, PendingItem, RavenShellData, SelectablePresence, ShellPerson, UILabelCopy } from "./state";
 import { defaultPreferences, displayNameFor, labelsForPreference, presenceFromApi } from "./state";
-import { ApiError, type KnockReply, type NestDoor, type ProfileKnockState } from "@/lib/api";
+import { ApiError, type KnockReply, type NestDoor, type ProfileKnockState, type TreeStatusSharing } from "@/lib/api";
 import { toast } from "@/components/ui/toast";
 import { answerToast, answerUntil, knockAnswers, newKnockAnswers } from "./knockReplies";
 import { useActivitySharing } from "./useActivitySharing";
@@ -941,9 +941,9 @@ export function useRavenShellData(): RavenShellData {
     [runMutation],
   );
   const setTreeShareStatus = useCallback(
-    (treeId: string, share: boolean) =>
+    (treeId: string, choice: TreeStatusSharing) =>
       runMutation(async () => {
-        await api.setTreeShareStatus(treeId, share);
+        await api.setTreeShareStatus(treeId, choice);
       }),
     [runMutation],
   );
