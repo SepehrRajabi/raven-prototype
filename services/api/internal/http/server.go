@@ -73,6 +73,12 @@ type Server struct {
 	metrics            *serverMetrics
 	chatLocks          *keyedMutex
 	chatForwards       chatForwardBudget
+	// chatFileDeclare keeps the check for room and the declaration of a file together.
+	// chatFileLocks lets one request at a time store a chunk, and chatFileArrivals wakes
+	// downloads waiting for one.
+	chatFileDeclare  sync.Mutex
+	chatFileLocks    *keyedMutex
+	chatFileArrivals *chatFileArrivals
 	// linkPreviews fetches the cards for links in messages; nil when they are off.
 	linkPreviews *chatLinkPreviewer
 	// inviteLocks keeps one account's invite count and insert together.
@@ -253,6 +259,8 @@ func New(db *database.DB) *Server {
 		events:                newEventBroker(),
 		metrics:               newServerMetrics(),
 		chatLocks:             newKeyedMutex(),
+		chatFileLocks:         newKeyedMutex(),
+		chatFileArrivals:      newChatFileArrivals(),
 		linkPreviews:          newChatLinkPreviewerFromEnv(),
 		inviteLocks:           newKeyedMutex(),
 		serverVersion:         fallbackString(os.Getenv("RAVEN_VERSION"), "0.1.0"),
@@ -327,8 +335,11 @@ const (
 	// uploadReadTimeout is how long an upload may take to arrive: 20 MB at about
 	// 300 kbit/s.
 	uploadReadTimeout = 10 * time.Minute
-	// downloadWriteTimeout is how long a file or an account export may take to be sent.
+	// downloadWriteTimeout is how long a picture or other stored media may take to be sent.
 	downloadWriteTimeout = 30 * time.Minute
+	// fileWriteTimeout is the same for a whole file sent in chat, or an account export with
+	// such files in it: 2 GB at about 50 KB/s.
+	fileWriteTimeout = 12 * time.Hour
 	// streamWriteTimeout stands in for "no limit" on an event stream, which stays open
 	// as long as the app does. fasthttp reads zero as "use the default", so it is long
 	// instead. The stream itself notices a client that went away from its keepalives.
@@ -343,15 +354,30 @@ func requestLimits(method, path string) fasthttp.RequestConfig {
 	config := fasthttp.RequestConfig{MaxRequestBodySize: defaultBodyBytes}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	switch {
+	case method == fiber.MethodPut && isFileChunkPath(parts):
+		config.MaxRequestBodySize = chatFileMaxChunkBytes + 64*1024
+		config.ReadTimeout = uploadReadTimeout
 	case method == fiber.MethodPut && isUploadPath(parts):
 		config.MaxRequestBodySize = maxUploadBodyBytes
 		config.ReadTimeout = uploadReadTimeout
 	case method == fiber.MethodGet && path == "/v1/nest-events":
 		config.WriteTimeout = streamWriteTimeout
+	case method == fiber.MethodGet && (isFileContentPath(parts) || path == "/v1/account/export"):
+		config.WriteTimeout = fileWriteTimeout
 	case method == fiber.MethodGet && isDownloadPath(parts):
 		config.WriteTimeout = downloadWriteTimeout
 	}
 	return config
+}
+
+// isFileChunkPath is one chunk of a file sent in chat.
+func isFileChunkPath(parts []string) bool {
+	return len(parts) == 9 && parts[0] == "v1" && parts[1] == "chat" && parts[2] == "conversations" && parts[4] == "attachments" && parts[6] == "file" && parts[7] == "chunks"
+}
+
+// isFileContentPath is a whole file sent in chat, in one answer.
+func isFileContentPath(parts []string) bool {
+	return len(parts) == 8 && parts[0] == "v1" && parts[1] == "chat" && parts[2] == "conversations" && parts[4] == "attachments" && parts[6] == "file" && parts[7] == "content"
 }
 
 // isUploadPath is a chat attachment variant or a library original, the two routes that
@@ -504,6 +530,7 @@ func (s *Server) routes() {
 	s.registerAdminRoutes(authenticated)
 	service := authenticated.Use(s.requireCompatibleClient)
 	s.registerChatRoutes(service)
+	s.registerAccountFileRoutes(service)
 	s.registerLibraryRoutes(service)
 	s.registerWorkshopRoutes(service)
 	service.Get("/invites", s.listInvites)

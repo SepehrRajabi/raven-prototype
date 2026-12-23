@@ -1,7 +1,6 @@
 package http
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"log"
@@ -104,7 +103,7 @@ func (s *Server) drainChatObjectPurges() error {
 			}
 			continue
 		}
-		if err := s.profileMedia.Delete(context.Background(), key); err != nil {
+		if err := s.purgeChatObject(key); err != nil {
 			var attempts int
 			if err := s.db.QueryRow(`UPDATE chat_object_purges SET attempts = attempts + 1 WHERE object_key = ? AND attempts < 20 RETURNING attempts`, key).Scan(&attempts); err != nil {
 				return err
@@ -121,7 +120,7 @@ func (s *Server) drainChatObjectPurges() error {
 	return nil
 }
 
-// chatRequestBodyLimit keeps every route except a variant or library upload to 1 MB. The global
+// chatRequestBodyLimit keeps every route except a variant, chunk or library upload to 1 MB. The global
 // BodyLimit has to fit the largest upload, and fasthttp reads the body before any handler
 // runs, so this saves parsing, not memory.
 func chatRequestBodyLimit(c *fiber.Ctx) error {
@@ -131,6 +130,7 @@ func chatRequestBodyLimit(c *fiber.Ctx) error {
 	upload := c.Method() == fiber.MethodPut && len(parts) == 8 && parts[0] == "v1" && parts[1] == "chat" && parts[2] == "conversations" && parts[4] == "attachments" && parts[6] == "variants"
 	// The library original route allows the 20 MB a GIF or video can start as.
 	upload = upload || (c.Method() == fiber.MethodPut && len(parts) == 5 && parts[0] == "v1" && parts[1] == "library" && parts[2] == "assets" && parts[4] == "original")
+	upload = upload || (c.Method() == fiber.MethodPut && isFileChunkPath(parts))
 	if !upload && (c.Request().Header.ContentLength() > 1024*1024 || len(c.Body()) > 1024*1024) {
 		return fiber.NewError(413, "That request is too large.")
 	}

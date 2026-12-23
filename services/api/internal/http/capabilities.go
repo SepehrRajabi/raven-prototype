@@ -34,6 +34,11 @@ type UserCapabilities struct {
 	// when the server's RAVEN_WORKSHOP_PORTS switch is on.
 	SharePorts bool `json:"sharePorts"`
 	UsePorts   bool `json:"usePorts"`
+	// SendFiles is sending files other than chat pictures. Receiving needs nothing.
+	SendFiles bool `json:"sendFiles"`
+	// MaxFilesGB is how much the files they sent may take on the server. Nil means no
+	// limit.
+	MaxFilesGB *int `json:"maxFilesGb"`
 }
 
 var (
@@ -59,6 +64,7 @@ func allCapabilities() UserCapabilities {
 		CreateInvites: true,
 		SharePorts:    true,
 		UsePorts:      true,
+		SendFiles:     true,
 	}
 }
 
@@ -84,15 +90,24 @@ func (caps *UserCapabilities) set(capability string, allowed bool, limit *int) {
 		caps.SharePorts = allowed
 	case database.CapabilityWorkshopUsePorts:
 		caps.UsePorts = allowed
+	case database.CapabilityFilesSend:
+		caps.SendFiles = allowed
+		caps.MaxFilesGB = limit
 	}
 }
 
-// normalize applies the two dependencies between capabilities: nobody sends what they
-// cannot read, and nobody starts a Nest they could not then join.
+// normalize applies the dependencies between capabilities: nobody sends what they cannot
+// read, nobody sends files who cannot send messages, and nobody starts a Nest they could not then join.
 func (caps *UserCapabilities) normalize() {
 	if !caps.ReadMessages {
 		caps.SendMessages = false
 		caps.CreateGroups = false
+	}
+	if !caps.SendMessages {
+		caps.SendFiles = false
+	}
+	if !caps.SendFiles {
+		caps.MaxFilesGB = nil
 	}
 	if !caps.JoinRooms {
 		caps.StartRooms = false

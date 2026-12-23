@@ -6,7 +6,7 @@ import type { AdminUser, CapabilityMode, SessionUser, UserCapability, UserDetail
 import { ImageViewer } from "../components/ImageViewer";
 import { SendMessageDialog } from "../components/SendMessageDialog";
 import { Badge, Button, ConfirmDialog, Dialog, Field, Input, List, Loading, Notice, PageHeader, Row, Section, Select, TemporaryPasswordDialog } from "../components/ui";
-import { CAPABILITY_LIMITS, capabilityText, describeEffective, formatAgo, formatDate, formatDateTime } from "../lib/format";
+import { CAPABILITY_LIMITS, capabilityText, describeEffective, formatAgo, formatBytes, formatDate, formatDateTime } from "../lib/format";
 import { IMAGE_TYPES, imageProblem } from "../lib/image";
 import { routeHref } from "../lib/route";
 import { errorMessage, useLoad } from "../lib/useLoad";
@@ -89,6 +89,7 @@ export function UserView({ api, userId, me }: { api: AdminApi; userId: string; m
         <Fact label="Last seen" value={formatAgo(user.lastSeenAt)} />
         <Fact label="Password changed" value={formatDate(user.passwordChangedAt)} />
         <Fact label="Signed-in devices" value={String(sessions.length)} />
+        {detail.data.filesBytes !== undefined ? <Fact label="Files sent" value={formatBytes(detail.data.filesBytes)} /> : null}
         {detail.data.invitedBy ? <Fact label="Invited by" value={`${detail.data.invitedBy.displayName} (@${detail.data.invitedBy.username})`} /> : null}
       </dl>
 
@@ -391,7 +392,7 @@ function CapabilityRow({ api, userId, capability, isAdmin, onChanged, onError }:
   };
   const defaultText = capability.defaultAllowed
     ? capability.defaultLimit !== null
-      ? `Default (allowed, up to ${capability.defaultLimit})`
+      ? `Default (allowed, up to ${capability.defaultLimit}${capability.capability === "files.send" ? " GB" : ""})`
       : "Default (allowed)"
     : "Default (not allowed)";
   const limitText = CAPABILITY_LIMITS[capability.capability];

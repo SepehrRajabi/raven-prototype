@@ -560,6 +560,9 @@ func chatCopyAttachmentsTx(tx *database.Tx, fromMessageID, toMessageID string, t
 		return err
 	}
 	for _, id := range ids {
+		if err := chatFileCopyableTx(tx, id); err != nil {
+			return err
+		}
 		var assetID sql.NullString
 		if err := tx.QueryRow(`SELECT asset_id FROM chat_attachments WHERE id = ?`, id).Scan(&assetID); err != nil {
 			return err

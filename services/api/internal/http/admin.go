@@ -154,8 +154,8 @@ func knownCapability(capability string) bool {
 	return false
 }
 
-// normalizeCapabilityLimit keeps a limit only where one means something: on owned Trees
-// and on open invites.
+// normalizeCapabilityLimit keeps a limit only where one means something: on owned Trees,
+// on open invites and on sent files.
 func normalizeCapabilityLimit(capability string, allowed bool, limit *int) (*int, error) {
 	if !allowed || limit == nil {
 		return nil, nil
@@ -168,6 +168,10 @@ func normalizeCapabilityLimit(capability string, allowed bool, limit *int) (*int
 	case database.CapabilityInvitesCreate:
 		if *limit < 1 || *limit > 100 {
 			return nil, fiber.NewError(fiber.StatusBadRequest, "A limit on open invites must be between 1 and 100, or left empty for none.")
+		}
+	case database.CapabilityFilesSend:
+		if *limit < 1 || *limit > 100000 {
+			return nil, fiber.NewError(fiber.StatusBadRequest, "A limit on sent files must be between 1 and 100000 GB, or left empty for none.")
 		}
 	default:
 		return nil, nil

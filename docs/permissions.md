@@ -44,6 +44,7 @@ setting per account: follow the default, allow, or don't allow.
 | `messages.send` | Chat is read-only. Needs `messages.read`. |
 | `groups.create` | Cannot create group chats. Needs `messages.read`. |
 | `workshop.share_ports` | Cannot publish a port in the Workshop. Allowed by default; port sharing as a whole also needs the server's `RAVEN_WORKSHOP_PORTS=on`. |
+| `files.send` | Cannot send files (pictures still can be sent). Allowed by default with a limit of 5: the GB all the files the account has sent, and that are still stored, may take together. A file counts once, for its sender, however often it is forwarded. Administrators have no limit. |
 | `workshop.use_ports` | Cannot connect to a port someone shared. Allowed by default. |
 | `invites.create` | Cannot make invite codes. Starts off. Allowed, it can carry a limit on open invites. Always off while the server's Invitations switch is off, administrators included. |
 

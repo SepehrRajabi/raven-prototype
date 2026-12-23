@@ -57,7 +57,7 @@ Defaults chosen during the build. Each is one constant or one check to change:
   There is no `[label](address)` form, because a link whose words differ from where it goes
   is how people are tricked.
 
-Not in the desktop client yet: attachments (the server supports stored images).
+Not in the desktop client yet: files (the server supports them, see Files below).
 Not in this version: mentions, search, forwarding, pinning, end-to-end
 encryption, auto-delete timers, per-nest permissions, and "last seen".
 
@@ -256,6 +256,8 @@ The SQL runs on PostgreSQL (production) and SQLite (local use and the default te
 | `chat_messages` | `seq`, `changed_seq`, sender, `client_message_id`, kind (`text` or `system`), body, reply target, edit and delete marks. Unique on `(conversation_id, seq)` and on `(conversation_id, sender_id, client_message_id)`. |
 | `chat_attachments` | Ordered attachment descriptions, uploader and retry id, conversation, optional message, open `kind`/`source`, dimensions, placeholder and metadata. `message_id` deliberately has no foreign key so bulk message deletes never depend on order. |
 | `chat_attachment_variants` | Named variants declared at create time; an immutable object key and upload time are filled by PUT. All declared variants must have keys before send; a future peer source with no variants is ready immediately. |
+| `chat_files` | One row per stored file, by object key: sender, size, chunk size, state, and the chunks' hashes once complete. Copies share it. Migration `2026122301_chat_files`. |
+| `chat_file_chunks` | Which chunks of an unfinished file are stored, with their hashes. Cleared when it completes. |
 | `chat_object_purges` | Durable object keys queued inside the deletion transaction, with retry attempts. |
 | `chat_link_previews` | One card per message: address, title, description, site name, picture key, type and size. Migration `2026111001_chat_link_previews`. `removed_at` marks a card its sender removed; such a row keeps only the address. |
 | `chat_reactions` | Emoji, message, conversation, person and creation time; unique on `(message_id, user_id, emoji)`. Migration `2026103102_chat_reactions` runs on SQLite and PostgreSQL. Delete for everyone and group/tree deletion remove the rows; hiding and clearing retain them. |
@@ -295,7 +297,7 @@ Edits change only the caption, which may be empty when attachments exist.
 `ChatMessage.attachments` is an ordered list of `{id, kind, source, contentType, size,
 name?, width?, height?, durationMs?, placeholder?, variants, meta?}`. History, catch-up,
 send/edit responses and message events carry it. Deleted messages omit attachments.
-Conversation previews and visible reply references carry only `[{kind}]`; an empty
+Conversation previews and visible reply references carry only `[{kind}]`, and a file's `name`; an empty
 caption still has an empty excerpt. Description/variant loading uses one joined query
 per page, including visible reply targets. Creating or uploading sends no events.
 
@@ -306,6 +308,52 @@ older than 24 hours, then drains up to 100 keys per run (every 10 seconds). Fail
 increment attempts and log the key only; at 20 failures a final log is written and the
 key remains queued for operator attention without further automatic retries.
 Object keys use `RAVEN_CHAT_MEDIA_PREFIX` (default `chat-attachments`).
+
+### Files
+
+An attachment of kind `file` (`source: "stored"`) holds a file of any type
+(`internal/http/chat_files.go`). It is declared with `POST /attachments` like a picture,
+with a `name` and no `variants`, and has one variant, `original`, whose key names a row in
+`chat_files`. Kind `file` is refused (`422`), and not announced, when the store cannot
+keep files in chunks.
+
+It arrives in chunks of `chunkSize` bytes (4 MB by default; the last is shorter), in any
+order and over several connections. It can be sent before it is complete: people then
+download the chunks that are here while the rest arrive. `fileState` on the attachment is
+`uploading`, `complete` or `stopped`. When it changes on a sent message, the message gets
+a new `changed_seq` and a `message.updated` event.
+
+Under `/v1/chat/conversations/:id/attachments/:attachmentId`:
+
+| Method and path | Behavior |
+|---|---|
+| `GET /file` | For the uploader, to resume: `{state, size, chunkSize, hashes}`, one SHA-256 per chunk, `""` for one that is missing. |
+| `PUT /file/chunks/:n` | Raw bytes with their SHA-256 in `X-Chunk-SHA256`. Uploader only, and only while they may send there. Returns `{state, stored, chunks}`. The same chunk again is a no-op; other bytes for a stored chunk are `409`, a wrong length or hash `422`. The last chunk completes the file. |
+| `GET /file/chunks/:n` | One chunk, with its hash in `X-Chunk-SHA256`. A chunk that has not arrived is waited for, up to 25 seconds, then `204`: ask again. Access is checked again after each wait. |
+| `GET /file/content` | The whole file, or one `Range` of it, once it is complete (`409` before). Always `application/octet-stream` and `Content-Disposition: attachment`, so a browser never opens it as a page. |
+| `POST /file/stop` | The uploader gives up. The bytes are deleted and the message stays, saying `stopped`. |
+
+Read access follows the same rules as a picture's. The variant route answers `404` for
+`original`, because it reads an object whole into memory.
+
+- **Counting.** A file counts for its sender, once, until the last message holding it is
+  gone. Forwarded and saved copies share the stored bytes and count for nobody else. A
+  file still arriving counts in full. The limit is on the `files.send` capability.
+- **Copies.** Only a complete file can be forwarded or saved (`409` otherwise). Deleting
+  the original for everyone deletes the copies, as with any message. Deleting a whole
+  group or space does not: copies elsewhere stay, and the file keeps counting for its
+  sender.
+- **`GET /v1/account/files?offset=`** lists what a person has sent, largest first, 50 at a
+  time: `{usedBytes, limitBytes?, allowed, files: [{id, name, size, state, createdAt,
+  conversationId?, messageId?, seq?}], more}`. The place is given only while they can
+  still open it. Forwards by other people are not mentioned.
+- **`DELETE /v1/account/files/:id`** erases every message that holds the file, copies
+  included, even in a conversation the sender has left.
+- **Storage.** On disk a file is one file, written at each chunk's offset and flushed to
+  disk when complete. In S3 each chunk is an object, `<key>/<n>`. Keys use
+  `RAVEN_FILES_MEDIA_PREFIX` (default `chat-files`). The server's settings are in
+  `docs/self-hosting.md`.
+- The account export includes the complete files in the messages it holds, as they are.
 
 ### Desktop attachment preparation
 
