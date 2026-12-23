@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -446,14 +447,24 @@ func exportSlug(summary ChatConversation) string {
 	return name + "-" + id
 }
 
-var exportUnsafeFile = regexp.MustCompile(`[^A-Za-z0-9._ -]+`)
+var exportUnsafeFile = regexp.MustCompile(`[^\p{L}\p{M}\p{N}._ ()\x{200C}-]+`)
 
 // exportFileName is an attachment's name made safe to use inside the archive.
 func exportFileName(a ChatAttachment) string {
 	name := exportUnsafeFile.ReplaceAllString(path.Base(strings.ReplaceAll(a.Name, `\`, "/")), "_")
 	name = strings.Trim(name, ". ")
 	if name == "" {
-		name = a.Kind
+		return a.Kind
 	}
-	return name
+	// The id goes in front, and file systems allow 255 bytes in all.
+	extension := path.Ext(name)
+	if len(extension) > 20 {
+		extension = ""
+	}
+	stem := strings.TrimSuffix(name, extension)
+	for len(stem)+len(extension) > 200 {
+		_, size := utf8.DecodeLastRuneInString(stem)
+		stem = stem[:len(stem)-size]
+	}
+	return stem + extension
 }
