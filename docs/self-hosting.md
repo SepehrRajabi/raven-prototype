@@ -89,8 +89,12 @@ Two things hold your data: the database and the `raven_media` volume.
 mkdir -p backups
 docker compose exec -T postgres pg_dump --username raven --dbname raven --format custom > backups/raven-$(date -u +%Y%m%dT%H%M%SZ).dump
 docker run --rm -v "$(basename "$PWD")_raven_media:/media:ro" -v "$PWD/backups:/out" debian:12-slim \
-  tar -czf /out/raven-media-$(date -u +%Y%m%d).tar.gz -C /media .
+  tar --exclude='./chat-files' -czf /out/raven-media-$(date -u +%Y%m%d).tar.gz -C /media .
 ```
+
+The archive excludes `chat-files/`. Files have no backup unless you set up a separate
+mirror. Copy that folder to a separate disk, keep deleted files for 14 days, and test
+restoring it. Do not sync an absent or empty source with deletion enabled.
 
 (The volume is named `<folder>_raven_media`; check with `docker volume ls`.) Copy the files off
 the machine. Restore a dump with `pg_restore --clean --dbname raven` inside the `postgres`
@@ -127,8 +131,7 @@ for everyone under Settings in the admin dashboard, or for one account on its pa
 - A download may wait up to 25 seconds for a part that has not been uploaded yet. Proxy
   read timeouts must be longer than that.
 - An unfinished file is given up 3 days after its last part arrived.
-- Files live under `chat-files/` in the media volume, and can make the media backup above
-  much larger. Back that folder up separately if the rest should stay small.
+- Files live under `chat-files/` in the media volume and need the separate backup described above.
 
 ## Port sharing (Workshop)
 

@@ -130,6 +130,9 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:?S3_SECRET_KEY is required}
       S3_PATH_STYLE: ${S3_PATH_STYLE:-true}
       RAVEN_MEDIA_PREFIX: ${RAVEN_MEDIA_PREFIX:-profile-images}
+      RAVEN_FILES_MAX_MB: ${RAVEN_FILES_MAX_MB:-2048}
+      RAVEN_FILES_MIN_FREE_MB: ${RAVEN_FILES_MIN_FREE_MB:-3072}
+      RAVEN_FILES_CHUNK_KB: ${RAVEN_FILES_CHUNK_KB:-4096}
       RAVEN_CHAT_MEDIA_PREFIX: ${RAVEN_CHAT_MEDIA_PREFIX:-chat-attachments}
       # "on" lets the server read the pages people link to in chat, for link previews.
       RAVEN_LINK_PREVIEWS: ${RAVEN_LINK_PREVIEWS:-off}

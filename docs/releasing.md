@@ -231,21 +231,42 @@ The Compose file, edge config and firewall scripts are kept in `infra/raven/`.
   see [Backups](#backups).
 - The data as it was when Raven left Vala is in `/srv/raven/pre-migration/` (root only).
 
+### Before the first release with files
+
+1. Prepare a separate mounted disk for file backups and set `RAVEN_BACKUP_FILES_MIRROR`
+   in `/etc/raven-backup.env` to an absolute directory on it, with an empty folder named
+   `current` inside. Run the backup and verify
+   a restore, including the mirror. Files have no backup without this setting.
+2. Check free space on the media and mirror disks for stored files, deleted copies and
+   growth. The API reserves 3072 MB by default.
+3. Install the updated edge configuration, run `nginx -t`, and reload nginx.
+4. Set the file size, free space and chunk size Compose variables if the documented
+   defaults do not fit; recreate the API service.
+5. Optionally compare transfer measurements with cubic and BBR under the same conditions
+   before changing the host congestion control.
+
 ### Backups
 
 `raven-backup.timer` runs `/srv/raven/backup-raven.sh` nightly. It dumps the database,
-checks the dump with `pg_restore --list`, archives `/srv/raven/media`, checks the archive
+checks the dump with `pg_restore --list`, archives `/srv/raven/media` except `chat-files/`, checks the archive
 with `tar -t`, and deletes backups older than 3 days. By default the backups stay
 unencrypted on this machine (root only), which does not protect against losing the host.
-Two optional steps, set in `/etc/raven-backup.env` (mode 600), change that:
+Three optional steps, set in `/etc/raven-backup.env` (mode 600), change that:
 
 ```sh
+# Keep one copy of the files people sent on another disk. Without it they have no backup.
+# Create the folder "current" in it once, while that disk is mounted.
+RAVEN_BACKUP_FILES_MIRROR=/mnt/raven-files-backup
 # Encrypt each backup to these age public keys and remove the plaintext.
 RAVEN_BACKUP_AGE_RECIPIENTS=/etc/raven-backup.recipients
 # Copy the night's encrypted files to another machine with rsync over ssh.
 RAVEN_BACKUP_OFFSITE=backup@offsite.example:/srv/raven-backups/
 RAVEN_BACKUP_SSH="ssh -i /root/.ssh/raven-backup -o BatchMode=yes"
 ```
+
+The file mirror contains unencrypted data: protect its disk and access separately. It keeps
+one current copy and deleted or replaced files for 14 days. Missing or empty sources do
+not change the mirror. The restore drill checks the archive, not the file mirror.
 
 Encryption needs `apt install age`. Keep the matching private key off this host: anyone
 with it can read every message in the backups. The off-site copy is refused unless

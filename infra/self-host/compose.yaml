@@ -123,6 +123,9 @@ services:
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?LIVEKIT_API_SECRET is required}
       # Profile pictures and chat images live on this volume; no S3 needed.
       RAVEN_MEDIA_DIR: /var/lib/raven/media
+      RAVEN_FILES_MAX_MB: ${RAVEN_FILES_MAX_MB:-2048}
+      RAVEN_FILES_MIN_FREE_MB: ${RAVEN_FILES_MIN_FREE_MB:-3072}
+      RAVEN_FILES_CHUNK_KB: ${RAVEN_FILES_CHUNK_KB:-4096}
       # "on" lets the server read the pages people link to in chat, for link previews.
       RAVEN_LINK_PREVIEWS: ${RAVEN_LINK_PREVIEWS:-off}
       # Your reverse proxy reaches the API from the host's Docker bridge, which is in

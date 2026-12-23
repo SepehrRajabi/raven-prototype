@@ -112,6 +112,9 @@ services:
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?LIVEKIT_API_SECRET is required}
       # Profile pictures and chat images: files under this directory (host: /srv/raven/media).
       RAVEN_MEDIA_DIR: /var/lib/raven/media
+      RAVEN_FILES_MAX_MB: ${RAVEN_FILES_MAX_MB:-2048}
+      RAVEN_FILES_MIN_FREE_MB: ${RAVEN_FILES_MIN_FREE_MB:-3072}
+      RAVEN_FILES_CHUNK_KB: ${RAVEN_FILES_CHUNK_KB:-4096}
       # "on" lets the server read the pages people link to in chat, for link previews.
       RAVEN_LINK_PREVIEWS: ${RAVEN_LINK_PREVIEWS:-off}
       RAVEN_TRUSTED_PROXIES: ${RAVEN_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}
