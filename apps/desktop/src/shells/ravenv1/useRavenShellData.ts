@@ -1094,11 +1094,15 @@ export function derivePeople(home: HomeState | null, treeDetails: Record<string,
   // Friends, tree members and people in a nest come with where they are. Someone known
   // only through a friend request does not.
   const located = new Set<string>();
+  // Friends and tree members come with the presence the server gave. "Offline" there may be
+  // someone Invisible, so being in a nest or knocking does not make them open to talk.
+  const told = new Set<string>();
 
   for (const friend of home.friends) {
     const person = ensure(friend.userId, displayNameFor(friend), friend.username);
     person.relationship = "friend";
     located.add(person.id);
+    told.add(person.id);
     person.presence = presenceFromApi({ state: friend.presenceState, reachability: friend.reachability });
     if (friend.status) person.status = friend.status;
     if (friend.activeNestId && !person.activeNestIds.includes(friend.activeNestId)) person.activeNestIds.push(friend.activeNestId);
@@ -1110,6 +1114,7 @@ export function derivePeople(home: HomeState | null, treeDetails: Record<string,
       // A space nickname stays in its space: people everywhere else go by their usual name.
       const person = ensure(member.userId, member.usualName || displayNameFor(member), member.username);
       located.add(person.id);
+      told.add(person.id);
       if (person.relationship !== "friend") {
         person.presence = presenceFromApi({ state: member.presenceState, reachability: member.reachability });
         // The server sends the same status in every space it sends it in at all. A friend's
@@ -1125,7 +1130,7 @@ export function derivePeople(home: HomeState | null, treeDetails: Record<string,
       if (participant.userId === home.user.id) continue;
       const person = ensure(participant.userId, displayNameFor(participant), participant.username);
       located.add(person.id);
-      if (person.relationship !== "friend" && person.presence === "offline") person.presence = "open";
+      if (!told.has(person.id)) person.presence = "open";
       if (!person.activeNestIds.includes(nest.id)) person.activeNestIds.push(nest.id);
     }
   }
@@ -1134,7 +1139,7 @@ export function derivePeople(home: HomeState | null, treeDetails: Record<string,
     if (knock.fromUserId === home.user.id) continue;
     const person = ensure(knock.fromUserId, knock.fromDisplayName || knock.fromUsername, knock.fromUsername);
     located.add(person.id);
-    if (person.relationship !== "friend" && person.presence === "offline") person.presence = "open";
+    if (!told.has(person.id)) person.presence = "open";
   }
 
   for (const request of [...home.incomingFriendRequests, ...home.outgoingFriendRequests]) {

@@ -1017,6 +1017,9 @@ func (s *Server) updateTreeMemberRole(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if member, err = s.memberSeenBy(member, actor.ID); err != nil {
+		return err
+	}
 	return c.JSON(fiber.Map{"member": member})
 }
 
@@ -1592,7 +1595,8 @@ func (s *Server) findTree(treeID string) (Tree, error) {
 }
 
 // treeMembers lists a tree's members as viewerID may see them: where someone is right now
-// is left out when that is a room hidden from the viewer.
+// is left out when that is a room hidden from the viewer, and anyone else who is Invisible
+// is offline.
 func (s *Server) treeMembers(treeID, viewerID string) ([]TreeMember, error) {
 	rows, err := s.db.Query(
 		`SELECT tm.tree_id, u.id, u.username, `+spaceNameSQL("tm", "pref", "u")+`, tm.display_name, COALESCE(NULLIF(TRIM(pref.display_name), ''), u.username), tm.role, tm.state, tm.joined_at, tm.left_at,
@@ -1618,6 +1622,9 @@ func (s *Server) treeMembers(treeID, viewerID string) ([]TreeMember, error) {
 			return nil, err
 		}
 		applyEffectiveTreeMemberPresence(&member, presenceUpdatedAt.String)
+		if member.UserID != viewerID {
+			member.PresenceState, member.Reachability, member.ActiveNestID = presenceSeenByOthers(member.PresenceState, member.Reachability, member.ActiveNestID)
+		}
 		members = append(members, member)
 	}
 	if err := rows.Err(); err != nil {
@@ -1653,8 +1660,11 @@ func (s *Server) findTreeMember(treeID, userID string) (TreeMember, error) {
 	return member, err
 }
 
-// memberSeenBy is a member as someone else in the tree may see them.
+// memberSeenBy is a member as viewerID may see them.
 func (s *Server) memberSeenBy(member TreeMember, viewerID string) (TreeMember, error) {
+	if member.UserID != viewerID {
+		member.PresenceState, member.Reachability, member.ActiveNestID = presenceSeenByOthers(member.PresenceState, member.Reachability, member.ActiveNestID)
+	}
 	if member.ActiveNestID == nil {
 		return member, nil
 	}
@@ -1762,9 +1772,7 @@ func (s *Server) friendsForUser(userID string) ([]Friend, error) {
 			ActiveNestID: friend.ActiveNestID,
 			UpdatedAt:    presenceUpdatedAt.String,
 		}, time.Now().UTC())
-		friend.PresenceState = effective.State
-		friend.Reachability = effective.Reachability
-		friend.ActiveNestID = effective.ActiveNestID
+		friend.PresenceState, friend.Reachability, friend.ActiveNestID = presenceSeenByOthers(effective.State, effective.Reachability, effective.ActiveNestID)
 		friends = append(friends, friend)
 	}
 	if err := rows.Err(); err != nil {
@@ -1900,6 +1908,16 @@ func effectiveUserPresence(presence UserPresence, now time.Time) UserPresence {
 		presence.ActiveNestID = nil
 	}
 	return presence
+}
+
+// presenceSeenByOthers is someone's effective presence as anyone but themselves is told it.
+// Invisible is sent as offline, with nothing left that tells the two apart: a person who
+// hides must not be shown to be hiding.
+func presenceSeenByOthers(state, reachability string, activeNestID *string) (string, string, *string) {
+	if state == "invisible" {
+		return "offline", "unavailable", nil
+	}
+	return state, reachability, activeNestID
 }
 
 func applyEffectiveTreeMemberPresence(member *TreeMember, updatedAt string) {

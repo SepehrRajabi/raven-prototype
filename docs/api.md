@@ -280,6 +280,8 @@ Heartbeat body (both fields optional):
 
 A heartbeat keeps the caller's presence fresh and leaves the state they chose alone. It changes the state only to bring someone back online (`available`, `around`) or, with `"nestHeartbeat": false`, out of a Nest the app is no longer in, and only if the stored presence has not changed since the heartbeat read it. A choice made at the same moment, such as Invisible, is never overwritten.
 
+Only the caller is told that they are Invisible. Everyone else gets `"presenceState": "offline"`, `"reachability": "unavailable"` and no `activeNestId` for them, in `friends[]` and in a space's members alike, exactly as for someone who is offline; owners and moderators see no more. A Nest still lists everyone who is in it, so joining one while Invisible shows them there.
+
 A client that is in a Nest sends its `nestId`. The response then includes `nestActive`; `false` means the server timed the client out of the Nest (45 seconds without a heartbeat) and it should rejoin (`/join`, `/session/join`, `/presence/join`) to be listed again.
 
 `/presence/goodbye` marks the caller offline immediately when its app closes. The status the user chose is kept for their next session. Signing out does the same.
