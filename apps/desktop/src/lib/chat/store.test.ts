@@ -780,6 +780,22 @@ describe("sending files", () => {
     store.dispose();
   });
 
+  test("deleting a message stops its upload, even when the event empties it before the answer", async () => {
+    const engine = fakeEngine();
+    const { store, server } = await openStore(fakeServer(), { attachments: engine.backend });
+    store.send(C, "", undefined, [preparedFile("a.zip")]);
+    await until(() => engine.uploads.length === 1 && conversation(store).messages.length === 1);
+    const [message] = conversation(store).messages;
+    server.api.deleteForEveryone = async () => {
+      const deleted = { ...message, body: "", attachments: undefined, deletedAt: "2026-10-11T11:00:00Z", changedSeq: message.changedSeq + 1 };
+      store.handleEvent({ type: "message.updated", conversationId: C, seq: deleted.changedSeq, message: deleted });
+      return { message: deleted };
+    };
+    await store.deleteForEveryone(C, message.id);
+    expect(engine.abandoned).toEqual(["a1"]);
+    store.dispose();
+  });
+
   test("photos and files share a message, in the order they were added", async () => {
     const engine = fakeEngine();
     const { store, server } = await openStore(fakeServer(), { attachments: engine.backend });

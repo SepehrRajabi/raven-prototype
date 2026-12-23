@@ -971,8 +971,9 @@ export class ChatStore {
   }
 
   async deleteForEveryone(conversationId: string, messageId: string) {
-    const { message } = await this.api.deleteForEveryone(conversationId, messageId);
+    // Read first: the event can empty the message before the answer comes.
     const before = this.state.conversations[conversationId]?.messages.find((item) => item.id === messageId);
+    const { message } = await this.api.deleteForEveryone(conversationId, messageId);
     for (const attachment of before?.attachments ?? []) {
       if (attachment.kind === "file" && !before?.origin) void this.attachments?.abandonFile?.(attachment.id).catch(() => undefined);
     }

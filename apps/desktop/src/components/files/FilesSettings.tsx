@@ -149,9 +149,13 @@ export function FilesSettingsPage({ chat, data, onNavigate }: { chat: ChatStore 
   const remove = async () => {
     if (!deleting) return;
     setWorking(true);
+    // Its message goes, so whatever that was still sending has nowhere to go. A message
+    // that isn't loaded is fine too: the engine is told at its next piece.
+    const message = deleting.conversationId ? state?.conversations[deleting.conversationId]?.messages.find((item) => item.id === deleting.messageId) : undefined;
+    const uploads = message?.attachments?.filter((attachment) => attachment.kind === "file").map((attachment) => attachment.id) ?? [];
     try {
       await filesApi.remove(deleting.id);
-      void transfers.abandon(deleting.id).catch(() => undefined);
+      for (const id of uploads) void transfers.abandon(id).catch(() => undefined);
       setDeleting(null);
       await load(0);
     } catch (error) {
