@@ -12,6 +12,7 @@ import { ConfirmDialog } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
 import type { LauncherNest, Nest, TreeDetails } from "@/lib/api";
+import { sceneSetting } from "@/lib/callState";
 import { failureText } from "@/lib/chat/errors";
 import { canMoveCategory, entryKey, existingNestRefs, layoutSections, moveCategory, moveEntry, toEntries, toLayoutRequest, type ArrangeEntry, type NestRef } from "@/lib/chat/layout";
 import { textNestsOfTree } from "@/lib/chat/reducer";
@@ -204,9 +205,10 @@ export function TreeNestsSection({
         title={`${nestSingular} settings`}
         initialName={renamingNest ? nameOf(renamingNest) : ""}
         initialDoor={(renamingNest?.kind === "voice" ? voiceById.get(renamingNest.id)?.door : undefined) ?? "open"}
+        initialScene={sceneSetting(renamingNest?.kind === "voice" ? voiceById.get(renamingNest.id) : undefined)}
         submitLabel="Save"
-        onSubmit={async (name, door) => {
-          if (renamingNest) await data.updateNestSettings(renamingNest.id, { name, door });
+        onSubmit={async (name, door, scene) => {
+          if (renamingNest) await data.updateNestSettings(renamingNest.id, { name, door, ...(scene !== undefined ? { scene } : {}) });
         }}
       />
       <RenameDialog

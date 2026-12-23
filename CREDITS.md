@@ -11,6 +11,12 @@ Raven is better because of the people below. Anyone whose work has improved Rave
 - **Seyed Hossein Mohammadi** ([@HosseinOutward](https://github.com/HosseinOutward)): feedback on the GIF and sticker picker that led to its gallery layout and larger view (0.1.12). Alpha tester.
 - **Ali Mashayekhi** ([@alimashayekhy](https://github.com/alimashayekhy)): reported that deafening left the microphone open and suggested it mute the microphone too, which led to deafening muting your microphone (0.1.12). Alpha tester.
 
+## Inspiration
+
+- **Soroush Taheri**: the idea of drawing a voice room as a place where people take a seat (scenes, phase 1).
+- **isanyonethere.life** ([isanyonethere.life](https://www.isanyonethere.life/)): its drawn room with people as small line figures inspired Raven's scenes.
+- **Poly Haven** ([polyhaven.com](https://polyhaven.com/)): the CC0 models, textures and night sky in the bedroom scene.
+
 ## Alpha testers
 
 Their feedback since Raven's earliest days has had a substantial and lasting effect on its quality.

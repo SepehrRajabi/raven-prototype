@@ -165,7 +165,7 @@ export interface RavenShellData {
   joinTree: (treeId: string) => Promise<"joined" | "waiting">;
   createTreeNest: (treeId: string, name: string, door?: NestDoor) => Promise<Nest>;
   renameNest: (nestId: string, name: string) => Promise<void>;
-  updateNestSettings: (nestId: string, settings: { name?: string; door?: NestDoor }) => Promise<void>;
+  updateNestSettings: (nestId: string, settings: { name?: string; door?: NestDoor; scene?: string }) => Promise<void>;
   letInKnock: (knockId: string) => Promise<void>;
   declineRoomKnock: (knockId: string) => Promise<void>;
   /** Ends a voice nest for everyone in it. The caller leaves the call first if it is in it. */

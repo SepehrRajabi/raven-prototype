@@ -26,6 +26,8 @@ import { motionClass, useMotionArmed, useStageMotion, type MotionEntry } from ".
 import { bestGridColumns, newestScreenShareKey, newShareKeys, partitionStageTiles, resolveStageFocusKeys } from "./stageState";
 import { isConnecting } from "@/lib/callArrivals";
 import { useNativeMediaTiles, type NativeMediaTile } from "./useNativeMediaTiles";
+import { SceneControls, SceneStage, type SceneVideoLine } from "@/components/scene/SceneStage";
+import type { StageScene } from "@/lib/scenes/types";
 import { effectiveReceiving, receivingKey, useVideoReceiving } from "./useVideoReceiving";
 
 type StageView = "grid" | "focus";
@@ -85,6 +87,7 @@ export function LiveMediaStage({
   pictureInPictureKeys = NO_PICTURE_IN_PICTURE,
   onOpenPictureInPicture,
   onClosePictureInPicture,
+  scene = null,
   className,
 }: {
   title: string;
@@ -123,6 +126,8 @@ export function LiveMediaStage({
   pictureInPictureKeys?: ReadonlySet<string>;
   onOpenPictureInPicture?: (target: PipTarget) => void;
   onClosePictureInPicture?: (target: PipTarget) => void;
+  /** Draw the room as this scene instead of avatars and tiles. Cameras and shares stay on the tiles. */
+  scene?: StageScene | null;
   className?: string;
 }) {
   const stageRef = useRef<HTMLElement | null>(null);
@@ -231,7 +236,24 @@ export function LiveMediaStage({
   const watchShare = useCallback((tile: StageTile) => {
     changeReceiving(tile, true);
     setNotice((current) => (current?.watch?.key === tile.key ? null : current));
-  }, [changeReceiving]);
+    // A share is seen on the tiles, so watching one leaves the scene.
+    scene?.showTiles();
+  }, [changeReceiving, scene]);
+  const scenePeople = useMemo(() => tiles.filter((tile) => tile.source === "camera"), [tiles]);
+  const sceneVideoLine = useMemo<SceneVideoLine | null>(() => {
+    if (!scene) return null;
+    const seen = [...cards, ...visual];
+    const first = seen[0];
+    if (!first) return null;
+    const share = first.source === "screenshare";
+    const text = first.isLocal
+      ? share ? "You’re sharing your screen" : "Your camera is on"
+      : share ? `${first.displayName} is sharing their screen` : `${first.displayName} has their camera on`;
+    return {
+      text: seen.length > 1 ? `${text} and ${seen.length - 1} more` : text,
+      onSee: () => (share && !first.isLocal && !first.receiving ? watchShare(first) : scene.showTiles()),
+    };
+  }, [cards, scene, visual, watchShare]);
 
   // A pinned tile that leaves (stopped watching, stopped sharing) hands back the layout it took over.
   useEffect(() => {
@@ -363,7 +385,8 @@ export function LiveMediaStage({
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {headerExtra}
-          {visual.length > 1 ? (
+          {scene ? <SceneControls scene={scene} people={scenePeople} /> : null}
+          {!scene && visual.length > 1 ? (
             <div className="flex rounded-control bg-background/60 p-0.5" role="group" aria-label="Layout">
               <LayoutButton active={focusTiles.length !== 1} label="Grid" onClick={returnToGrid}><LayoutGrid /></LayoutButton>
               <LayoutButton active={focusTiles.length === 1} label="Focus on one" onClick={() => setView("focus")}><Focus /></LayoutButton>
@@ -410,6 +433,8 @@ export function LiveMediaStage({
                 <Loader2 className="h-4 w-4 animate-spin" />
                 {phase === "leaving" ? "Leaving…" : "Getting the room ready…"}
               </div>
+            ) : scene ? (
+              <SceneStage scene={scene} people={scenePeople} moderation={voiceModeration} voteToRemove={voteToRemove} localUserId={localUserId} videoLine={sceneVideoLine} />
             ) : !visual.length ? (
               <VoiceRoom people={motion.voice} sharers={sharers} onWatch={watchShare} satellites={satelliteProps} moderation={voiceModeration} voteToRemove={voteToRemove} hands={hands} />
             ) : focusTiles.length ? (
@@ -454,7 +479,7 @@ export function LiveMediaStage({
             )}
           </div>
         </div>
-        {cards.length ? (
+        {!scene && cards.length ? (
           <div className="flex shrink-0 flex-wrap justify-center gap-2" aria-label="Screen shares">
             {cards.map((tile) => tile.isLocal ? (
               <OwnShareCard key={tile.key} tile={tile} onPreview={() => setOwnPreview(true)} onStop={onStopScreenShare} />
@@ -463,7 +488,7 @@ export function LiveMediaStage({
             ))}
           </div>
         ) : null}
-        {visual.length && motion.voice.length ? <VoiceStrip people={motion.voice} sharers={sharers} onWatch={watchShare} satellites={satelliteProps} moderation={voiceModeration} voteToRemove={voteToRemove} hands={hands} /> : null}
+        {!scene && visual.length && motion.voice.length ? <VoiceStrip people={motion.voice} sharers={sharers} onWatch={watchShare} satellites={satelliteProps} moderation={voiceModeration} voteToRemove={voteToRemove} hands={hands} /> : null}
       </div>
 
       {notice ? (

@@ -201,6 +201,8 @@ export interface Nest {
   lifecycleState: "created" | "waiting" | "ready" | "active" | "empty" | "expired" | "closed";
   /** Absent from older servers, which have no doors. */
   door?: NestDoor;
+  /** The built-in scene the room is drawn as, null when off. Absent from servers without scenes. */
+  scene?: string | null;
   createdAt: string;
   updatedAt: string;
   archivedAt?: string | null;
@@ -225,12 +227,16 @@ export interface ParticipantSummary {
   serverDeafened?: boolean;
   /** "I'd like to speak": 0 when down, else the place in line (1 is first). Absent on an older server. */
   handOrder?: number;
+  /** The place the person sits in the room's scene, "" when standing. Absent on an older server. */
+  place?: string;
 }
 
 export interface CallStatePatch {
   away?: boolean;
   deafened?: boolean;
   hand?: boolean;
+  /** A place id in the room's scene; "" stands up. */
+  place?: string;
 }
 
 export interface SessionSummary {
@@ -1365,7 +1371,7 @@ export class ApiClient {
     return this.request<void>(`/v1/nests/${nestId}/archive`, { method: "POST" });
   }
 
-  updateNestSettings(nestId: string, settings: { name?: string; door?: NestDoor }) {
+  updateNestSettings(nestId: string, settings: { name?: string; door?: NestDoor; scene?: string }) {
     return this.request<{ nest: Nest }>(`/v1/nests/${nestId}/settings`, {
       method: "POST",
       body: JSON.stringify(settings),

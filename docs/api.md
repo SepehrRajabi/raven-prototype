@@ -320,6 +320,16 @@ The response is `{ "session": … }`, and the people in the call get a `session.
 
 `hand` is "I'd like to speak". `handOrder` is the person's place in line (1, 2, …) or `0` when their hand is down. Raising a hand that is already up keeps its place. The server keeps the time a hand went up only to order the line; it never sends it. Setting `away` lowers the hand, and leaving the call or the call ending clears it, so no record remains. Only the person can raise or lower their own hand. A server without raised hands sends no `handOrder`; clients then hide the control.
 
+`place` takes a seat in the room's scene (see Scenes below); `""` stands up. A place id is lowercase letters, digits and hyphens, at most 40 characters, and is refused with 400 when the room has no scene. One person holds a place at a time: taking a place someone else holds returns 409 with "Someone just took that seat.", and you stay where you were. The server checks only the shape of the id; a client draws anyone on a place it does not know as standing. Each participant carries `place`, `""` while standing. Setting `away` keeps the seat. Leaving the call, the call ending and a change of scene clear it, so nothing records where anyone sat.
+
+## Scenes
+
+```http
+POST /v1/nests/:id/settings
+```
+
+A room in a tree can be drawn as a place instead of tiles. The creator or a moderator sets it with `{ "scene": "bedroom" }` and turns it off with `{ "scene": "" }`; it can be sent alone or with `name` and `door`. Only built-in scene ids are accepted (`bedroom`); anything else returns 400, as does a scene on a room outside a tree. Changing or turning off the scene stands everyone in the call up. Every nest carries `scene`, `null` when off, so a client can tell that the server knows about scenes. The picture and the positions of its places ship in the desktop app; the server keeps only the id.
+
 ## Trees
 
 ```http

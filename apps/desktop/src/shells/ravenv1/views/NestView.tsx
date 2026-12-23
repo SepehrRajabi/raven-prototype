@@ -12,6 +12,8 @@ import { PortsControl } from "@/components/workshop/PortsPanel";
 import { api, ApiError, type LauncherNest, type Nest } from "@/lib/api";
 import { knownConnectedPeerIds } from "@/lib/callArrivals";
 import { callStatesByUser, callStateSupported, voiceModerationSupported } from "@/lib/callState";
+import { builtinScene } from "@/lib/scenes/builtin";
+import type { StageScene } from "@/lib/scenes/types";
 import { canModerateVoice } from "@/lib/permissions";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
@@ -93,6 +95,49 @@ export function NestView({
     stopShare: () => void stopScreenShare().catch(() => undefined),
   }), [onNavigate, setRemoteTrackMuted, setRemoteTrackVolume, stopScreenShare]);
 
+  // The scene is drawn unless this viewer chose tiles in this call; the next call starts in the room.
+  const sceneManifest = builtinScene(nest.scene);
+  const sessionId = activeSession?.id ?? null;
+  const [tilesInSession, setTilesInSession] = useState<string | null>(null);
+  // Your own move shows at once; the server's copy takes over once it agrees.
+  const [pendingPlace, setPendingPlace] = useState<string | null>(null);
+  const [seatNote, setSeatNote] = useState("");
+  const serverPlace = activeSession?.participants.find((participant) => participant.userId === localUserId)?.place ?? "";
+  useEffect(() => {
+    if (pendingPlace !== null && pendingPlace === serverPlace) setPendingPlace(null);
+  }, [pendingPlace, serverPlace]);
+  useEffect(() => {
+    if (!inside) {
+      setPendingPlace(null);
+      setSeatNote("");
+    }
+  }, [inside]);
+  const scene = useMemo<StageScene | null>(() => {
+    if (!inside || !sceneManifest || (sessionId !== null && tilesInSession === sessionId)) return null;
+    const places = new Map<string, string>();
+    for (const participant of activeSession?.participants ?? []) if (participant.place) places.set(participant.userId, participant.place);
+    if (localUserId && pendingPlace !== null) {
+      if (pendingPlace) places.set(localUserId, pendingPlace);
+      else places.delete(localUserId);
+    }
+    const move = (place: string) => {
+      setSeatNote("");
+      setPendingPlace(place);
+      void api.setCallState(nest.id, { place }).catch((err: unknown) => {
+        setPendingPlace(null);
+        setSeatNote(err instanceof ApiError && err.status === 409 ? "Someone just took that seat." : "That didn’t go through. Try again in a moment.");
+      });
+    };
+    return {
+      manifest: sceneManifest,
+      places,
+      sit: move,
+      stand: () => move(""),
+      note: seatNote,
+      showTiles: () => setTilesInSession(sessionId),
+    };
+  }, [activeSession?.participants, inside, localUserId, nest.id, pendingPlace, sceneManifest, seatNote, sessionId, tilesInSession]);
+
   if (inside) {
     return (
       <LiveMediaStage
@@ -108,7 +153,14 @@ export function NestView({
         selfMediaPreviewMode={media.selfMediaPreviewMode}
         watchNewShares={watchNewSharesPreference(data.preferences)}
         onWatchNewSharesChange={(watchNewShares) => void data.updatePreferences({ watchNewShares }).catch(() => undefined)}
-        headerExtra={<PortsControl placeKind="nest" placeId={nest.id} userId={localUserId} people={nestPeople(nest, data).filter((person) => person.id !== localUserId)} />}
+        headerExtra={(
+          <>
+            {nest.scene && !sceneManifest ? <span className="hidden text-caption text-muted-foreground md:inline">This room’s scene needs a newer Raven.</span> : null}
+            {sceneManifest && !scene ? <Button variant="ghost" size="sm" onClick={() => setTilesInSession(null)}>Show as a place</Button> : null}
+            <PortsControl placeKind="nest" placeId={nest.id} userId={localUserId} people={nestPeople(nest, data).filter((person) => person.id !== localUserId)} />
+          </>
+        )}
+        scene={scene}
         onStopScreenShare={() => void media.stopScreenShare().catch(() => undefined)}
         onRetryAudio={() => void media.retryIncomingAudio()}
         satellites={satellites}

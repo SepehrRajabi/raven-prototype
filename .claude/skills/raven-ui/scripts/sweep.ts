@@ -96,6 +96,7 @@ const RULES: Rule[] = [
         : inFile(file, "AudioMixerPanel.tsx") ? "meter overlay"
         : inFile(file, "LibraryTile.tsx", "LibraryMedia.tsx") ? "badge over a media thumbnail"
         : inFile(file, "WatcherStack.tsx") ? "viewer chip over a shared screen"
+        : inFile(file, "SceneStage.tsx", "Figure.tsx") ? "figures, names and seat marks drawn on a scene's picture"
         : null,
   },
   {

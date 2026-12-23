@@ -145,6 +145,9 @@ type Nest struct {
 	Status         string  `json:"status"`
 	LifecycleState string  `json:"lifecycleState"`
 	Door           string  `json:"door"`
+	// Scene is the built-in scene the room is drawn as, or null when it is shown as tiles.
+	// It is always sent, so a client can tell that the server knows about scenes.
+	Scene          *string `json:"scene"`
 	CreatedAt      string  `json:"createdAt"`
 	UpdatedAt      string  `json:"updatedAt"`
 	ArchivedAt     *string `json:"archivedAt,omitempty"`
@@ -1556,54 +1559,46 @@ func (s *Server) joinOrRequest(nest Nest, user User) (fiber.Map, error) {
 	return fiber.Map{"status": "waiting", "nest": withLinks(nest), "joinRequest": request}, nil
 }
 
+// nestColumns lists, for a table aliased n, the columns scanNest reads, in its order.
+const nestColumns = `n.id, n.name, n.join_code, n.creator_user_id, n.tree_id, n.type, n.status, n.lifecycle_state, n.door, n.scene, n.created_at, n.updated_at, n.archived_at, n.ended_at, n.empty_since, n.expires_at, n.last_activity_at`
+
+// scanNest reads one row selected with nestColumns.
+func scanNest(scanner rowScanner) (Nest, error) {
+	var nest Nest
+	var treeID, scene, archivedAt, endedAt, emptySince, expiresAt sql.NullString
+	err := scanner.Scan(&nest.ID, &nest.Name, &nest.JoinCode, &nest.CreatorUserID, &treeID, &nest.Type, &nest.Status, &nest.LifecycleState, &nest.Door, &scene, &nest.CreatedAt, &nest.UpdatedAt, &archivedAt, &endedAt, &emptySince, &expiresAt, &nest.LastActivityAt)
+	nest.TreeID = nullStringPtr(treeID)
+	nest.Scene = nullStringPtr(scene)
+	nest.ArchivedAt = nullStringPtr(archivedAt)
+	nest.EndedAt = nullStringPtr(endedAt)
+	nest.EmptySince = nullStringPtr(emptySince)
+	nest.ExpiresAt = nullStringPtr(expiresAt)
+	return withLinks(nest), err
+}
+
 func (s *Server) queryNests(clause string, args ...any) ([]Nest, error) {
-	query := `SELECT n.id, n.name, n.join_code, n.creator_user_id, n.tree_id, n.type, n.status, n.lifecycle_state, n.door, n.created_at, n.updated_at, n.archived_at, n.ended_at, n.empty_since, n.expires_at, n.last_activity_at FROM nests n ` + clause
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.db.Query(`SELECT `+nestColumns+` FROM nests n `+clause, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	nests := []Nest{}
 	for rows.Next() {
-		var nest Nest
-		var treeID, archivedAt, endedAt, emptySince, expiresAt sql.NullString
-		if err := rows.Scan(&nest.ID, &nest.Name, &nest.JoinCode, &nest.CreatorUserID, &treeID, &nest.Type, &nest.Status, &nest.LifecycleState, &nest.Door, &nest.CreatedAt, &nest.UpdatedAt, &archivedAt, &endedAt, &emptySince, &expiresAt, &nest.LastActivityAt); err != nil {
+		nest, err := scanNest(rows)
+		if err != nil {
 			return nil, err
 		}
-		nest.TreeID = nullStringPtr(treeID)
-		nest.ArchivedAt = nullStringPtr(archivedAt)
-		nest.EndedAt = nullStringPtr(endedAt)
-		nest.EmptySince = nullStringPtr(emptySince)
-		nest.ExpiresAt = nullStringPtr(expiresAt)
-		nests = append(nests, withLinks(nest))
+		nests = append(nests, nest)
 	}
 	return nests, rows.Err()
 }
 
 func (s *Server) findNest(id string) (Nest, error) {
-	var nest Nest
-	var treeID, archivedAt, endedAt, emptySince, expiresAt sql.NullString
-	err := s.db.QueryRow(`SELECT id, name, join_code, creator_user_id, tree_id, type, status, lifecycle_state, door, created_at, updated_at, archived_at, ended_at, empty_since, expires_at, last_activity_at FROM nests WHERE id = ?`, id).
-		Scan(&nest.ID, &nest.Name, &nest.JoinCode, &nest.CreatorUserID, &treeID, &nest.Type, &nest.Status, &nest.LifecycleState, &nest.Door, &nest.CreatedAt, &nest.UpdatedAt, &archivedAt, &endedAt, &emptySince, &expiresAt, &nest.LastActivityAt)
-	nest.TreeID = nullStringPtr(treeID)
-	nest.ArchivedAt = nullStringPtr(archivedAt)
-	nest.EndedAt = nullStringPtr(endedAt)
-	nest.EmptySince = nullStringPtr(emptySince)
-	nest.ExpiresAt = nullStringPtr(expiresAt)
-	return withLinks(nest), err
+	return scanNest(s.db.QueryRow(`SELECT `+nestColumns+` FROM nests n WHERE n.id = ?`, id))
 }
 
 func (s *Server) findNestByCode(code string) (Nest, error) {
-	var nest Nest
-	var treeID, archivedAt, endedAt, emptySince, expiresAt sql.NullString
-	err := s.db.QueryRow(`SELECT id, name, join_code, creator_user_id, tree_id, type, status, lifecycle_state, door, created_at, updated_at, archived_at, ended_at, empty_since, expires_at, last_activity_at FROM nests WHERE join_code = ?`, code).
-		Scan(&nest.ID, &nest.Name, &nest.JoinCode, &nest.CreatorUserID, &treeID, &nest.Type, &nest.Status, &nest.LifecycleState, &nest.Door, &nest.CreatedAt, &nest.UpdatedAt, &archivedAt, &endedAt, &emptySince, &expiresAt, &nest.LastActivityAt)
-	nest.TreeID = nullStringPtr(treeID)
-	nest.ArchivedAt = nullStringPtr(archivedAt)
-	nest.EndedAt = nullStringPtr(endedAt)
-	nest.EmptySince = nullStringPtr(emptySince)
-	nest.ExpiresAt = nullStringPtr(expiresAt)
-	return withLinks(nest), err
+	return scanNest(s.db.QueryRow(`SELECT `+nestColumns+` FROM nests n WHERE n.join_code = ?`, code))
 }
 
 func (s *Server) findUserByID(id string) (User, error) {
@@ -1921,8 +1916,9 @@ func (s *Server) renameNest(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusForbidden, "creator or moderator role required")
 	}
 	var body struct {
-		Name string  `json:"name"`
-		Door *string `json:"door"`
+		Name  string  `json:"name"`
+		Door  *string `json:"door"`
+		Scene *string `json:"scene"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid Nest payload")
@@ -1934,17 +1930,29 @@ func (s *Server) renameNest(c *fiber.Ctx) error {
 			return err
 		}
 	}
+	var scene *string
+	if body.Scene != nil {
+		var err error
+		if scene, err = normalizeNestScene(*body.Scene); err != nil {
+			return err
+		}
+	}
 	nest, err := s.findNest(nestID)
 	if err != nil {
 		return err
 	}
-	if body.Door == nil || strings.TrimSpace(body.Name) != "" {
+	if (body.Door == nil && body.Scene == nil) || strings.TrimSpace(body.Name) != "" {
 		if nest, err = s.renameNestCore(nestID, body.Name); err != nil {
 			return err
 		}
 	}
 	if body.Door != nil {
 		if nest, err = s.setNestDoor(nest, door); err != nil {
+			return err
+		}
+	}
+	if body.Scene != nil {
+		if nest, err = s.setNestScene(nest, scene); err != nil {
 			return err
 		}
 	}

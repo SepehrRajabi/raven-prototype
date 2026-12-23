@@ -851,7 +851,7 @@ export function useRavenShellData(): RavenShellData {
     [runMutation],
   );
   const updateNestSettings = useCallback(
-    (nestId: string, settings: { name?: string; door?: NestDoor }) => runMutation(() => api.updateNestSettings(nestId, settings).then(() => undefined)),
+    (nestId: string, settings: { name?: string; door?: NestDoor; scene?: string }) => runMutation(() => api.updateNestSettings(nestId, settings).then(() => undefined)),
     [runMutation],
   );
   const deleteNest = useCallback((nestId: string) => runMutation(() => api.archiveNest(nestId)), [runMutation]);
