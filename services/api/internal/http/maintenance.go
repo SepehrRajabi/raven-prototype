@@ -37,6 +37,9 @@ func (s *Server) runMaintenance(now time.Time) {
 	if err := s.expireChatAttachments(now); err != nil {
 		log.Printf("maintenance: expire chat attachments: %v", err)
 	}
+	if err := s.expireChatFiles(now); err != nil {
+		log.Printf("maintenance: expire unfinished files: %v", err)
+	}
 	if err := s.sweepLibraryAssets(now); err != nil {
 		log.Printf("maintenance: sweep library assets: %v", err)
 	}

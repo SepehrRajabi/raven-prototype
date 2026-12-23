@@ -72,6 +72,8 @@ export interface ChatApi {
   createAttachment(id: string, description: AttachmentDescription): Promise<AttachmentUploadState>;
   /** Stores the bytes of one variant. Uploading one the server already has is harmless. */
   uploadVariant(id: string, attachmentId: string, variant: string, bytes: ArrayBuffer | Blob, contentType: string): Promise<AttachmentUploadState>;
+  /** Says the rest of a file I sent is not coming. Works before its message is sent too. */
+  stopFile(id: string, attachmentId: string): Promise<unknown>;
   fetchVariant(id: string, attachmentId: string, variant: string): Promise<Blob>;
   fetchLinkPreviewImage(id: string, messageId: string): Promise<Blob>;
   /** Takes the link preview off one of your own messages, for everyone. */
@@ -136,6 +138,7 @@ export const chatApi: ChatApi = {
   // One function for every upload, so a later resumable upload (for video) replaces only this.
   uploadVariant: (id, attachmentId, variant, bytes, contentType) =>
     api.call(variantPath(id, attachmentId, variant), { method: "PUT", headers: { "Content-Type": contentType }, body: bytes }),
+  stopFile: (id, attachmentId) => api.call(`${conversationPath(id)}/attachments/${encodeURIComponent(attachmentId)}/file/stop`, { method: "POST" }),
   fetchVariant: (id, attachmentId, variant) => api.callBlob(variantPath(id, attachmentId, variant)),
   fetchLinkPreviewImage: (id, messageId) => api.callBlob(`${conversationPath(id)}/messages/${encodeURIComponent(messageId)}/link-preview/image`),
   removeLinkPreview: (id, messageId) => api.call(`${conversationPath(id)}/messages/${encodeURIComponent(messageId)}/link-preview`, { method: "DELETE" }),

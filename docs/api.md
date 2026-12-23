@@ -16,7 +16,7 @@ The login response returns the session token in the `X-Session-ID` response head
 
 The token works like a password, so the server never stores or returns it after sign-in: the database keeps only its SHA-256 hash. Every session also has a separate public `id`, which session lists and revoke routes use. That id can sign a device out but cannot be used as `X-Session-ID`.
 
-Request bodies are limited to 1 MB, except chat attachment variants (`PUT …/attachments/:id/variants/:variant`) and library originals (`PUT /v1/library/assets/:id/original`). A body over 4 MB on any other route is refused with `413` before it is read in full. A request has 30 seconds to arrive (10 minutes for the two upload routes), and an idle keep-alive connection is closed after 2 minutes. Route paths are case-sensitive: `/v1/Admin/users` is `404`.
+Request bodies are limited to 1 MB, except chat attachment variants (`PUT …/attachments/:id/variants/:variant`), chunks of a file (`PUT …/attachments/:id/file/chunks/:n`) and library originals (`PUT /v1/library/assets/:id/original`). A body over 4 MB on any other route is refused with `413` before it is read in full. A request has 30 seconds to arrive (10 minutes for these upload routes), and an idle keep-alive connection is closed after 2 minutes. Route paths are case-sensitive: `/v1/Admin/users` is `404`.
 
 ## Profile Knocks
 

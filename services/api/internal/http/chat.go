@@ -105,6 +105,8 @@ type ChatMember struct {
 // ("Photo") without loading descriptions.
 type ChatAttachmentSummary struct {
 	Kind string `json:"kind"`
+	// Name is a file's name. A picture's is not shown anywhere, so it is not sent.
+	Name string `json:"name,omitempty"`
 }
 
 // ChatReplyRef is the quoted line above a reply.
@@ -255,6 +257,11 @@ func (s *Server) registerChatRoutes(service fiber.Router) {
 	conversation.Post("/attachments", s.chatLimiter("attach", 60, time.Minute), s.chatRoute("create attachment", s.createChatAttachment))
 	conversation.Put("/attachments/:attachmentId/variants/:variant", s.chatLimiter("upload", 120, time.Minute), s.chatRoute("upload attachment", s.uploadChatAttachment))
 	conversation.Get("/attachments/:attachmentId/variants/:variant", s.chatRoute("fetch attachment", s.fetchChatAttachment))
+	conversation.Get("/attachments/:attachmentId/file", s.chatRoute("get file", s.getChatFile))
+	conversation.Post("/attachments/:attachmentId/file/stop", s.chatRoute("stop file", s.stopChatFileUpload))
+	conversation.Put("/attachments/:attachmentId/file/chunks/:chunk", s.chatRoute("upload chunk", s.putChatFileChunk))
+	conversation.Get("/attachments/:attachmentId/file/chunks/:chunk", s.chatRoute("fetch chunk", s.getChatFileChunk))
+	conversation.Get("/attachments/:attachmentId/file/content", s.chatRoute("fetch file", s.getChatFileContent))
 	conversation.Get("", s.chatRoute("get", s.getChatConversation))
 	conversation.Delete("", s.chatRoute("delete conversation", s.deleteChatConversation))
 	conversation.Post("/settings", s.chatLimiter("rename", 30, time.Hour), s.chatRoute("rename", s.updateChatConversation))

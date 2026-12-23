@@ -150,6 +150,9 @@ export interface UserCapabilities {
   /** Workshop port sharing: publishing a local port, and connecting to one. */
   sharePorts?: boolean;
   usePorts?: boolean;
+  /** Sending files in chat, and how many GB of them the server keeps for this account; null is no limit. */
+  sendFiles?: boolean;
+  maxFilesGb?: number | null;
 }
 
 /** One invite code as the person who made it sees it. The code itself is shown only once. */
@@ -731,6 +734,7 @@ export class ApiClient {
   private secretBackend: SecretBackend | null = null;
   private secretWrites: Promise<void> = Promise.resolve();
   private baseUrl = readStoredApiServerUrl();
+  private readonly sessionIdListeners = new Set<() => void>();
   /**
    * Set while the server refuses this version of Raven as too old (HTTP 426). The shell
    * shows its update screen, and requests that would only be refused again are not sent.
@@ -862,6 +866,7 @@ export class ApiClient {
     const previous = this.sessionId;
     if (previous === sessionId) return;
     this.sessionId = sessionId;
+    for (const listener of this.sessionIdListeners) listener();
     // The server rotates ids; keep the saved entry for this session valid.
     if (previous) {
       this.accounts = this.accounts.map((item) =>
@@ -947,6 +952,14 @@ export class ApiClient {
     return this.sessionId;
   }
 
+  /** Hears every new session id, also one the server gives the same sign-in. */
+  subscribeSession = (listener: () => void): (() => void) => {
+    this.sessionIdListeners.add(listener);
+    return () => {
+      this.sessionIdListeners.delete(listener);
+    };
+  };
+
   getUpdateRequired() {
     return this.updateRequired;
   }
@@ -1006,12 +1019,6 @@ export class ApiClient {
 
   accountDeletion() {
     return this.request<AccountDeletionState>("/v1/account/deletion");
-  }
-
-  /** A .zip of everything the person can see. Throws an ApiError with `retryAfterSeconds` when they asked too often. */
-  async exportAccount(): Promise<ArrayBuffer> {
-    const blob = await this.request<Blob>("/v1/account/export", { response: "blob" });
-    return blob.arrayBuffer();
   }
 
   deleteAccount(input: { password: string; confirmUsername: string; messages: "erase" | "keep" }) {

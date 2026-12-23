@@ -12,7 +12,7 @@ describe("talking to the native side", () => {
   });
 
   test("each preparation error has words", () => {
-    expect(prepareErrorText("unsupported")).toBe("Raven can only send images for now.");
+    expect(prepareErrorText("unsupported")).toBe("Raven can’t send that as a photo.");
     expect(prepareErrorText("tooLarge")).toBe("That image is too large to send.");
     expect(prepareErrorText("damaged")).toBe("That image couldn’t be read.");
     expect(prepareErrorText("io")).toContain("Try adding it again");

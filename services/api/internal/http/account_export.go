@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"raven/services/api/internal/database"
 
@@ -187,6 +188,14 @@ This copy contains other people's messages. Keep it private.
 		if err != nil {
 			return err
 		}
+		if file, err := s.chatFileByKey(key); err == nil {
+			if err := s.exportChatFile(ctx, zw, "files/"+id+"-"+files[id], file); err != nil {
+				return err
+			}
+			continue
+		} else if err != sql.ErrNoRows {
+			return err
+		}
 		object, err := s.profileMedia.Get(ctx, key)
 		if err != nil {
 			log.Printf("account export: file %s: %v", id, err)
@@ -201,6 +210,28 @@ This copy contains other people's messages. Keep it private.
 		}
 	}
 	return zw.Close()
+}
+
+// exportChatFile adds a sent file to the archive as it is. One that is unfinished, or that
+// can't be read, is left out; one that breaks off part way fails the export.
+func (s *Server) exportChatFile(ctx context.Context, zw *zip.Writer, name string, file chatFile) error {
+	store := s.chatFileStore()
+	if store == nil || file.State != chatFileComplete {
+		return nil
+	}
+	reader, err := store.OpenRange(ctx, file.layout(), 0, file.Size)
+	if err != nil {
+		log.Printf("account export: file %s: %v", file.Key, err)
+		return nil
+	}
+	defer reader.Close()
+	// Most large files are compressed already.
+	entry, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(entry, reader)
+	return err
 }
 
 type exportTree struct {
@@ -516,14 +547,24 @@ func exportSlug(summary ChatConversation) string {
 	return name + "-" + id
 }
 
-var exportUnsafeFile = regexp.MustCompile(`[^A-Za-z0-9._ -]+`)
+var exportUnsafeFile = regexp.MustCompile(`[^\p{L}\p{M}\p{N}._ ()\x{200C}-]+`)
 
 // exportFileName is an attachment's name made safe to use inside the archive.
 func exportFileName(a ChatAttachment) string {
 	name := exportUnsafeFile.ReplaceAllString(path.Base(strings.ReplaceAll(a.Name, `\`, "/")), "_")
 	name = strings.Trim(name, ". ")
 	if name == "" {
-		name = a.Kind
+		return a.Kind
 	}
-	return name
+	// The id goes in front, and file systems allow 255 bytes in all.
+	extension := path.Ext(name)
+	if len(extension) > 20 {
+		extension = ""
+	}
+	stem := strings.TrimSuffix(name, extension)
+	for len(stem)+len(extension) > 200 {
+		_, size := utf8.DecodeLastRuneInString(stem)
+		stem = stem[:len(stem)-size]
+	}
+	return stem + extension
 }

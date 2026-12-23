@@ -12,7 +12,9 @@ import type { ReactionLimits } from "./attachments";
 import { toggledReactions } from "./reactions";
 import { modeFor } from "./notify";
 import type { ChatApi, ForwardInput } from "./chatApi";
+import type { PickedFile } from "../files/transfers";
 import { failureText, httpStatusOf } from "./errors";
+import { HandoffLedger, type Handoff } from "./handoffs";
 import {
   classifySendFailure,
   clearOutbox,
@@ -94,14 +96,33 @@ export interface AttachmentBackend {
   sweep(keep: string[]): Promise<void>;
   /** Bytes just uploaded, so showing the sent message does not download them again. */
   seed(attachmentId: string, variant: string, bytes: Blob): void;
+  /**
+   * Hands a sent file to the transfer engine, which owns it from then on. Fails with a
+   * `code` and `message`. Leave out where files cannot be sent.
+   */
+  uploadFile?(file: Handoff): Promise<void>;
+  /**
+   * Looks at a file before its message is sent. Resolves to why it can't go, for the
+   * person, or null when it can.
+   */
+  checkFile?(file: PickedFile, name: string): Promise<string | null>;
+  /** The message holding a file was deleted: stop sending what is left of it. */
+  abandonFile?(attachmentId: string): Promise<void>;
+  /** A sent file can't be uploaded after all. `message` says why, for the person. */
+  fileFailed?(name: string, message: string): void;
 }
+
+/** What the engine will say again however often it is asked. */
+const FINAL_HANDOFF_ERRORS = new Set(["changed", "missing", "denied", "gone", "stopped", "quota", "not-allowed", "invalid"]);
+/** After this many tries a file waits for the next start. */
+const HANDOFF_ATTEMPTS = 10;
 
 /** The variant shown in the message list, and so the one worth keeping after a send. */
 const LIST_VARIANT = "preview";
 
 /** A step of sending failed; which step decides what the failure means. */
 class StepFailure extends Error {
-  constructor(readonly step: SendStep, readonly cause: unknown) {
+  constructor(readonly step: SendStep, readonly cause: unknown, readonly file = false) {
     super("send step failed");
   }
 }
@@ -180,6 +201,11 @@ export class ChatStore {
   private readonly sendTimers = new Map<string, Timer>();
   private readonly firstAttemptAt = new Map<string, number>();
 
+  /** Files whose message is out, or about to be, and whose upload has not started. */
+  private readonly handoffs: HandoffLedger;
+  private readonly handingOff = new Set<string>();
+  private readonly handoffTimers = new Set<Timer>();
+
   private readonly readTimers = new Map<string, Timer>();
   private readonly readTargets = new Map<string, number>();
   private readonly lastTypingAt = new Map<string, number>();
@@ -196,6 +222,7 @@ export class ChatStore {
     this.storage = options.storage ?? null;
     this.outboxScope = options.outboxScope ?? options.me.id;
     if (this.storage) migrateOutboxKey(this.storage, options.me.id, this.outboxScope);
+    this.handoffs = new HandoffLedger(this.storage, this.outboxScope);
     this.savedOutbox = this.storage ? loadOutbox(this.storage, this.outboxScope) : null;
     this.onSignedOut = options.onSignedOut;
     this.now = options.now ?? Date.now;
@@ -238,6 +265,7 @@ export class ChatStore {
       for (const id of Object.keys(next.conversations)) if (!this.state.conversations[id]) this.listDirty.add(id);
     }
     this.state = next;
+    this.handOffArrived();
     if (pendingChanged) this.persistOutbox();
     this.scheduleTypingExpiry();
     for (const listener of this.listeners) listener();
@@ -352,6 +380,7 @@ export class ChatStore {
         const firstLoad = !this.state.listLoaded;
         const reduced = applyList(this.state, conversations, settings, this.listDirty);
         this.apply(firstLoad ? this.restoreOutbox(reduced) : reduced);
+        if (firstLoad) void this.recoverHandoffs();
         if (this.listAgain) {
           this.listAgain = false;
           this.refreshList();
@@ -611,6 +640,7 @@ export class ChatStore {
   discard(conversationId: string, clientMessageId: string) {
     this.firstAttemptAt.delete(clientMessageId);
     const item = this.pendingItem(conversationId, clientMessageId);
+    this.handoffs.forgetMessage(clientMessageId);
     this.set(removePending(this.state, conversationId, clientMessageId));
     this.discardFiles(item);
     this.pump(conversationId);
@@ -621,7 +651,85 @@ export class ChatStore {
   }
 
   private discardFiles(item: PendingMessage | undefined) {
-    for (const attachment of item?.attachments ?? []) void this.attachments?.discard(attachment.handle).catch(() => undefined);
+    for (const attachment of item?.attachments ?? []) {
+      if (attachment.handle) void this.attachments?.discard(attachment.handle).catch(() => undefined);
+      // A declared file holds its size against the quota until the server hears it is not coming.
+      else if (item && attachment.attachmentId) void this.api.stopFile(item.conversationId, attachment.attachmentId).catch(() => undefined);
+    }
+  }
+
+  // ---- files, from the outbox to the transfer engine --------------------------------------
+
+  /** Own messages that arrived by an event or a page, ahead of the answer to their send. */
+  private handOffArrived() {
+    const waiting = this.handoffs.all().filter((record) => !record.sent);
+    for (const { conversationId, clientMessageId } of waiting) {
+      const arrived = this.state.conversations[conversationId]?.messages.some((message) => message.clientMessageId === clientMessageId && message.senderId === this.me.id);
+      if (arrived) this.handOff(clientMessageId);
+    }
+  }
+
+  /** Its message arrived: gives each of its files to the transfer engine. */
+  private handOff(clientMessageId: string) {
+    for (const record of this.handoffs.markSent(clientMessageId)) void this.startUpload(record, 1);
+  }
+
+  private async startUpload(record: Handoff, attempt: number) {
+    const { attachmentId } = record;
+    // Another account may be signed in by the time a disposed store hears back. The
+    // record stays for this one's next start.
+    if (this.disposed || !this.attachments?.uploadFile || this.handingOff.has(attachmentId) || !this.handoffs.has(attachmentId)) return;
+    this.handingOff.add(attachmentId);
+    try {
+      await this.attachments.uploadFile(record);
+      this.handoffs.forget(attachmentId);
+    } catch (error) {
+      if (this.disposed) return;
+      const { code, message } = (error ?? {}) as { code?: string; message?: string };
+      if (code && FINAL_HANDOFF_ERRORS.has(code)) {
+        this.handoffs.forget(attachmentId);
+        if (code === "gone" || code === "stopped") return;
+        // The others should not wait for it. The message stays and says it was stopped.
+        void this.api.stopFile(record.conversationId, attachmentId).catch(() => undefined);
+        this.attachments.fileFailed?.(record.name, message || "The file couldn’t be sent.");
+      } else if (attempt < HANDOFF_ATTEMPTS) {
+        const timer = this.later(() => {
+          this.handoffTimers.delete(timer);
+          void this.startUpload(record, attempt + 1);
+        }, RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length) - 1]);
+        this.handoffTimers.add(timer);
+      }
+    } finally {
+      this.handingOff.delete(attachmentId);
+    }
+  }
+
+  /**
+   * Raven closed between sending a message and handing its files over. One known to have
+   * arrived carries on. For the rest, whether it did is looked up: if so it carries on
+   * too, and if not it waits with its unsent message, or goes when that is gone.
+   */
+  private async recoverHandoffs() {
+    const messages = new Map<string, Handoff>();
+    for (const record of this.handoffs.all()) messages.set(record.clientMessageId, record);
+    for (const { conversationId, clientMessageId, sent } of messages.values()) {
+      if (sent) {
+        this.handOff(clientMessageId);
+        continue;
+      }
+      try {
+        const page = await this.api.messages(conversationId, { limit: PAGE_SIZE });
+        if (this.disposed) return;
+        if (page.messages.some((message) => message.clientMessageId === clientMessageId && message.senderId === this.me.id)) {
+          this.handOff(clientMessageId);
+          this.set(removePending(this.state, conversationId, clientMessageId));
+        } else if (!this.pendingItem(conversationId, clientMessageId)) {
+          this.handoffs.forgetMessage(clientMessageId);
+        }
+      } catch {
+        // Looked up again at the next start. Sending the message again also settles it.
+      }
+    }
   }
 
   /** Records how far sending an attachment got, on the pending message itself. */
@@ -640,18 +748,27 @@ export class ChatStore {
    * Sends one message. With attachments it is three steps, each safe to repeat and each
    * recorded as it completes, so a retry or a restart carries on where it stopped:
    * create every attachment, upload each variant the server is missing, then send the
-   * message naming them in order.
+   * message naming them in order. A file is only declared here. Its bytes go up after the
+   * message is sent, by the transfer engine.
    */
   private async deliver(conversationId: string, clientMessageId: string): Promise<ChatMessage> {
     const item = this.pendingItem(conversationId, clientMessageId);
     if (!item) throw new Withdrawn();
     const attachmentIds: string[] = [];
+    const files: Handoff[] = [];
     for (let index = 0; index < (item.attachments?.length ?? 0); index += 1) {
       let attachment = this.pendingItem(conversationId, clientMessageId)?.attachments?.[index];
       if (!attachment) throw new Withdrawn();
-      if (!this.attachments) throw new StepFailure("create", new LocalSendFailure("Images can’t be sent from here."));
+      if (!this.attachments) throw new StepFailure("create", new LocalSendFailure("Files and images can’t be sent from here."));
       const { description } = attachment;
+      const isFile = attachment.kind === "file";
       const declared = description.variants.map((variant) => variant.variant);
+      if (description.file) {
+        // It may have waited here for hours, or through a restart. Better to hear it now
+        // than to send a message whose file never follows.
+        const problem = (await this.attachments.checkFile?.(description.file, description.name).catch(() => null)) ?? null;
+        if (problem) throw new StepFailure("create", new LocalSendFailure(problem), true);
+      }
       if (!attachment.attachmentId) {
         const created = await this.api
           .createAttachment(conversationId, {
@@ -667,11 +784,12 @@ export class ChatStore {
             variants: description.variants,
           })
           .catch((error: unknown) => {
-            throw new StepFailure("create", error);
+            throw new StepFailure("create", error, isFile);
           });
         attachment = this.recordAttachment(conversationId, clientMessageId, index, {
           attachmentId: created.attachment.id,
           uploaded: declared.filter((variant) => !created.missingVariants.includes(variant)),
+          ...(isFile ? { chunkSize: created.attachment.chunkSize } : {}),
         });
       }
       for (const variant of description.variants) {
@@ -694,7 +812,12 @@ export class ChatStore {
         attachment = this.recordAttachment(conversationId, clientMessageId, index, { uploaded: uploaded.includes(variant.variant) ? uploaded : [...uploaded, variant.variant] });
       }
       attachmentIds.push(attachment.attachmentId!);
+      if (description.file) {
+        files.push({ conversationId, clientMessageId, attachmentId: attachment.attachmentId!, name: description.name, file: description.file, chunkSize: attachment.chunkSize ?? 0, sent: false });
+      }
     }
+    // Before the send: its message can arrive, and take the pending one away, ahead of the answer.
+    this.handoffs.add(files);
     const { message } = await this.api
       .send(conversationId, {
         clientMessageId,
@@ -725,7 +848,7 @@ export class ChatStore {
         }
       }
       if (id) this.seeded.delete(id);
-      await this.attachments?.discard(attachment.handle).catch(() => undefined);
+      if (attachment.handle) await this.attachments?.discard(attachment.handle).catch(() => undefined);
     }
   }
 
@@ -742,6 +865,8 @@ export class ChatStore {
         this.sending.delete(conversationId);
         this.firstAttemptAt.delete(item.clientMessageId);
         const sent = this.pendingItem(conversationId, item.clientMessageId) ?? item;
+        // First, so the message is drawn with its files already on their way.
+        this.handOff(item.clientMessageId);
         // The event for this message may already have been applied; merging is by id.
         let reduced = applyOwnMessage(this.state, message, this.atBottom.get(conversationId) ?? true);
         reduced = { state: removePending(reduced.state, conversationId, item.clientMessageId), effects: reduced.effects };
@@ -758,16 +883,18 @@ export class ChatStore {
         }
         const step = thrown instanceof StepFailure ? thrown.step : "send";
         const error = thrown instanceof StepFailure ? thrown.cause : thrown;
+        const file = thrown instanceof StepFailure && thrown.file;
         const current = this.pendingItem(conversationId, item.clientMessageId) ?? item;
         const attempts = item.attempts + 1;
         const failure = current.attachments?.length
-          ? classifySendFailure(error, attempts, { step, reuploaded: current.reuploaded })
+          ? classifySendFailure(error, attempts, { step, reuploaded: current.reuploaded, file })
           : classifySendFailure(error, attempts);
         if (failure.kind === "reupload") {
           // The server purged the uploads while the message waited. Start them over, once.
+          this.handoffs.forgetMessage(item.clientMessageId);
           this.set(updatePending(this.state, conversationId, item.clientMessageId, {
             reuploaded: true,
-            attachments: current.attachments?.map((attachment) => ({ ...attachment, attachmentId: undefined, uploaded: [], clientUploadId: newClientMessageId() })),
+            attachments: current.attachments?.map((attachment) => ({ ...attachment, attachmentId: undefined, chunkSize: undefined, uploaded: [], clientUploadId: newClientMessageId() })),
           }));
           this.pump(conversationId);
           return;
@@ -894,7 +1021,12 @@ export class ChatStore {
   }
 
   async deleteForEveryone(conversationId: string, messageId: string) {
+    // Read first: the event can empty the message before the answer comes.
+    const before = this.state.conversations[conversationId]?.messages.find((item) => item.id === messageId);
     const { message } = await this.api.deleteForEveryone(conversationId, messageId);
+    for (const attachment of before?.attachments ?? []) {
+      if (attachment.kind === "file" && !before?.origin) void this.attachments?.abandonFile?.(attachment.id).catch(() => undefined);
+    }
     this.apply(applyOwnMessage(this.state, message, this.atBottom.get(conversationId) ?? true));
   }
 
@@ -1108,7 +1240,7 @@ export class ChatStore {
       }
     }
     this.disposed = true;
-    for (const timer of [this.listTimer, this.typingTimer, ...this.changesTimers.values(), ...this.sendTimers.values(), ...this.readTimers.values()]) {
+    for (const timer of [this.listTimer, this.typingTimer, ...this.changesTimers.values(), ...this.sendTimers.values(), ...this.readTimers.values(), ...this.handoffTimers]) {
       if (timer) clearTimeout(timer);
     }
     this.listeners.clear();

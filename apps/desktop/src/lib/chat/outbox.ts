@@ -5,6 +5,7 @@
 // trying again can never produce a second message.
 
 import { isHttpFailure } from "./errors";
+import { clearHandoffs, readPickedFile } from "./handoffs";
 import type { PendingAttachment, PendingLibraryItem, PendingMessage, PreparedAttachment } from "./types";
 
 /** How long a message keeps being retried on its own before the person is asked. */
@@ -48,7 +49,7 @@ export class LocalSendFailure extends Error {
  * because they are not ready (422) means it purged them while the message waited: they
  * are uploaded again, once.
  */
-export function classifySendFailure(error: unknown, attempts: number, context: { step?: SendStep; reuploaded?: boolean } = {}): SendFailure {
+export function classifySendFailure(error: unknown, attempts: number, context: { step?: SendStep; reuploaded?: boolean; file?: boolean } = {}): SendFailure {
   if (error instanceof LocalSendFailure) return { kind: "fail", message: error.message };
   if (!isHttpFailure(error)) return { kind: "retry", delayMs: retryDelayMs(attempts) };
   if (error.status === 401) return { kind: "signedOut" };
@@ -56,6 +57,8 @@ export function classifySendFailure(error: unknown, attempts: number, context: {
     const asked = (error.retryAfterSeconds ?? 0) * 1000;
     return { kind: "retry", delayMs: Math.max(asked, retryDelayMs(attempts)) };
   }
+  // Declaring a file: the server says what doesn't fit (its size, the quota, the disk), and waiting won't change it.
+  if (context.file && context.step === "create" && (error.status === 413 || error.status === 507)) return { kind: "fail", message: error.message };
   if (error.status === 408 || error.status >= 500) return { kind: "retry", delayMs: retryDelayMs(attempts) };
   // Only an upload is refused for its bytes; a 413 for the message itself is about its text.
   const uploading = context.step === "create" || context.step === "upload";
@@ -110,8 +113,12 @@ export function migrateOutboxKey(storage: OutboxStorage, userId: string, scope: 
     // Storage unavailable: nothing to carry over.
   }
 }
-/** 2 added attachments. Version 1 is still read, as messages without them. */
+/**
+ * 2 added attachments, 3 files. Version 1 is still read, as messages without them. 3 is
+ * written only while a file waits, so an older Raven can still read everything else.
+ */
 const OUTBOX_VERSION = 2;
+const OUTBOX_VERSION_FILES = 3;
 
 const isString = (value: unknown): value is string => typeof value === "string";
 
@@ -121,6 +128,8 @@ function readPrepared(value: unknown): PreparedAttachment | null {
   if (!isString(candidate.handle) || !isString(candidate.kind) || !isString(candidate.contentType) || typeof candidate.size !== "number" || !Array.isArray(candidate.variants)) return null;
   const variants = candidate.variants.filter((variant) => variant && isString(variant.variant) && isString(variant.contentType) && typeof variant.size === "number");
   if (variants.length !== candidate.variants.length) return null;
+  const file = readPickedFile(candidate.file);
+  if (candidate.kind === "file" && !file) return null;
   return {
     handle: candidate.handle,
     kind: candidate.kind,
@@ -132,6 +141,7 @@ function readPrepared(value: unknown): PreparedAttachment | null {
     placeholder: isString(candidate.placeholder) ? candidate.placeholder : "",
     animated: Boolean(candidate.animated),
     variants,
+    ...(file ? { file } : {}),
   };
 }
 
@@ -147,13 +157,17 @@ function readPendingAttachment(value: unknown): PendingAttachment | null {
     description,
     attachmentId: isString(candidate.attachmentId) ? candidate.attachmentId : undefined,
     uploaded: Array.isArray(candidate.uploaded) ? candidate.uploaded.filter(isString) : [],
+    ...(typeof candidate.chunkSize === "number" ? { chunkSize: candidate.chunkSize } : {}),
   };
 }
 
 export function saveOutbox(storage: OutboxStorage, userId: string, pending: PendingMessage[]): void {
   try {
     if (pending.length === 0) storage.removeItem(storageKey(userId));
-    else storage.setItem(storageKey(userId), JSON.stringify({ version: OUTBOX_VERSION, items: pending }));
+    else {
+      const files = pending.some((item) => item.attachments?.some((attachment) => attachment.kind === "file"));
+      storage.setItem(storageKey(userId), JSON.stringify({ version: files ? OUTBOX_VERSION_FILES : OUTBOX_VERSION, items: pending }));
+    }
   } catch {
     // Storage is full or unavailable. The messages are still on screen for this session.
   }
@@ -186,7 +200,7 @@ function readPendingLibrary(value: unknown): PendingLibraryItem | null {
 export function loadOutbox(storage: OutboxStorage, userId: string): PendingMessage[] {
   try {
     const parsed = JSON.parse(storage.getItem(storageKey(userId)) ?? "null") as { version?: number; items?: unknown } | null;
-    if (!parsed || (parsed.version !== 1 && parsed.version !== 2) || !Array.isArray(parsed.items)) return [];
+    if (!parsed || (parsed.version !== 1 && parsed.version !== OUTBOX_VERSION && parsed.version !== OUTBOX_VERSION_FILES) || !Array.isArray(parsed.items)) return [];
     const version = parsed.version;
     return parsed.items.flatMap((item): PendingMessage[] => {
       if (!item || typeof item !== "object") return [];
@@ -234,7 +248,7 @@ export function outboxHandles(storage: OutboxStorage & { readonly length?: numbe
     }
     for (const key of keys) {
       for (const item of loadOutbox(storage, key.slice(STORAGE_PREFIX.length))) {
-        for (const attachment of item.attachments ?? []) handles.push(attachment.handle);
+        for (const attachment of item.attachments ?? []) if (attachment.handle) handles.push(attachment.handle);
       }
     }
   } catch {
@@ -249,6 +263,7 @@ export function clearOutbox(storage: OutboxStorage, userId: string): void {
   } catch {
     // Nothing to clear.
   }
+  clearHandoffs(storage, userId);
 }
 
 /**

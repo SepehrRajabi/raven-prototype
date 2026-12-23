@@ -29,6 +29,11 @@ pub fn guard<R: Runtime>(
         let window = invoke.message.webview_ref().window_ref().label().to_string();
         let command = invoke.message.command().to_string();
         if !allowed(&command, &window) {
+            #[cfg(not(mobile))]
+            if command.starts_with("transfer_") || command == "account_export_download" {
+                invoke.resolver.reject(crate::transfers::types::error("not-allowed"));
+                return true;
+            }
             invoke
                 .resolver
                 .reject(format!("{command} is available only in Raven's main window."));

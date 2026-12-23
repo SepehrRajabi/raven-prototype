@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent } from "react";
-import { ArrowUp, BarChart3, CornerUpLeft, ImagePlus, Pencil, Smile, X } from "lucide-react";
+import { ArrowUp, BarChart3, CornerUpLeft, ImagePlus, Paperclip, Pencil, Smile, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { EmojiPicker } from "./EmojiPicker";
 import { ComposerLibraryButton, useKeywordMatches, type ComposerLibraryContext } from "@/components/library/ComposerLibrary";
@@ -14,12 +14,14 @@ import { shortcodeQuery, completedShortcode } from "@/lib/emoji/shortcodes";
 import { Button } from "@/components/ui/button";
 import { fieldClassName } from "@/components/ui/input";
 import { Tooltip } from "@/components/ui/tooltip";
-import { messageExcerpt, summaryOf, type AttachmentLimits } from "@/lib/chat/attachments";
-import { addToTray, chatTray } from "@/lib/chat/composerTray";
+import { messageExcerpt, summaryOf } from "@/lib/chat/attachments";
+import { bytesIntoTray, chatTray, pasteIntoTray, pickIntoTray } from "@/lib/chat/composerTray";
 import { draftMentions, drafts } from "@/lib/chat/drafts";
 import { excerptOf } from "@/lib/chat/reducer";
-import { trayReady, type TraySource } from "@/lib/chat/tray";
+import { trayReady } from "@/lib/chat/tray";
 import type { ChatMessage, PreparedAttachment } from "@/lib/chat/types";
+import { fileProblems, type FileProblem, type SendLimits } from "@/lib/files/limits";
+import { useFileUsage } from "@/lib/files/useFiles";
 import { cn } from "@/lib/utils";
 import { AttachmentTray } from "./AttachmentTray";
 import { Avatar } from "@/components/ui/avatar";
@@ -46,8 +48,10 @@ export interface ComposerProps {
   onTyping: () => void;
   /** Up arrow in an empty box: start editing the last message I sent. */
   onEditLast: () => void;
-  /** What images this server takes, or null when it takes none. */
-  imageLimits: AttachmentLimits | null;
+  /** What can go with a message here, or null when nothing can. */
+  limits: SendLimits | null;
+  /** Opens Settings › Files, for making room. */
+  onOpenFileSettings: () => void;
   /** Who and what `@` can mention here: people first, then nests. */
   mentionCandidates?: MentionCandidate[];
   /** Turns a stored message's mentions back into names when it is edited. */
@@ -62,14 +66,11 @@ export interface ComposerProps {
   onCreatePoll?: () => void;
 }
 
-async function filesToSources(files: File[]): Promise<TraySource[]> {
-  return Promise.all(files.map(async (file): Promise<TraySource> => ({ kind: "bytes", bytes: await file.arrayBuffer(), name: file.name || "image" })));
-}
-
 const NO_CANDIDATES: MentionCandidate[] = [];
+const NO_PROBLEMS: ReadonlyMap<string, FileProblem> = new Map();
 
 /** Where a message is written. Enter sends it; Shift+Enter starts a new line. */
-export function Composer({ conversationId, name, replyingTo, editing, onCancelReply, onCancelEdit, onSend, onSaveEdit, onTyping, onEditLast, imageLimits, mentionCandidates = NO_CANDIDATES, mentionResolver, nestHeading = "", library = null, onSendLibrary, onCreatePoll }: ComposerProps) {
+export function Composer({ conversationId, name, replyingTo, editing, onCancelReply, onCancelEdit, onSend, onSaveEdit, onTyping, onEditLast, limits, onOpenFileSettings, mentionCandidates = NO_CANDIDATES, mentionResolver, nestHeading = "", library = null, onSendLibrary, onCreatePoll }: ComposerProps) {
   const [text, setText] = useState(() => drafts.get(conversationId) ?? "");
   const picked = useRef<PickedMention[]>(draftMentions.get(conversationId) ?? []);
   const pickedBeforeEdit = useRef<PickedMention[]>([]);
@@ -85,8 +86,14 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
   const picker = useRef<HTMLInputElement>(null);
   const tray = useSyncExternalStore(chatTray.subscribe, () => chatTray.get(conversationId));
   // Edits change the text only, so the tray waits, hidden, until editing ends.
-  const images = imageLimits && !editing ? tray : null;
-  const hasImages = Boolean(images && images.items.length > 0);
+  const attached = limits && !editing ? tray : null;
+  const hasAttached = Boolean(attached && attached.items.length > 0);
+  const waitingFiles = attached?.items.filter((item) => item.as === "file") ?? [];
+  // Asked for only once there is a file to send, and again for the next one.
+  const usage = useFileUsage(waitingFiles.length > 0);
+  const problems = limits && waitingFiles.length > 0
+    ? fileProblems(waitingFiles.flatMap((item) => (item.prepared ? [{ id: item.id, size: item.prepared.size }] : [])), limits, usage)
+    : NO_PROBLEMS;
   const beforeEdit = useRef("");
 
   // Editing borrows the box: what was being written is put aside and comes back after.
@@ -219,8 +226,8 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
   const length = Array.from(text).length;
   const tooLong = length > MAX_LENGTH;
   const empty = text.trim() === "";
-  const imagesReady = !images || trayReady(images);
-  const blocked = (editing ? empty : empty && !hasImages) || tooLong || saving || !imagesReady;
+  const attachedReady = !attached || (trayReady(attached) && problems.size === 0);
+  const blocked = (editing ? empty : empty && !hasAttached) || tooLong || saving || !attachedReady;
 
   const submit = () => {
     if (blocked) return;
@@ -231,7 +238,7 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
         .finally(() => setSaving(false));
       return;
     }
-    onSend(outgoing(), hasImages ? chatTray.take(conversationId) : []);
+    onSend(outgoing(), hasAttached ? chatTray.take(conversationId) : []);
     setText("");
     picked.current = [];
     draftMentions.delete(conversationId);
@@ -240,18 +247,22 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
     drafts.delete(conversationId);
   };
 
-  const addFiles = (files: File[]) => {
-    if (!imageLimits) return;
-    void filesToSources(files).then((sources) => addToTray(conversationId, sources, imageLimits));
-  };
-
-  // A pasted image goes to the tray; anything else is pasted as text, as always.
+  // A pasted image or file goes to the tray; anything else is pasted as text, as always.
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!imageLimits || editing) return;
-    const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/"));
-    if (files.length === 0) return;
+    if (!limits || editing) return;
+    const pasted = Array.from(event.clipboardData.files);
+    if (limits.file) {
+      // On Linux a file copied in the file manager arrives as its address and nothing else.
+      const copied = pasted.length > 0 || event.clipboardData.getData("text/uri-list").startsWith("file://");
+      if (!copied) return;
+      event.preventDefault();
+      void pasteIntoTray(conversationId, pasted, limits);
+      return;
+    }
+    const images = pasted.filter((file) => file.type.startsWith("image/"));
+    if (images.length === 0) return;
     event.preventDefault();
-    addFiles(files);
+    void bytesIntoTray(conversationId, images, limits);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -282,7 +293,7 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
       event.preventDefault();
       if (editing) onCancelEdit();
       else onCancelReply();
-    } else if (event.key === "Escape" && hasImages && text === "") {
+    } else if (event.key === "Escape" && hasAttached && text === "") {
       event.preventDefault();
       chatTray.clear(conversationId);
     } else if (event.key === "ArrowUp" && text === "" && !editing) {
@@ -312,9 +323,14 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
           </button>
         </div>
       ) : null}
-      {images ? (
+      {attached && limits ? (
         <AttachmentTray
-          tray={images}
+          tray={attached}
+          limits={limits}
+          problems={problems}
+          onSendAs={(ids, as) => chatTray.sendAs(conversationId, ids, as)}
+          onRename={(id, typed) => chatTray.rename(conversationId, id, typed)}
+          onOpenSettings={onOpenFileSettings}
           onRemove={(id) => chatTray.remove(conversationId, id)}
           onFullQualityChange={(fullQuality) => chatTray.setFullQuality(conversationId, fullQuality)}
         />
@@ -349,7 +365,13 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
             </div>
           </div>)}
         </div> : null}
-        {imageLimits && !editing ? (
+        {limits?.file && limits.mayFile && !editing ? (
+          <Tooltip label="Add files">
+            <Button size="icon" variant="ghost" title="" aria-label="Add files" onClick={() => void pickIntoTray(conversationId, limits).finally(() => field.current?.focus())}>
+              <Paperclip className="h-4 w-4" />
+            </Button>
+          </Tooltip>
+        ) : limits?.images && !editing ? (
           <>
             <Tooltip label="Add images">
               <Button size="icon" variant="ghost" title="" aria-label="Add images" onClick={() => picker.current?.click()}>
@@ -364,7 +386,7 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
               hidden
               tabIndex={-1}
               onChange={(event) => {
-                addFiles(Array.from(event.currentTarget.files ?? []));
+                void bytesIntoTray(conversationId, Array.from(event.currentTarget.files ?? []), limits);
                 // The same file can be picked again after being removed.
                 event.currentTarget.value = "";
                 field.current?.focus();
@@ -384,8 +406,8 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
           dir="auto"
           rows={1}
           value={text}
-          aria-label={hasImages ? "Caption" : `Message ${name}`}
-          placeholder={hasImages ? "Add a caption" : `Message ${name}`}
+          aria-label={hasAttached ? "Caption" : `Message ${name}`}
+          placeholder={hasAttached ? "Add a caption" : `Message ${name}`}
           aria-invalid={tooLong}
           aria-autocomplete="list"
           aria-controls={suggestions.length || mentionOpen ? suggestionsId : undefined}

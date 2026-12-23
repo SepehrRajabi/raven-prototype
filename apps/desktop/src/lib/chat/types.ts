@@ -2,6 +2,7 @@
 // The wire shapes mirror services/api/internal/http/chat.go.
 
 import type { RoomAccess } from "@/lib/roomAccess";
+import type { PickedFile } from "../files/transfers";
 
 export type ChatKind = "dm" | "group" | "nest" | "saved" | "raven";
 
@@ -18,7 +19,7 @@ export interface ChatMember extends ChatUser {
 
 /**
  * Something a message carries besides its text. `kind` says how it is shown (an image
- * now; a gif, sticker, video or file later) and `source` where its bytes come from
+ * or a file; more later) and `source` where its bytes come from
  * (`stored` on the server now; `peer` later). Both are open: a newer Raven may send
  * kinds and sources this one does not know.
  */
@@ -42,11 +43,17 @@ export interface ChatAttachment {
   /** A GIF or sticker (`source: "library"`): the library asset and what `play` is. */
   assetId?: string;
   format?: "webm" | "webp" | "tgs";
+  /** A file (`kind: "file"`): how far its bytes got. People can download it while it arrives. */
+  fileState?: "uploading" | "complete" | "stopped" | string;
+  /** A file: the size of the pieces it is moved in. */
+  chunkSize?: number;
 }
 
 /** All a list or a quote needs to say what a message holds ("Photo"). */
 export interface ChatAttachmentSummary {
   kind: string;
+  /** Of a file. Written by its sender: clean it before showing it. */
+  name?: string;
 }
 
 /** The quoted line above a reply. */
@@ -408,7 +415,7 @@ export interface PreparedVariant {
 }
 
 export interface PreparedAttachment {
-  /** The folder on this computer that holds its variants until it is sent. */
+  /** The folder on this computer that holds its variants until it is sent. Empty for a file, which is sent from where it is. */
   handle: string;
   kind: string;
   contentType: string;
@@ -420,6 +427,8 @@ export interface PreparedAttachment {
   /** For the tray only (a still preview of a moving image). Not sent. */
   animated: boolean;
   variants: PreparedVariant[];
+  /** Set for a file: where it is on this computer. `name` is what others see it called. */
+  file?: PickedFile;
 }
 
 /**
@@ -436,6 +445,8 @@ export interface PendingAttachment {
   attachmentId?: string;
   /** Variants the server has. */
   uploaded: string[];
+  /** A file: the size of the pieces the server takes it in, from its answer to the create. */
+  chunkSize?: number;
 }
 
 /**

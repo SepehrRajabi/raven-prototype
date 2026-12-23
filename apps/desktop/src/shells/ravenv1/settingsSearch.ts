@@ -15,6 +15,7 @@ export type UserSettingsSection =
   | "status"
   | "messages"
   | "library"
+  | "files"
   | "sessions"
   | "data"
   | "invitations"
@@ -34,6 +35,7 @@ export const SETTINGS_PAGE_LABELS: Record<UserSettingsSection, string> = {
   status: "Status",
   messages: "Messages",
   library: "GIFs and stickers",
+  files: "Files",
   sessions: "Password and devices",
   data: "Your data",
   invitations: "Invitations",
@@ -89,6 +91,8 @@ type ItemSpec = string | { title: string; keywords: string[] };
 export interface SettingsSearchContext {
   labels: Pick<UILabelCopy, "treeSingular" | "treePlural" | "nestSingular">;
   canInvite: boolean;
+  /** False on a server that takes no files, which then has no Files page. */
+  hasFiles?: boolean;
   /** "menu bar" on macOS, "tray" elsewhere: only changes which words find the Tray page. */
   mac?: boolean;
 }
@@ -131,6 +135,15 @@ function pages({ labels, mac }: SettingsSearchContext): PageSpec[] {
       ],
     },
     { page: "library", keywords: ["gif", "sticker", "upload", "library", "emoji"] },
+    {
+      page: "files",
+      keywords: ["storage", "attachments", "documents"],
+      sections: [
+        { title: "Storage", keywords: ["space", "quota", "limit", "used", "full"] },
+        { title: "Files you’ve sent", keywords: ["sent files", "delete files", "uploads", "largest"] },
+        { title: "Downloads", keywords: ["download", "save", "location"], items: [{ title: "Folder", keywords: ["downloads folder", "directory", "where files are saved"] }, { title: "Ask where to save each file", keywords: ["downloads", "save as", "prompt"] }] },
+      ],
+    },
     {
       page: "sessions",
       keywords: ["security", "sessions"],
@@ -309,6 +322,7 @@ export function settingsSearchIndex(context: SettingsSearchContext): SettingsSea
   const entries: SettingsSearchEntry[] = [];
   for (const spec of pages(context)) {
     if (spec.page === "invitations" && !context.canInvite) continue;
+    if (spec.page === "files" && context.hasFiles === false) continue;
     const pageLabel = SETTINGS_PAGE_LABELS[spec.page];
     entries.push({ key: spec.page, page: spec.page, title: pageLabel, keywords: spec.keywords ?? [] });
     for (const section of spec.sections ?? []) {

@@ -230,15 +230,16 @@ func (s *Server) adminUserCapabilities(userID, role string) ([]AdminCapability, 
 		return nil, err
 	}
 	effectiveByName := map[string]bool{
-		database.CapabilitySpacesCreate:    effective.CreateSpaces,
-		database.CapabilityRoomsJoin:       effective.JoinRooms,
-		database.CapabilityRoomsStartAdhoc: effective.StartRooms,
-		database.CapabilityMessagesRead:    effective.ReadMessages,
-		database.CapabilityMessagesSend:    effective.SendMessages,
-		database.CapabilityGroupsCreate:    effective.CreateGroups,
-		database.CapabilityInvitesCreate:   effective.CreateInvites,
+		database.CapabilitySpacesCreate:       effective.CreateSpaces,
+		database.CapabilityRoomsJoin:          effective.JoinRooms,
+		database.CapabilityRoomsStartAdhoc:    effective.StartRooms,
+		database.CapabilityMessagesRead:       effective.ReadMessages,
+		database.CapabilityMessagesSend:       effective.SendMessages,
+		database.CapabilityGroupsCreate:       effective.CreateGroups,
+		database.CapabilityInvitesCreate:      effective.CreateInvites,
 		database.CapabilityWorkshopSharePorts: effective.SharePorts,
 		database.CapabilityWorkshopUsePorts:   effective.UsePorts,
+		database.CapabilityFilesSend:          effective.SendFiles,
 	}
 	capabilities := make([]AdminCapability, 0, len(database.Capabilities))
 	for _, name := range database.Capabilities {
@@ -261,6 +262,8 @@ func (s *Server) adminUserCapabilities(userID, role string) ([]AdminCapability, 
 			item.EffectiveLimit = effective.MaxOwnedSpaces
 		case database.CapabilityInvitesCreate:
 			item.EffectiveLimit = effective.MaxOpenInvites
+		case database.CapabilityFilesSend:
+			item.EffectiveLimit = effective.MaxFilesGB
 		}
 		capabilities = append(capabilities, item)
 	}
@@ -325,7 +328,13 @@ func (s *Server) adminUserDetail(userID, currentSessionID string) (fiber.Map, er
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	return fiber.Map{"user": user, "capabilities": capabilities, "sessions": sessions, "spaces": spaces, "invitedBy": invitedBy}, nil
+	// How much, and nothing about which files: those are between them and the people they
+	// sent them to.
+	filesBytes, err := chatFilesUsed(s.db, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	return fiber.Map{"user": user, "capabilities": capabilities, "sessions": sessions, "spaces": spaces, "invitedBy": invitedBy, "filesBytes": filesBytes}, nil
 }
 
 func (s *Server) adminGetUser(c *fiber.Ctx) error {

@@ -102,6 +102,36 @@ The stream is allowed to lose events. What makes delivery complete is a counter 
 
 On the desktop, chat state lives in a store outside React (`apps/desktop/src/lib/chat`) built from pure functions, and the message list is virtualized. The design, its invariants and the acceptance criteria are in [chat.md](chat.md); measured results are in [chat-testing.md](chat-testing.md); running it is in [chat-operations.md](chat-operations.md).
 
+### Desktop file transfers
+
+The main window declares attachments and sends messages. The Rust transfer engine
+reads and writes the bytes on disk and sends progress snapshots to the window.
+It uses parallel HTTP/1.1 requests over TLS, with plain HTTP available on loopback
+for local development. Four connections start, and one more is added for as long as
+each makes the transfer faster, up to eight. They work independently, so a slow or
+failed chunk does not hold up the others. Two uploads and three downloads run at once,
+smallest first, and files up to 16 MB may start beside them.
+
+Calls come first (`transfers/priority.rs`). During one, files share a single paced
+connection. It starts at 40% of the speed measured outside a call and goes up by 10%
+every two seconds while the call's ping stays within 20 ms of its resting value. When
+the ping rises by 50 ms the speed is halved, and near the speed that caused it the
+climb is 2% at a time.
+
+An upload reads the original file and asks the server which chunks it already has
+when starting or retrying. Downloads verify each chunk's SHA-256 and keep verified
+progress in a partial file beside the destination. What a download has is noted every
+two seconds and when it stops; after a crash it is checked against the disk, and at
+most those seconds are fetched again. The partial file is deleted if the sender stops or
+deletes the file. Once complete, Raven marks the
+file as downloaded on Windows and macOS and renames it without replacing an
+existing file. Native pickers, drag and drop, and clipboard grants control which
+local paths the engine accepts. A grant records the selected file's size and
+modified time for up to seven days so a queued message can hand it over after a
+restart. Account-specific transfer records persist in app data, while session
+tokens stay in memory. Account exports stream to the destination
+chosen in the native save dialog.
+
 ## Desktop update system
 
 The desktop updates itself with the official Tauri updater plugin and a fixed public key (`src-tauri/src/updater.rs`). It reads one static manifest, `https://updates.rvn.bluehour.cloud/latest.json`, tells the user when a newer version exists, and downloads and installs only when asked and never during a call. The private key stays on the release workstation. The API's only part is a minimum-client-version gate (`internal/http/compat.go`). See [releasing.md](releasing.md).

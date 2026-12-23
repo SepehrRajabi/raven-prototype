@@ -35,6 +35,7 @@ import { EmojiPicker } from "./EmojiPicker";
 import { Reactions } from "./Reactions";
 import { MessageText, type MentionContext } from "./MessageText";
 import { mentionsAsText, mentionsUser, type MentionResolver } from "@/lib/chat/mentions";
+import { canCopy } from "@/lib/chat/selection";
 import { useSwipeToReply } from "./useSwipeToReply";
 
 /** What stands above a message without being part of it. */
@@ -340,6 +341,8 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
   const bareEmoji = !deleted && !poll && !origin && attachments.length === 0 && !reply && emojiOnlyCount(message.body) > 0;
   const bare = bareEmoji || (!origin && attachments.length > 0 && !hasText && !reply && onlyPictures(attachments));
   const shown = attachments.filter(canShow);
+  // The server copies a file only once it has all of it.
+  const copyable = canCopy(message);
   const savable = shown.length === 1 && shown[0].kind === "image" ? shown[0] : null;
 
   const libraryAttachment = shown.length === 1 && (shown[0].kind === "gif" || shown[0].kind === "sticker") ? shown[0] : null;
@@ -467,19 +470,19 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
               Reply
             </DropdownMenuItem>
           ) : null}
-          {props.onForward && !deleted && message.poll?.forwardable !== false ? (
+          {props.onForward && copyable && message.poll?.forwardable !== false ? (
             <DropdownMenuItem onSelect={() => props.onForward!(message)}>
               <Forward className="text-muted-foreground" />
               Forward
             </DropdownMenuItem>
           ) : null}
-          {props.onSelect && !deleted ? (
+          {props.onSelect && copyable ? (
             <DropdownMenuItem onSelect={() => props.onSelect!(message)}>
               <CheckCircle2 className="text-muted-foreground" />
               Select
             </DropdownMenuItem>
           ) : null}
-          {props.onSave && !deleted ? (
+          {props.onSave && copyable ? (
             <DropdownMenuItem onSelect={() => props.onSave!(message)}>
               <Bookmark className="text-muted-foreground" />
               Add to Saved messages
@@ -559,11 +562,11 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
         onClickCapture={props.selecting ? (event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (!deleted) props.onToggleSelected?.(message, event.shiftKey);
+          if (copyable) props.onToggleSelected?.(message, event.shiftKey);
         } : undefined}
       >
       {props.selecting ? (
-        deleted ? <span className="h-5 w-5 shrink-0" aria-hidden /> : (
+        !copyable ? <span className="h-5 w-5 shrink-0" aria-hidden /> : (
           <button
             type="button"
             role="checkbox"
@@ -608,6 +611,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
               conversationId={message.conversationId}
               attachments={attachments}
               senderName={mine ? "you" : message.senderName}
+              mine={mine}
               onOpen={(attachment) => props.onOpenImage(message, attachment)}
               footer={<MessageMeta message={message} mine={mine && !props.inSaved} me={props.me} deleted={deleted} status={status} overImage />}
             />}
@@ -635,6 +639,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
                   conversationId={message.conversationId}
                   attachments={attachments}
                   senderName={mine ? "you" : message.senderName}
+                  mine={mine}
                   onOpen={(attachment) => props.onOpenImage(message, attachment)}
                 />
               </div>
@@ -697,7 +702,7 @@ export const PendingRow = memo(function PendingRow({
   const hasText = pending.body.trim() !== "";
   const bareEmoji = attachments.length === 0 && !pending.replyTo && emojiOnlyCount(pending.body) > 0;
   const library = pending.library;
-  const bare = bareEmoji || ((attachments.length > 0 || library) && !hasText && !pending.replyTo);
+  const bare = bareEmoji || ((onlyPictures(attachments.map(({ kind }) => ({ kind, source: "stored" }))) || library) && !hasText && !pending.replyTo);
   const libraryView = (footer?: ReactNode) => {
     if (!library) return null;
     const box = libraryBox(library.kind, library.width, library.height);

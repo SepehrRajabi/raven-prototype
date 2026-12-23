@@ -322,3 +322,17 @@ func TestDeletingAnAccountIsBlockedByWhatItOwnsOrIsDoing(t *testing.T) {
 	// With nothing in the way, alice can go.
 	chatDo(t, s, http.MethodPost, alice.token, "/v1/account/delete", deleteAccountBody(alice.user, "keep"), http.StatusNoContent)
 }
+
+func TestExportFileNameKeepsOtherAlphabets(t *testing.T) {
+	for given, want := range map[string]string{
+		"گزارش می\u200cخوانم ۱۴۰۵.pdf": "گزارش می\u200cخوانم ۱۴۰۵.pdf",
+		`..\..\a:b*?.txt`:                    "a_b_.txt",
+		"\u202etxt.exe":                      "_txt.exe",
+		"":                                   "file",
+		strings.Repeat("گ", 180) + ".tar.gz": strings.Repeat("گ", 98) + ".gz",
+	} {
+		if got := exportFileName(ChatAttachment{Name: given, Kind: "file"}); got != want {
+			t.Errorf("%q: got %q, want %q", given, got, want)
+		}
+	}
+}

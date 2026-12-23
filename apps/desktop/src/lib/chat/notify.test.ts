@@ -43,7 +43,7 @@ describe("Windows message text", () => {
     const image = { kind: "image" } as NonNullable<ChatMessage["attachments"]>[number];
     expect(notificationText({ ...message, body: "", attachments: [image] }, conversation("dm"), true).body).toBe("Photo");
     expect(notificationText({ ...message, body: "  ", attachments: [image, image] }, conversation("dm"), true).body).toBe("2 photos");
-    expect(notificationText({ ...message, body: "", attachments: [{ ...image, kind: "file" }] }, conversation("dm"), true).body).toBe("Attachment");
+    expect(notificationText({ ...message, body: "", attachments: [{ ...image, kind: "video" }] }, conversation("dm"), true).body).toBe("Attachment");
     expect(notificationText({ ...message, attachments: [image] }, conversation("dm"), true).body).toBe("Hello world");
   });
 });

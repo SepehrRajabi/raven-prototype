@@ -90,7 +90,7 @@ export function excerptOf(body: string): string {
 
 /** Only what a list or a quote needs to say what a message holds. */
 export function summarize(attachments: ChatAttachmentSummary[] | undefined): ChatAttachmentSummary[] | undefined {
-  return attachments?.length ? attachments.map((attachment) => ({ kind: attachment.kind })) : undefined;
+  return attachments?.length ? attachments.map(({ kind, name }) => (kind === "file" && name ? { kind, name } : { kind })) : undefined;
 }
 
 function previewOf(message: ChatMessage): ChatMessagePreview {

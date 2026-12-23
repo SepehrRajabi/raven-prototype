@@ -12,6 +12,8 @@ const (
 
 	CapabilityWorkshopSharePorts = "workshop.share_ports"
 	CapabilityWorkshopUsePorts   = "workshop.use_ports"
+
+	CapabilityFilesSend = "files.send"
 )
 
 // Capabilities lists every capability in the order they are shown.
@@ -23,6 +25,7 @@ var Capabilities = []string{
 	CapabilityMessagesSend,
 	CapabilityGroupsCreate,
 	CapabilityInvitesCreate,
+	CapabilityFilesSend,
 	CapabilityWorkshopSharePorts,
 	CapabilityWorkshopUsePorts,
 }

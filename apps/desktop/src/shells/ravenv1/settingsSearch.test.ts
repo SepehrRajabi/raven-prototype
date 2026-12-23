@@ -23,6 +23,11 @@ describe("the settings index", () => {
     expect(new Set(index.map((entry) => entry.key)).size).toBe(index.length);
   });
 
+  test("leaves Files out where the server has none", () => {
+    expect(settingsSearchIndex({ labels: treeNest, canInvite: true, hasFiles: false }).some((entry) => entry.page === "files")).toBe(false);
+    expect(titles(searchSettings(index, "download folder"))).not.toEqual([]);
+  });
+
   test("leaves Invitations out for someone who cannot invite", () => {
     const withoutInvites = settingsSearchIndex({ labels: treeNest, canInvite: false });
     expect(withoutInvites.some((entry) => entry.page === "invitations")).toBe(false);

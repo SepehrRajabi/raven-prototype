@@ -63,6 +63,8 @@ func readBounded(body io.Reader, maxBytes int64) ([]byte, error) {
 type S3Store struct {
 	bucket string
 	client *s3.Client
+	// files moves file chunks, which may take longer than client allows a picture.
+	files *s3.Client
 }
 
 type UnavailableStore struct{ err error }
@@ -125,7 +127,12 @@ func NewS3Store(endpoint, bucket, region, accessKey, secretKey string, pathStyle
 		return nil, errors.New("profile image storage configuration is invalid")
 	}
 	client := s3.NewFromConfig(cfg, func(options *s3.Options) { options.UsePathStyle = pathStyle })
-	return &S3Store{bucket: bucket, client: client}, nil
+	files := s3.NewFromConfig(cfg, func(options *s3.Options) {
+		options.UsePathStyle = pathStyle
+		// A download is read from here as fast as the person's connection takes it.
+		options.HTTPClient = &http.Client{Timeout: 30 * time.Minute}
+	})
+	return &S3Store{bucket: bucket, client: client, files: files}, nil
 }
 
 func (s *S3Store) Put(ctx context.Context, key string, body []byte, contentType string) error {
