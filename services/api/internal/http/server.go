@@ -543,6 +543,7 @@ func (s *Server) routes() {
 	service.Post("/presence", s.updatePresence)
 	service.Post("/presence/heartbeat", s.presenceHeartbeat)
 	service.Post("/presence/goodbye", s.presenceGoodbye)
+	s.registerStatusRoutes(service)
 	service.Post("/knocks", s.createKnock)
 	service.Get("/knocks", s.listKnocks)
 	service.Post("/knocks/:id/accept", s.acceptKnock)
@@ -813,6 +814,7 @@ func (s *Server) startSession(c *fiber.Ctx, user User) error {
 		if err := s.db.QueryRow(`SELECT id FROM auth_sessions WHERE token_hash = ? AND revoked_at IS NULL`, database.SessionTokenHash(previousToken)).Scan(&previousID); err == nil {
 			_, _ = s.db.Exec(`UPDATE auth_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, database.Now(), previousID)
 			s.endSessionStreams(previousID)
+			_ = s.endActivityOf(previousID)
 		}
 	}
 	sessionID := auth.NewID()

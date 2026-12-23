@@ -59,9 +59,9 @@ func (s *Server) writeAccountExport(ctx context.Context, w io.Writer, user User,
 
 	readme := fmt.Sprintf(`Your Raven data from %s, downloaded %s.
 
-account.json        Your profile and settings.
+account.json        Your profile, settings and current status.
 friends.json        Your friends and open friend requests.
-trees.json          The %s you belong to and your role in each.
+trees.json          The %s you belong to and your role in each, and whether its members see your status.
 room-access.json    Rooms where the owner set how much you may do, and until when.
 calls.json          When you joined and left calls. Calls are never recorded.
 conversations/      Every conversation you can read, as .txt and .json.
@@ -82,9 +82,14 @@ This copy contains other people's messages. Keep it private.
 	if err != nil {
 		return err
 	}
+	status, err := s.ownStatus(user.ID)
+	if err != nil {
+		return err
+	}
 	if err := addJSON("account.json", fiber.Map{
 		"id": user.ID, "username": user.Username, "displayName": user.DisplayName, "role": user.Role,
 		"createdAt": user.CreatedAt, "preferences": user.Preferences, "chatSettings": chatSettings,
+		"status": status,
 	}); err != nil {
 		return err
 	}
@@ -99,7 +104,7 @@ This copy contains other people's messages. Keep it private.
 	}
 	// Presence is other people's business at the moment they were read, not part of a copy.
 	for i := range friends {
-		friends[i].PresenceState, friends[i].Reachability, friends[i].ActiveNestID = "", "", nil
+		friends[i].PresenceState, friends[i].Reachability, friends[i].ActiveNestID, friends[i].Status = "", "", nil, nil
 	}
 	if err := addJSON("friends.json", fiber.Map{"friends": friends, "incomingFriendRequests": incoming, "outgoingFriendRequests": outgoing}); err != nil {
 		return err
@@ -203,11 +208,15 @@ type exportTree struct {
 	Name     string  `json:"name"`
 	Role     string  `json:"role"`
 	JoinedAt *string `json:"joinedAt"`
+	// ShareStatus says whether its members see your status line, and ShareActivity
+	// whether they see what you are using.
+	ShareStatus   bool `json:"shareStatus"`
+	ShareActivity bool `json:"shareActivity"`
 }
 
 func (s *Server) exportTrees(userID string) ([]exportTree, error) {
 	rows, err := s.db.Query(
-		`SELECT t.id, t.name, tm.role, tm.joined_at FROM tree_members tm JOIN trees t ON t.id = tm.tree_id
+		`SELECT t.id, t.name, tm.role, tm.joined_at, tm.share_status, tm.share_activity FROM tree_members tm JOIN trees t ON t.id = tm.tree_id
 		 WHERE tm.user_id = ? AND tm.state = 'joined' ORDER BY t.name, t.id`, userID)
 	if err != nil {
 		return nil, err
@@ -217,7 +226,7 @@ func (s *Server) exportTrees(userID string) ([]exportTree, error) {
 	for rows.Next() {
 		var tree exportTree
 		var joinedAt sql.NullString
-		if err := rows.Scan(&tree.ID, &tree.Name, &tree.Role, &joinedAt); err != nil {
+		if err := rows.Scan(&tree.ID, &tree.Name, &tree.Role, &joinedAt, &tree.ShareStatus, &tree.ShareActivity); err != nil {
 			return nil, err
 		}
 		tree.JoinedAt = nullStringPtr(joinedAt)

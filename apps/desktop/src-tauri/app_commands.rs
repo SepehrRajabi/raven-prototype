@@ -34,6 +34,7 @@ pub const APP_COMMANDS: &[&str] = &[
     "library_pick_pack",
     "read_ravenpack",
     "save_export_file",
+    "activity_running_apps",
     "open_theme_file",
     "save_theme_file",
     "audio_get_state",
@@ -164,9 +165,9 @@ pub const APP_COMMANDS: &[&str] = &[
     "workshop_stop_all",
 ];
 
-/// Commands that start capture or a screen share, list what is on screen, join a call,
-/// open a Workshop path or read a file the page names. Refused natively from every window
-/// but `main`, whatever the capability files say.
+/// Commands that start capture or a screen share, list what is on screen or which apps are
+/// open, join a call, open a Workshop path or read a file the page names. Refused natively
+/// from every window but `main`, whatever the capability files say.
 pub const MAIN_ONLY: &[&str] = &[
     "mobile_native_begin_call",
     "mobile_native_request_permission",
@@ -179,6 +180,7 @@ pub const MAIN_ONLY: &[&str] = &[
     "library_pick_pack",
     "read_ravenpack",
     "save_export_file",
+    "activity_running_apps",
     "open_theme_file",
     "save_theme_file",
     "audio_add_local_source",

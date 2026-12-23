@@ -57,6 +57,40 @@ describe("derivePeople", () => {
   });
 });
 
+describe("derivePeople statuses", () => {
+  test("come from the friends list, or from a space that sends them", () => {
+    const home = {
+      user: me,
+      friends: [{ ...friend, status: { text: "Mixing tonight", emoji: "🎧" } }],
+      activeNests: [],
+      pendingKnocks: [],
+      incomingFriendRequests: [],
+      outgoingFriendRequests: [],
+    } as unknown as HomeState;
+    const member = (userId: string, status?: object) =>
+      ({ treeId: "t", userId, username: userId, displayName: userId, role: "member", state: "joined", presenceState: "available", reachability: "around", status }) as never;
+    const tree = { tree: { id: "t" }, members: [member("fay", { text: "Mixing tonight", emoji: "🎧" }), member("gus", { activityKind: "playing", activityName: "Chess" }), member("hal")] } as never;
+    const byId = Object.fromEntries(derivePeople(home, { t: tree }).map((person) => [person.id, person]));
+    expect(byId.fay.status).toEqual({ text: "Mixing tonight", emoji: "🎧" });
+    expect(byId.gus.status).toEqual({ activityKind: "playing", activityName: "Chess" });
+    expect(byId.hal.status).toBeUndefined();
+  });
+
+  test("a friend who went offline shows nothing, whatever a space still says", () => {
+    const left = { ...friend, presenceState: "offline", status: undefined };
+    const details = {
+      t: {
+        tree: { id: "t" },
+        members: [{ treeId: "t", userId: friend.userId, username: "fay", displayName: "fay", role: "member", state: "joined", presenceState: "available", reachability: "around", status: { text: "Mixing tonight" } }],
+      },
+    } as never;
+    const home = { user: { id: "me" }, friends: [left], activeNests: [], temporaryNests: [], pendingKnocks: [], pendingInvites: [], pendingRequests: [], incomingFriendRequests: [], outgoingFriendRequests: [], trees: [] } as never;
+    const person = derivePeople(home, details).find((item) => item.id === friend.userId);
+    expect(person?.presence).toBe("offline");
+    expect(person?.status).toBeUndefined();
+  });
+});
+
 describe("personNestAction", () => {
   const nest = (id: string, lifecycleState: Nest["lifecycleState"] = "active") => ({ id, name: id, lifecycleState }) as Nest;
   const nests = new Map([["standup", nest("standup")], ["quiet", nest("quiet", "empty")]]);

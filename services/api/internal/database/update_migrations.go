@@ -73,6 +73,7 @@ func migrateVersioned(db *sql.DB, driver string) error {
 		{version: "2026111901_chat_poll_mirrors", statements: chatPollMirrorStatements()},
 		{version: "2026112401_room_access", statements: roomAccessStatements()},
 		{version: "2026112601_chat_pins", statements: chatPinStatements()},
+		{version: "2026112801_shared_status", statements: sharedStatusStatements()},
 	}
 	for _, migration := range migrations {
 		if err := applyUpdateMigration(db, driver, migration); err != nil {

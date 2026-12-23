@@ -306,6 +306,46 @@ A client that is in a Nest sends its `nestId`. The response then includes `nestA
 
 `actorId` and `actorName` are present only on updates addressed to specific users (`nest.entering`, `nest.entering.cancelled`, delivered to the people inside that Nest); they are never broadcast. The stream sends a comment line every 15 seconds while idle, and sets `X-Accel-Buffering: no`; reverse proxies must not buffer it (see `infra/homelab/nginx/mimir.conf`). A background task on the server expires stale Nest activity and broadcasts `presence.changed` when a user goes offline by missing heartbeats.
 
+## Statuses
+
+```http
+POST   /v1/status
+DELETE /v1/status
+POST   /v1/status/activity
+DELETE /v1/status/activity
+POST   /v1/trees/:id/share-status
+```
+
+A status is a line a person chooses to share: up to 80 characters on one line, and one emoji, either of which may be empty. Marks that override or embed a text direction are dropped from the line and from an activity's name, so neither can rearrange what stands beside it. `POST /v1/status` sets both together, with an optional `clearsAt` (RFC 3339, in the coming year) after which the line is gone. An empty `text` and `emoji` clear it, as `DELETE /v1/status` does.
+
+```json
+{ "text": "Mixing tonight", "emoji": "🎧", "clearsAt": "2026-11-28T23:59:59Z" }
+```
+
+The activity is what the desktop app shows the person as using: `kind` is `playing`, `listening`, `watching` or `using`, and `name` is up to 64 characters. The app works it out on the device, from apps the person added that are open (on Linux, only apps with an entry in the app menu), and sends only that kind and name, and only while they have sharing on and are not Invisible. Setting or clearing the activity leaves the line as it is.
+
+An activity belongs to the sign-in that reported it. The app sends it again every minute with `"repeat": true`, and the server drops one it has not heard of for 150 seconds, whichever other devices are online, so a computer that sleeps or crashes leaves nothing behind. `/presence/goodbye`, signing out and revoking the sign-in clear it at once; the line stays. `DELETE /v1/status/activity` clears only what the calling device reported. With several devices the latest change is shown: a repeat is taken when nothing is shown, and never replaces what another device shows.
+
+The four `/v1/status` routes answer `{ "status": … }` with the caller's own status. `GET /v1/home` carries it as `status`, with `clearsAt`; a server without statuses sends no `status`, and the desktop app then offers no status to set and says so in Settings › Status.
+
+Setting a line, setting an activity and changing a space's choice are each limited to 60 a minute per person, answering `429` "You’re changing your status too quickly. Try again in a moment." Clearing is not limited.
+
+Others see a status as `status` on `friends[]` in `/v1/home` and `/v1/friends`, and on `members[]` in `GET /v1/trees/:id` (`text`, `emoji`, `activityKind`, `activityName`, each left out when empty, without `clearsAt`). It is sent only:
+
+- while the person is online and not Invisible;
+- to their friends, who see the line and the activity;
+- and to people who share a space with them where they turned it on, who see only what was turned on there.
+
+`POST /v1/trees/:id/share-status` sets what the members of one space the caller belongs to see: `shareStatus` for the line, `shareActivity` for the activity. Either may be left out, and then stays as it is; a body with neither gets `400`, and anyone not in the space gets `404`. It answers with both choices now in place:
+
+```json
+{ "shareStatus": true, "shareActivity": false }
+```
+
+Both start off in every space, and leaving a space turns both off. `GET /v1/trees/:id` tells the caller their own choices as `viewer.shareStatus` and `viewer.shareActivity`. Space owners and moderators see no more than other members.
+
+The server keeps only the current status, with no history. It is stored as plain text, so whoever runs the server can read it in the database. Maintenance empties a line once its time has passed. Every change sends `presence.changed`, which says nothing about whose status changed or what it says; a request that changes nothing sends no update. Account deletion removes the status, and the account export includes it (`account.json`) and each space's choices (`trees.json`).
+
 ## Call state
 
 ```http

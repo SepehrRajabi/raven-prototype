@@ -108,7 +108,8 @@ the rail, the Windows taskbar icon (`UnreadDot`, `lib/taskbarBadge.ts`). Counts 
 
 ### Dock — `shells/ravenv1/DeviceDock.tsx`
 *My device, my signal, my control.* Present on every view, in or out of a call.
-- Left: you. Avatar, name, presence. The menu holds presence, Settings, Sign out.
+- Left: you. Avatar, name, presence. The menu holds presence, your status (`StatusDialog`:
+  a line, an emoji, when it clears, and who sees it), Settings, Sign out.
 - Centre: microphone, camera, screen, hearing (`DockControl`). The first, second and
   fourth have a chevron popover: device list, the few switches that matter, a test.
 - Right: a "Device problem" chip when `media.lastError` is set, the call chip (returns
@@ -141,9 +142,19 @@ joined.
 
 ### Person — `views/UserPageView.tsx`
 *How can I respectfully reach this person?* A centred column: avatar, name, the one
-status worth saying, one primary action (go to their nest, or Knock), friend state as
+status worth saying, the status they share with you (`StatusText`: their line, then what
+they are using), one primary action (go to their nest, or Knock), friend state as
 secondary, the trees you share, and a line saying why you can see them. Friends also get
 Message. No history, no "last seen", no statistics.
+
+A shared status is never drawn for someone offline or Invisible: the server does not send
+it then. In one-line places (Home, member list, a direct message's header) it follows
+their presence words as "🎧 Mixing tonight", or "Playing Chess" when they typed nothing
+(`PresenceLine`). Someone's role stands apart from it, at the end of the row. A
+sidebar row has room for one phrase, so it shows the status only when there are no presence
+words. Settings › Status chooses, for each space, whether it sees your line and what you are
+using (two switches on the space's row), and the apps that may be
+shown as what you are using; that list stays on the device (`lib/status.ts`).
 
 ### Conversation — `views/ChatView.tsx`
 A direct message is the person's home in the main panel, because their sidebar row opens
@@ -240,7 +251,7 @@ left out, `isEmptyDM`), with a preview line and an unread count.
 Archived conversations are folded at the bottom. "New message" and "New group" only offer friends.
 
 ### Settings — `shells/ravenv1/UserSettings.tsx`, `views/TreeSettingsView.tsx`
-User settings, grouped: **You** (Profile, Messages, Signed-in devices), **App** (Appearance,
+User settings, grouped: **You** (Profile, Status, Messages, Signed-in devices), **App** (Appearance,
 Audio and video, Hotkeys, Voice overlay, Tray, Notifications), **System** (Server, Updates,
 About). About shows the version and one row, Open-source licences, which opens
 `views/LicencesView.tsx` as a view in the main panel (kind `licences`, with Done): the

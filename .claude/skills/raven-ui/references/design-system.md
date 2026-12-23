@@ -165,6 +165,8 @@ In `shells/ravenv1/atoms.tsx`.
 | `PresenceDot` | `presence`, `avatarBadge`, `surface` (`canvas`, `card`, `popover`: what it sits on). |
 | `PersonAvatar` | A user's avatar with presence on the corner. Takes `id` and builds the URL. |
 | `AvatarStack` | Overlapping avatars of the people inside something. `people`, `max`, `size`, `surface`. |
+| `StatusText` | The status someone shares, where there is room: their line, then what they are using. |
+| `PresenceLine` | One line: Raven's words for how someone is, then their status. Put roles and other facts beside it, never after it: a status is their own text. |
 | `LiveDot` | The live marker. |
 | `ElapsedTime` | A ticking call timer that re-renders only itself. |
 | `InfoTooltip` | An "i" for an explanation that would otherwise be a paragraph. |

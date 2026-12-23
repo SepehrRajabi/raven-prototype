@@ -89,7 +89,7 @@ The desktop app has one page, loaded in several windows: `main`, the voice overl
 
 - `src-tauri/app_commands.rs` lists every command `lib.rs` registers. `build.rs` hands the list to Tauri, which turns on its access control for them, and generates the main window's permission set (all of them). A unit test fails when the list and `generate_handler!` differ.
 - `src-tauri/permissions/windows.toml` holds the smaller sets for the overlay, picture-in-picture and Studio windows, and `src-tauri/capabilities/*.json` assigns sets to window labels. A command no capability grants is refused.
-- `MAIN_ONLY` in the same file names the commands that start capture or a screen share, list cameras, screens or windows, join a call, open a Workshop path, or read a file the page names. `src/ipc_scope.rs` refuses them in Rust for every window but `main`, whatever the capability files say.
+- `MAIN_ONLY` in the same file names the commands that start capture or a screen share, list cameras, screens or windows, join a call, list the apps that are open, open a Workshop path, or read a file the page names. `src/ipc_scope.rs` refuses them in Rust for every window but `main`, whatever the capability files say.
 - Commands that read a file by path (`attachment_prepare`, `library_stage`, `read_ravenpack`) accept only paths the person dropped on a window or chose in the native pack picker during this session (`src/picked_paths.rs`, kept in memory only).
 - Release builds set a content security policy (`tauri.conf.json`): scripts only from the app itself, no workers, frames, plugins, `<base>` or form posts. Images, media and connections may reach any `http(s)`/`ws(s)` address, because each person chooses their own Raven server. Development builds (`tauri dev`) run without it.
 
