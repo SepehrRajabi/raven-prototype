@@ -10,6 +10,7 @@ import { strangerNamed } from "../people";
 import { selfPerson, type RavenShellData, type RavenView } from "../state";
 import type { RavenMediaAdapterState } from "../useRavenMediaAdapter";
 import type { NestEntryController } from "../useNestEntry";
+import { serverTakesFiles } from "@/lib/files/limits";
 import { resolveUserSettingsSection, UserSettingsView } from "../UserSettings";
 import { ChatView } from "./ChatView";
 import { HomeView } from "./HomeView";
@@ -82,7 +83,7 @@ export function MainView({
       );
     }
     case "settings":
-      return <UserSettingsView section={resolveUserSettingsSection(view.section, Boolean(capabilitiesOf(data.user).createInvites))} data={data} media={media} updater={updater} chat={chat} onNavigate={onNavigate} />;
+      return <UserSettingsView section={resolveUserSettingsSection(view.section, Boolean(capabilitiesOf(data.user).createInvites), serverTakesFiles(data.serverProperties.properties))} data={data} media={media} updater={updater} chat={chat} onNavigate={onNavigate} />;
     case "user": {
       const lastName = knownNames.current.get(view.id);
       const person = (view.id === data.user?.id ? selfPerson(data) : undefined) ?? data.getPerson(view.id) ?? view.person ?? (lastName ? strangerNamed(view.id, lastName) : undefined);

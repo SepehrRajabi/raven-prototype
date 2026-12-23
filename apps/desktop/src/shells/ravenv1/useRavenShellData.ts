@@ -6,6 +6,8 @@ import { clearAvatarVersions, noteAvatarVersion } from "@/lib/avatarVersions";
 import { ENTRY_CONNECTING_TTL_MS } from "@/lib/callArrivals";
 import { rememberActiveNest } from "@/lib/crashRecovery";
 import { forgetDrafts } from "@/lib/chat/drafts";
+import { fileUsage } from "@/lib/files/filesApi";
+import { transfers } from "@/lib/files/transfers";
 import { mediaCache } from "@/lib/chat/media";
 import { forgetUnsentMessages } from "@/lib/chat/outbox";
 import { subscribeNestUpdates } from "@/lib/eventStream";
@@ -562,10 +564,13 @@ export function useRavenShellData(): RavenShellData {
     [refresh],
   );
 
-  // Forgets this sign-in and everything shown for it.
-  const forgetSignIn = useCallback(() => {
+  // Forgets this sign-in and everything shown for it. Its file transfers stop and wait for
+  // the next sign-in, unless the account is gone.
+  const forgetSignIn = useCallback((deleted = false) => {
     // Only this account's unsent messages go; other saved accounts keep theirs.
     forgetUnsentMessages(localStorage, api.getBaseUrl(), signedInRef.current);
+    void transfers.disconnect(deleted);
+    fileUsage.clear();
     api.clearSession();
     setPasswordChangeRequired(false);
     // Module-level state that outlives the page's React tree: drafts and loaded images.
@@ -592,7 +597,7 @@ export function useRavenShellData(): RavenShellData {
   // The server deleted this account and ended every session, so there is nothing to sign
   // out of: forget it here and say so on the sign-in screen.
   const accountDeleted = useCallback((host: string) => {
-    forgetSignIn();
+    forgetSignIn(true);
     setNotice(`Your account on ${host} is deleted. You’re signed out everywhere.`);
   }, [forgetSignIn]);
 
@@ -600,12 +605,14 @@ export function useRavenShellData(): RavenShellData {
   const switchAccount = useCallback(async (account: SavedAccount) => {
     rememberActiveNest(null);
     // The session must be saved before the page goes, or the reload starts signed out.
+    await transfers.disconnect();
     await api.activateAccount(account);
     window.location.reload();
   }, []);
 
   const addAccount = useCallback(async () => {
     rememberActiveNest(null);
+    await transfers.disconnect();
     await api.beginAddAccount();
     window.location.reload();
   }, []);

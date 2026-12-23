@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { Download, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -7,7 +6,9 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { api, ApiError, type AccountDeletionState } from "@/lib/api";
 import { hostOf } from "@/lib/accounts";
-import { canDeleteAccount, deleteErrorText, exportErrorText, exportFileName, savedFileName, type MessageChoice } from "@/lib/accountExit";
+import { canDeleteAccount, deleteErrorText, exportErrorText, savedFileName, type MessageChoice } from "@/lib/accountExit";
+import { fileSize } from "@/lib/files/format";
+import { asTransferError, transfers } from "@/lib/files/transfers";
 import type { RavenShellData, RavenView } from "./state";
 import { SettingsChoice, SettingsPage, SettingsRow, SettingsRows, SettingsSection } from "./SettingsScaffold";
 
@@ -29,18 +30,18 @@ function errorParts(error: unknown, fallback: string) {
 
 function DownloadSection({ data, trees }: { data: RavenShellData; trees: string }) {
   const [busy, setBusy] = useState(false);
+  const [received, setReceived] = useState(0);
   const [error, setError] = useState("");
 
   const download = async () => {
     setBusy(true);
+    setReceived(0);
     setError("");
     try {
-      const bytes = await api.exportAccount();
-      const name = exportFileName(data.user?.username ?? "account", new Date());
-      const saved = await invoke<string | null>("save_export_file", new Uint8Array(bytes), { headers: { "X-Raven-Export-Name": name } });
+      const saved = await transfers.exportAccount({ server: data.apiServerUrl, userId: data.user?.id ?? "" }, api.getSessionId(), setReceived);
       if (saved) toast({ title: `Saved your data to ${savedFileName(saved)}.`, tone: "success" });
     } catch (err) {
-      setError(exportErrorText(errorParts(err, "The copy could not be made."), new Date()));
+      setError(exportErrorText(asTransferError(err), new Date()));
     } finally {
       setBusy(false);
     }
@@ -54,10 +55,13 @@ function DownloadSection({ data, trees }: { data: RavenShellData; trees: string 
       <p className="text-small text-muted-foreground">Calls are never recorded. Your copy only lists when you joined and left them.</p>
       <p className="text-small text-muted-foreground">Your copy includes other people&rsquo;s messages too. Keep it somewhere private.</p>
       {error ? <p role="alert" className="text-small text-destructive">{error}</p> : null}
-      <Button variant="secondary" disabled={busy} onClick={() => void download()}>
-        <Download className="h-4 w-4" />
-        {busy ? "Preparing your copy…" : "Download my data"}
-      </Button>
+      <div className="flex items-center gap-3">
+        <Button variant="secondary" disabled={busy} onClick={() => void download()}>
+          <Download className="h-4 w-4" />
+          {busy ? (received > 0 ? "Saving your copy…" : "Preparing your copy…") : "Download my data"}
+        </Button>
+        {busy && received > 0 ? <span className="text-caption tabular-nums text-muted-foreground">{fileSize(received)} received</span> : null}
+      </div>
     </SettingsSection>
   );
 }

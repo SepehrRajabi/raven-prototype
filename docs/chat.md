@@ -57,7 +57,6 @@ Defaults chosen during the build. Each is one constant or one check to change:
   There is no `[label](address)` form, because a link whose words differ from where it goes
   is how people are tricked.
 
-Not in the desktop client yet: files (the server supports them, see Files below).
 Not in this version: mentions, search, forwarding, pinning, end-to-end
 encryption, auto-delete timers, per-nest permissions, and "last seen".
 
@@ -284,7 +283,7 @@ Under `/v1/chat/conversations/:id`:
 
 | Method and path | Behavior |
 |---|---|
-| `POST /attachments` | Declare `{clientUploadId, kind, source, contentType, size, name?, width?, height?, placeholder?, variants: [{variant, contentType, size}]}`. Currently accepts `image` / `stored`. Requires send access. Returns `{attachment, missingVariants}` (`201`, or `200` for the same uploader/upload id, whatever its current state). |
+| `POST /attachments` | Declare `{clientUploadId, kind, source, contentType, size, name?, width?, height?, placeholder?, variants: [{variant, contentType, size}]}`. Accepts `image` and `file` with source `stored` (a file has no variants, see Files). Requires send access. Returns `{attachment, missingVariants}` (`201`, or `200` for the same uploader/upload id, whatever its current state). |
 | `PUT /attachments/:attachmentId/variants/:variant` | Raw bytes for a declared variant, owned by the caller and not yet attached. Checks size, detected MIME type and image header dimensions. Returns `{attachment, missingVariants}`. A repeated successful variant PUT is a no-op. The object is written before the conversation is locked, so a slow store never delays sends; the lock is held only to record the key. A retry that loses the race deletes its own copy. |
 | `GET /attachments/:attachmentId/variants/:variant` | Uploader-only before sending. Afterwards requires conversation read access, a message at/above the viewer's floor, not hidden by them and not deleted; otherwise `404`. Returns the variant MIME type, private immutable cache headers, an object-key ETag and `nosniff`. Authorization precedes conditional `304`. |
 
@@ -448,9 +447,9 @@ picker offers emoji through Unicode 15.0, matching the bundled font.
 - Sending a message with attachments is three steps in the store's sender loop, each
   recorded on the pending message as it completes: create (keyed by a `clientUploadId`
   made per attachment), upload each variant the server reports missing (read back from
-  the native outbox), then send with `attachmentIds`. The outbox in `localStorage` is
-  format 2 and keeps that progress, so a retry or a restart resumes; format 1 still
-  loads. It is kept per account, under `raven.chat.outbox.<server URL>|<user id>`, since
+  the native outbox; a file has none), then send with `attachmentIds`. The outbox in
+  `localStorage` is format 3 and keeps that progress, so a retry or a restart resumes;
+  formats 1 and 2 still load. It is kept per account, under `raven.chat.outbox.<server URL>|<user id>`, since
   two servers can issue the same user id; an outbox saved by an older version under the
   user id alone is taken over by the first account with that id to open. It is read
   once when the store starts, and saving before the first list load keeps those saved
@@ -471,7 +470,50 @@ picker offers emoji through Unicode 15.0, matching the bundled font.
   picker, then a write of the bytes; no path comes from the page) and Copy (PNG on the
   clipboard). A kind or source this version can't draw says "Sent from a newer version
   of Raven. Update to see it." Lists and quotes say "Photo", "2 photos" or "Attachment"
-  when there is no caption.
+  when there is no caption. Files are named instead, with or without one ("report.pdf",
+  "report.pdf and 2 more").
+
+### Files in the client
+
+The page decides what is sent and shows it. The bytes go between the disk and the server in
+the native transfer engine (`src-tauri/src/transfers/`) and never pass through the page.
+Everything about sending files is hidden when the server does not announce kind `file`.
+
+- **Tray.** Files can be picked, dropped or pasted, together with photos. An image goes as a
+  photo unless the person chooses **Send as file**; a file can be renamed, which changes only
+  what others see. A file stays where it is on disk, and pasted bytes are kept on disk first.
+  Nothing leaves the computer before Send. A file over the server's size limit or the space
+  left, an empty one, or an account that may not send files is said in the tray, and Send
+  waits until it is removed (`lib/files/limits.ts`). An image sent as a file is the original,
+  so the tray says that any location in it goes along; Raven does not look for one.
+- **Sending** goes declare, send the message, upload. Before the first step the file is
+  checked: if it is gone, changed, or cannot be read any more, the message is "Not sent".
+  Before the message is sent the file is written to a ledger in `localStorage`
+  (`lib/chat/handoffs.ts`), and it leaves the ledger when the engine has taken it. If Raven
+  closes in between, the next start reads the ledger, looks the message up by its
+  `clientMessageId` and hands the file over. A refusal that another try cannot fix stops the
+  file on the server and says why.
+- **After a restart** the engine continues the uploads it had taken. It opens only files the
+  person chose, and remembers that choice for seven days while the file stays as it was. So
+  an unsent message and a file still in the ledger both carry on after a restart. After that,
+  or if the file changed, it has to be added again.
+- **Transfers** are held in one store (`lib/files/transfers.ts`) with a listener per file, so
+  progress redraws one card and not the message list. The engine is connected at the start,
+  after signing in and when the session changes. Signing out or switching accounts stops
+  its transfers and keeps their records; deleting the account removes them.
+- **The card** (`lib/files/card.ts` for what it says, `components/files/FileCard.tsx`) is the
+  same for the sender and everyone else. No download starts by itself, and one can start
+  while the file is still being sent. The speed, and that a call is slowing it, are in a
+  tooltip. A screen reader hears a state when it changes, never the numbers. Raven does not
+  open programs and scripts, only shows them in their folder.
+- **Names** are someone else's text. Control and direction characters are removed, the name
+  keeps its own direction, and a long one is cut before its extension.
+- **Copies.** A message can be forwarded or saved once its files are complete. The forward
+  dialog and the Saved messages notice say that the copy goes when the sender deletes the
+  file. Deleting says that copies already downloaded stay on people's computers.
+- **Settings › Files** shows the storage used, the files sent (largest first, with their
+  message and **Delete**), and the download folder. Settings › Your data exports through the
+  engine too, straight to disk, and shows how much has arrived.
 
 ### GIF and sticker libraries
 

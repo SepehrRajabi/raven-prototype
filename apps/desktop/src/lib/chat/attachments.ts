@@ -5,6 +5,7 @@
 // can show an attachment at all. A newer Raven will send kinds and sources this one does
 // not know, and those must still show as something.
 
+import { isolated, shortFileName } from "../files/format";
 import type { ChatAttachment, ChatAttachmentSummary, ChatMessage } from "./types";
 
 export interface AttachmentKindLimits {
@@ -12,6 +13,9 @@ export interface AttachmentKindLimits {
   variants: Record<string, number>;
   maxPixels?: number;
   maxSide?: number;
+  /** Files: the largest one may be, and the size of the pieces it is moved in. */
+  maxBytes?: number;
+  chunkSize?: number;
 }
 
 export interface AttachmentLimits {
@@ -20,9 +24,8 @@ export interface AttachmentLimits {
   maxPerMessage: number;
 }
 
-/** The kinds this version can show, and the sources it can fetch from. */
 /** Which source each kind this version can show comes from. */
-const SHOWN: Record<string, string> = { image: "stored", gif: "library", sticker: "library" };
+const SHOWN: Record<string, string> = { image: "stored", gif: "library", sticker: "library", file: "stored" };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const isPositive = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
@@ -46,6 +49,8 @@ export function attachmentLimits(properties: Record<string, unknown> | undefined
       variants,
       maxPixels: isPositive(value.maxPixels) ? value.maxPixels : undefined,
       maxSide: isPositive(value.maxSide) ? value.maxSide : undefined,
+      maxBytes: isPositive(value.maxBytes) ? value.maxBytes : undefined,
+      chunkSize: isPositive(value.chunkSize) ? value.chunkSize : undefined,
     };
   }
   const sources = Array.isArray(raw.sources) ? raw.sources.filter((source): source is string => typeof source === "string") : [];
@@ -91,17 +96,28 @@ export function canSendImages(limits: AttachmentLimits | null): limits is Attach
   return Boolean(limits?.kinds.image && limits.sources.includes("stored"));
 }
 
+/** What this server takes as a file, or null when it takes none. */
+export function fileKindLimits(limits: AttachmentLimits | null): { maxBytes: number; chunkSize: number } | null {
+  const file = limits?.sources.includes("stored") ? limits.kinds.file : undefined;
+  return file?.maxBytes && file.chunkSize ? { maxBytes: file.maxBytes, chunkSize: file.chunkSize } : null;
+}
+
 /** Whether this version of Raven can draw an attachment, rather than only mention it. */
 export function canShow(attachment: Pick<ChatAttachment, "kind" | "source">): boolean {
   return SHOWN[attachment.kind] === attachment.source;
 }
 
-/** "Photo", "2 photos", "Attachment". Empty when there is nothing attached. */
+/** "Photo", "2 photos", "report.pdf", "report.pdf and 2 more". Empty when there is nothing attached. */
 export function attachmentsExcerpt(attachments: ChatAttachmentSummary[] | undefined): string {
   if (!attachments || attachments.length === 0) return "";
   const count = attachments.length;
   if (attachments[0].kind === "poll") return "Poll";
   if (attachments.every((attachment) => attachment.kind === "image")) return count === 1 ? "Photo" : `${count} photos`;
+  const file = attachments.find((attachment) => attachment.kind === "file");
+  if (file) {
+    const name = file.name ? shortFileName(file.name) : "File";
+    return count === 1 ? name : `${isolated(name)} and ${count - 1} more`;
+  }
   if (count === 1 && attachments[0].kind === "gif") return "GIF";
   if (count === 1 && attachments[0].kind === "sticker") return "Sticker";
   return count === 1 ? "Attachment" : `${count} attachments`;
@@ -109,14 +125,15 @@ export function attachmentsExcerpt(attachments: ChatAttachmentSummary[] | undefi
 
 /** What a message holds, for a list or a quote: a poll first, as the server sends it, then its attachments. */
 export function summaryOf(message: Pick<ChatMessage, "attachments" | "poll">): ChatAttachmentSummary[] | undefined {
-  const kinds: ChatAttachmentSummary[] = [...(message.poll ? [{ kind: "poll" }] : []), ...(message.attachments ?? []).map((attachment) => ({ kind: attachment.kind }))];
+  const kinds: ChatAttachmentSummary[] = [...(message.poll ? [{ kind: "poll" }] : []), ...(message.attachments ?? []).map(({ kind, name }) => (kind === "file" && name ? { kind, name } : { kind }))];
   return kinds.length ? kinds : undefined;
 }
 
-/** The line that stands for a message in a list or a quote: its caption, or what it holds. */
+/** The line that stands for a message in a list or a quote: its caption, or what it holds. A file is named either way. */
 export function messageExcerpt(excerpt: string | undefined, attachments: ChatAttachmentSummary[] | undefined): string {
   // A poll's caption is its question.
   if (attachments?.[0]?.kind === "poll") return excerpt ? `Poll: ${excerpt}` : "Poll";
+  if (excerpt && attachments?.some((attachment) => attachment.kind === "file")) return `${isolated(attachmentsExcerpt(attachments))} · ${isolated(excerpt)}`;
   return excerpt || attachmentsExcerpt(attachments);
 }
 

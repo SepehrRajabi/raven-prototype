@@ -136,7 +136,7 @@ describe("unsent messages across a restart", () => {
     const storage = memoryStorage();
     storage.setItem("raven.chat.outbox.me", "{not json");
     expect(loadOutbox(storage, "me")).toEqual([]);
-    storage.setItem("raven.chat.outbox.me", JSON.stringify({ version: 3, items: [pending("a", "queued")] }));
+    storage.setItem("raven.chat.outbox.me", JSON.stringify({ version: 4, items: [pending("a", "queued")] }));
     expect(loadOutbox(storage, "me")).toEqual([]);
     storage.setItem("raven.chat.outbox.me", JSON.stringify({ version: 1, items: [null, { clientMessageId: 5 }, pending("ok", "queued")] }));
     expect(loadOutbox(storage, "me").map((item) => item.clientMessageId)).toEqual(["ok"]);

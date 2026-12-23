@@ -4,9 +4,11 @@ import { InvitationsSettings } from "./InvitationsSettings";
 import { YourDataSettings } from "./YourDataSettings";
 import { WorkshopSettings } from "./WorkshopSettings";
 import { capabilitiesOf } from "@/lib/permissions";
-import { Bell, Check, Sticker as StickerIcon, Download, Info, Keyboard, MessageSquare, MonitorUp, Palette, PanelBottom, RefreshCw, Server as ServerIcon, ShieldCheck, Ticket, User as UserIcon, Video, Wrench } from "lucide-react";
+import { Bell, Check, Sticker as StickerIcon, Download, File as FileIcon, Info, Keyboard, MessageSquare, MonitorUp, Palette, PanelBottom, RefreshCw, Server as ServerIcon, ShieldCheck, Ticket, User as UserIcon, Video, Wrench } from "lucide-react";
 import { ChatSettingsPage } from "@/components/chat/ChatSettings";
 import { LibrarySettingsPage } from "@/components/library/LibrarySettings";
+import { FilesSettingsPage } from "@/components/files/FilesSettings";
+import { serverTakesFiles } from "@/lib/files/limits";
 import type { ChatStore } from "@/lib/chat/store";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -57,6 +59,7 @@ const ICONS: Record<UserSettingsSection, ReactNode> = {
   profile: <UserIcon />,
   messages: <MessageSquare />,
   library: <StickerIcon />,
+  files: <FileIcon />,
   sessions: <ShieldCheck />,
   data: <Download />,
   invitations: <Ticket />,
@@ -75,38 +78,46 @@ const ICONS: Record<UserSettingsSection, ReactNode> = {
 const category = (id: UserSettingsSection) => ({ id, label: SETTINGS_PAGE_LABELS[id], icon: ICONS[id] });
 
 const GROUPS: SettingsCategoryGroup[] = [
-  { label: "You", categories: (["profile", "messages", "library", "sessions", "data", "invitations"] as const).map(category) },
+  { label: "You", categories: (["profile", "messages", "library", "files", "sessions", "data", "invitations"] as const).map(category) },
   { label: "App", categories: (["appearance", "audio-video", "hotkeys", "voice-overlay", "tray", "notifications"] as const).map(category) },
   { label: "System", categories: (["server", "workshop", "updates", "about"] as const).map(category) },
 ];
 
 const SECTION_IDS = new Set(GROUPS.flatMap((group) => group.categories.map((category) => category.id)));
 
-/** Invitations is there only for people allowed to invite; anyone else lands on Profile. */
-export function resolveUserSettingsSection(section: string | undefined, canInvite: boolean): UserSettingsSection {
-  if (section === "invitations" && !canInvite) return "profile";
+/**
+ * Invitations is there only for people allowed to invite, and Files only on a server that
+ * takes them; anyone else lands on Profile.
+ */
+export function resolveUserSettingsSection(section: string | undefined, canInvite: boolean, hasFiles: boolean): UserSettingsSection {
+  if ((section === "invitations" && !canInvite) || (section === "files" && !hasFiles)) return "profile";
   return section && SECTION_IDS.has(section) ? (section as UserSettingsSection) : "profile";
 }
 
-const GROUPS_WITHOUT_INVITATIONS = GROUPS.map((group) => ({
-  ...group,
-  categories: group.categories.filter((category) => category.id !== "invitations"),
-}));
+function groupsFor(canInvite: boolean, hasFiles: boolean): SettingsCategoryGroup[] {
+  return GROUPS.map((group) => ({
+    ...group,
+    categories: group.categories.filter(({ id }) => (id !== "invitations" || canInvite) && (id !== "files" || hasFiles)),
+  }));
+}
 
 export function UserSettingsNav({
   section,
   canInvite,
+  hasFiles,
   labels,
   onSelect,
   onBack,
 }: {
   section: UserSettingsSection;
   canInvite: boolean;
+  hasFiles: boolean;
   labels: UILabelCopy;
   onSelect: (section: UserSettingsSection) => void;
   onBack: () => void;
 }) {
-  const index = useMemo(() => settingsSearchIndex({ labels, canInvite, mac: onMacSettings }), [labels, canInvite]);
+  const index = useMemo(() => settingsSearchIndex({ labels, canInvite, hasFiles, mac: onMacSettings }), [labels, canInvite, hasFiles]);
+  const groups = useMemo(() => groupsFor(canInvite, hasFiles), [canInvite, hasFiles]);
   const search = useSettingsSearch({
     index,
     icons: ICONS,
@@ -120,7 +131,7 @@ export function UserSettingsNav({
       title="Settings"
       backLabel="Back"
       onBack={onBack}
-      groups={canInvite ? GROUPS : GROUPS_WITHOUT_INVITATIONS}
+      groups={groups}
       activeId={section}
       onSelect={(id) => onSelect(id as UserSettingsSection)}
       search={search.field}
@@ -175,6 +186,8 @@ function UserSettingsPage({
       return <ChatSettingsPage chat={chat} labels={data.labels} />;
     case "library":
       return <LibrarySettingsPage properties={data.serverProperties.properties} />;
+    case "files":
+      return serverTakesFiles(data.serverProperties.properties) ? <FilesSettingsPage chat={chat} data={data} onNavigate={onNavigate} /> : <ProfileSettings data={data} />;
     case "invitations":
       return capabilitiesOf(data.user).createInvites ? <InvitationsSettings data={data} /> : <ProfileSettings data={data} />;
     case "sessions":
