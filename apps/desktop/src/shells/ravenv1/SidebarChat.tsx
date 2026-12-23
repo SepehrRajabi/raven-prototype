@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { PersonAvatar, SectionLabel } from "./atoms";
 import { filterPeople, type FriendsAndGroupsRow } from "./friendsAndGroups";
 import { OFFLINE_RANK, personStatus, reachRank } from "./people";
+import { statusCaption } from "@/lib/status";
 import { focusGlobalSearch } from "./searchFocus";
 import { PRESENCE, type RavenShellData, type RavenView } from "./state";
 import { useChatState, useFriendsAndGroups, useOpenPerson, useOpenSaved, useRavenConversation } from "./useChat";
@@ -267,7 +268,8 @@ function PersonRow({
 }) {
   const { person, conversation, former } = row;
   const unread = conversation?.unreadCount ?? 0;
-  const status = former ? null : caption || personStatus(person, data);
+  const shared = former ? "" : statusCaption(person.status);
+  const status = former ? null : caption || personStatus(person, data) || shared;
   const away = former || reachRank(person) >= OFFLINE_RANK;
   return (
     <button
@@ -276,7 +278,7 @@ function PersonRow({
       disabled={opening}
       aria-busy={opening || undefined}
       aria-current={active ? "page" : undefined}
-      title={former ? person.name : `${person.name} · ${PRESENCE[person.presence].label}`}
+      title={former ? person.name : [person.name, PRESENCE[person.presence].label, shared && `\u2068${shared}\u2069`].filter(Boolean).join(" · ")}
       className={cn(
         "flex h-9 w-full items-center gap-2.5 rounded-control px-2 text-left transition-colors disabled:cursor-progress",
         active ? "bg-secondary" : "hover:bg-secondary/60",
@@ -294,7 +296,7 @@ function PersonRow({
       </span>
       <MutedIndicator conversation={conversation} />
       <MentionDot count={conversation?.mentionCount} />
-      {unread ? <UnreadCount count={unread} /> : status ? <span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground">{status}</span> : null}
+      {unread ? <UnreadCount count={unread} /> : status ? <span dir="auto" className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground">{status}</span> : null}
     </button>
   );
 }

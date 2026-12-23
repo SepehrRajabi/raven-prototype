@@ -2,6 +2,7 @@
 // The wire shapes mirror services/api/internal/http/chat.go.
 
 import type { RoomAccess } from "@/lib/roomAccess";
+import type { PickedFile } from "../files/transfers";
 
 export type ChatKind = "dm" | "group" | "nest" | "saved" | "raven";
 
@@ -18,7 +19,7 @@ export interface ChatMember extends ChatUser {
 
 /**
  * Something a message carries besides its text. `kind` says how it is shown (an image
- * now; a gif, sticker, video or file later) and `source` where its bytes come from
+ * or a file; more later) and `source` where its bytes come from
  * (`stored` on the server now; `peer` later). Both are open: a newer Raven may send
  * kinds and sources this one does not know.
  */
@@ -42,11 +43,17 @@ export interface ChatAttachment {
   /** A GIF or sticker (`source: "library"`): the library asset and what `play` is. */
   assetId?: string;
   format?: "webm" | "webp" | "tgs";
+  /** A file (`kind: "file"`): how far its bytes got. People can download it while it arrives. */
+  fileState?: "uploading" | "complete" | "stopped" | string;
+  /** A file: the size of the pieces it is moved in. */
+  chunkSize?: number;
 }
 
 /** All a list or a quote needs to say what a message holds ("Photo"). */
 export interface ChatAttachmentSummary {
   kind: string;
+  /** Of a file. Written by its sender: clean it before showing it. */
+  name?: string;
 }
 
 /** The quoted line above a reply. */
@@ -68,8 +75,10 @@ export interface ChatSystemPayload {
   type?: "admin" | "event" | string;
   /** The words of an `admin` message. Plain text: never parse it. */
   text?: string;
-  event?: "group_created" | "members_added" | "member_left" | "member_removed" | "renamed" | "topic_changed" | string;
+  event?: "group_created" | "members_added" | "member_left" | "member_removed" | "renamed" | "topic_changed" | "pinning_changed" | string;
   name?: string;
+  /** A `pinning_changed` line: whether members may now pin in this room. */
+  membersCanPin?: boolean;
   user?: ChatUser;
   users?: ChatUser[];
   /** An `event` message: an invitation from a space, with the names as they were when sent. */
@@ -196,6 +205,13 @@ export interface ChatPollPrivacy {
   copyVoters: boolean;
 }
 
+/** Who pinned a message in a text room, and when (UTC). Absent when it is not pinned. */
+export interface ChatPin {
+  byId: string;
+  byName: string;
+  at: string;
+}
+
 export interface ChatMessage {
   id: string;
   conversationId: string;
@@ -218,6 +234,8 @@ export interface ChatMessage {
   system?: ChatSystemPayload;
   /** Set on a copy: a message saved or forwarded from elsewhere. */
   origin?: ChatOrigin;
+  /** Set while the message is pinned in its text room. Never on a deleted message. */
+  pin?: ChatPin;
   createdAt: string;
   editedAt?: string;
   deletedAt?: string;
@@ -251,6 +269,10 @@ export interface ChatConversation {
   /** The other person in a direct message deleted their account. */
   peerDeleted?: boolean;
   canManage: boolean;
+  /** A text room's setting: members who can write there may pin too. */
+  membersCanPin?: boolean;
+  /** Whether the viewer may pin messages here. Only text rooms have it. */
+  canPin?: boolean;
   memberCount: number;
   lastSeq: number;
   lastActivityMs: number;
@@ -393,7 +415,7 @@ export interface PreparedVariant {
 }
 
 export interface PreparedAttachment {
-  /** The folder on this computer that holds its variants until it is sent. */
+  /** The folder on this computer that holds its variants until it is sent. Empty for a file, which is sent from where it is. */
   handle: string;
   kind: string;
   contentType: string;
@@ -405,6 +427,8 @@ export interface PreparedAttachment {
   /** For the tray only (a still preview of a moving image). Not sent. */
   animated: boolean;
   variants: PreparedVariant[];
+  /** Set for a file: where it is on this computer. `name` is what others see it called. */
+  file?: PickedFile;
 }
 
 /**
@@ -421,6 +445,8 @@ export interface PendingAttachment {
   attachmentId?: string;
   /** Variants the server has. */
   uploaded: string[];
+  /** A file: the size of the pieces the server takes it in, from its answer to the create. */
+  chunkSize?: number;
 }
 
 /**
@@ -487,6 +513,20 @@ export interface ConversationState {
   typing: Record<string, TypingPerson>;
   /** Who has seen the last message. Absent until fetched. */
   seen?: ChatSeen;
+  /** The room's pinned messages. Absent until someone opens the list (text rooms only). */
+  pins?: PinnedMessages;
+}
+
+/**
+ * The pinned messages of a text room, newest pin first. Fetched when the list is opened,
+ * then kept in step by every copy of a message that arrives (events, pages, changes).
+ */
+export interface PinnedMessages {
+  /** `loading` only before the first answer; a refresh keeps showing what is there. */
+  status: "loading" | "loaded" | "error";
+  items: ChatMessage[];
+  /** Why the last fetch failed, in words the person can act on. */
+  error?: string;
 }
 
 export type ChatConnection = "connecting" | "live" | "offline";

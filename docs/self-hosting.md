@@ -89,8 +89,12 @@ Two things hold your data: the database and the `raven_media` volume.
 mkdir -p backups
 docker compose exec -T postgres pg_dump --username raven --dbname raven --format custom > backups/raven-$(date -u +%Y%m%dT%H%M%SZ).dump
 docker run --rm -v "$(basename "$PWD")_raven_media:/media:ro" -v "$PWD/backups:/out" debian:12-slim \
-  tar -czf /out/raven-media-$(date -u +%Y%m%d).tar.gz -C /media .
+  tar --exclude='./chat-files' -czf /out/raven-media-$(date -u +%Y%m%d).tar.gz -C /media .
 ```
+
+The archive excludes `chat-files/`. Files have no backup unless you set up a separate
+mirror. Copy that folder to a separate disk, keep deleted files for 14 days, and test
+restoring it. Do not sync an absent or empty source with deletion enabled.
 
 (The volume is named `<folder>_raven_media`; check with `docker volume ls`.) Copy the files off
 the machine. Restore a dump with `pg_restore --clean --dbname raven` inside the `postgres`
@@ -107,7 +111,27 @@ Set them in the `api` service's environment and restart it. `0` turns a limit of
 | `RAVEN_LIBRARY_MAX_ITEMS` | 1000 | GIFs and stickers in one library: a person's own, or a space's set |
 | `RAVEN_LIBRARY_UPLOAD_MB` | 512 | stored size of the GIFs and stickers a person uploaded, in MB. Adding one somebody else already uploaded costs nothing. |
 
-Sent attachments are not counted. They stay as long as their messages do.
+Sent pictures are not counted. They stay as long as their messages do.
+
+## Files
+
+People can send files of any type, up to 2 GB each. A file stays until its message is
+deleted, or its sender deletes it. Each account may keep 5 GB of sent files: change that
+for everyone under Settings in the admin dashboard, or for one account on its page
+("Send files"), where you also see how much it uses. You do not see which files.
+
+| Variable | Default | |
+|---|---|---|
+| `RAVEN_FILES_MAX_MB` | 2048 | largest single file |
+| `RAVEN_FILES_MIN_FREE_MB` | 3072 | new files are refused when accepting one would leave less than this free on the media volume. `0` turns the check off. With S3 storage the space left is not known, so nothing is checked. |
+| `RAVEN_FILES_CHUNK_KB` | 4096 | size of the parts files travel in, 256 to 16384. Changing it does not affect files already sent. |
+
+- A proxy in front of the API must accept request bodies of one part: with nginx,
+  `client_max_body_size 12m` is enough for the default.
+- A download may wait up to 25 seconds for a part that has not been uploaded yet. Proxy
+  read timeouts must be longer than that.
+- An unfinished file is given up 3 days after its last part arrived.
+- Files live under `chat-files/` in the media volume and need the separate backup described above.
 
 ## Port sharing (Workshop)
 

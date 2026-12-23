@@ -57,9 +57,16 @@ describe("the line that stands for a message", () => {
     expect(attachmentsExcerpt([{ kind: "image" }, { kind: "image" }])).toBe("2 photos");
     expect(attachmentsExcerpt([{ kind: "sticker" }])).toBe("Sticker");
     expect(attachmentsExcerpt([{ kind: "gif" }])).toBe("GIF");
-    expect(attachmentsExcerpt([{ kind: "file" }])).toBe("Attachment");
+    expect(attachmentsExcerpt([{ kind: "video" }])).toBe("Attachment");
     expect(attachmentsExcerpt([{ kind: "image" }, { kind: "video" }])).toBe("2 attachments");
     expect(attachmentsExcerpt(undefined)).toBe("");
+  });
+
+  test("a file is named, with or without a caption, and its name can't reorder the line", () => {
+    const file = { kind: "file", name: "report\u202e.pdf" };
+    expect(attachmentsExcerpt([file])).toBe("report.pdf");
+    expect(attachmentsExcerpt([{ kind: "image" }, file, file])).toBe("\u2068report.pdf\u2069 and 2 more");
+    expect(messageExcerpt("Final one", [file])).toBe("\u2068report.pdf\u2069 · \u2068Final one\u2069");
   });
 
   test("the caption wins", () => {

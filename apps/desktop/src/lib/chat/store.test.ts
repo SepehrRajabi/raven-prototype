@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ChatApi } from "./chatApi";
 import { DEFAULT_SETTINGS } from "./reducer";
+import type { Handoff } from "./handoffs";
 import { ChatStore, type AttachmentBackend } from "./store";
 import type { ChatAttachment, ChatConversation, ChatMessage, ChatPage, PreparedAttachment } from "./types";
 
@@ -112,7 +113,7 @@ function fakeServer() {
         if (known) return uploadState(known.attachment.id);
         const id = `a${uploads.size + 1}`;
         const declared = description.variants.map((variant) => variant.variant);
-        uploads.set(id, { attachment: { id, kind: description.kind, source: "stored", contentType: "image/jpeg", size: 1, variants: declared }, clientUploadId: description.clientUploadId, declared, have: new Set() });
+        uploads.set(id, { attachment: { id, kind: description.kind, source: "stored", contentType: "image/jpeg", size: 1, variants: declared, ...(description.kind === "file" ? { fileState: "uploading", chunkSize: 4096 } : {}) }, clientUploadId: description.clientUploadId, declared, have: new Set() });
         return uploadState(id);
       }),
     uploadVariant: (_id: string, attachmentId: string, variant: string) =>
@@ -122,6 +123,7 @@ function fakeServer() {
         entry.have.add(variant);
         return uploadState(attachmentId);
       }),
+    stopFile: (_id: string, attachmentId: string) => step(`stop ${attachmentId}`, () => undefined),
     markRead: (_id: string, seq: number) =>
       step(`read ${seq}`, () => {
         readSeq = Math.max(readSeq, Math.min(seq, lastSeq));
@@ -758,6 +760,205 @@ describe("sending images", () => {
 });
 
 
+function preparedFile(name: string): PreparedAttachment {
+  return { handle: "", kind: "file", contentType: "application/zip", size: 9, name, width: 0, height: 0, placeholder: "", animated: false, variants: [], file: { path: `C:/${name}`, name, size: 9, modifiedMs: 1, contentType: "application/zip" } };
+}
+
+/** The transfer engine as the store sees it. `refuse` is what it answers with, in turn. */
+function fakeEngine(...refuse: unknown[]) {
+  const uploads: Handoff[] = [];
+  const failed: string[] = [];
+  const abandoned: string[] = [];
+  const problems = new Map<string, string>();
+  const backend: AttachmentBackend = {
+    ...fakeBackend().backend,
+    checkFile: async (file) => problems.get(file.path) ?? null,
+    uploadFile: async (file) => {
+      const refusal = refuse.shift();
+      if (refusal) throw refusal;
+      uploads.push(file);
+    },
+    abandonFile: async (id) => void abandoned.push(id),
+    fileFailed: (name, message) => void failed.push(`${name}: ${message}`),
+  };
+  return { backend, uploads, failed, abandoned, problems };
+}
+
+describe("sending files", () => {
+  const ledger = (storage: ReturnType<typeof memoryStorage>) => JSON.parse(storage.getItem("raven.chat.uploads.me") ?? "[]") as Handoff[];
+
+  test("declares the file, sends the message, and only then hands over the bytes", async () => {
+    const engine = fakeEngine();
+    const storage = memoryStorage();
+    const { store, server } = await openStore(fakeServer(), { storage, attachments: engine.backend });
+    const release = server.hold("send");
+    store.send(C, "here", undefined, [preparedFile("a.zip")]);
+    await until(() => server.sends().length === 1);
+    expect(engine.uploads).toEqual([]);
+    // Written down before the message can arrive, so closing Raven here loses nothing.
+    expect(ledger(storage)).toMatchObject([{ attachmentId: "a1", sent: false }]);
+    release();
+    await until(() => engine.uploads.length === 1 && ledger(storage).length === 0, "the file to be handed over");
+    expect(server.steps()).toEqual(["create", "send"]);
+    expect(engine.uploads[0]).toMatchObject({ conversationId: C, attachmentId: "a1", name: "a.zip", chunkSize: 4096, file: { path: "C:/a.zip" } });
+    store.dispose();
+  });
+
+  test("deleting a message stops its upload, even when the event empties it before the answer", async () => {
+    const engine = fakeEngine();
+    const { store, server } = await openStore(fakeServer(), { attachments: engine.backend });
+    store.send(C, "", undefined, [preparedFile("a.zip")]);
+    await until(() => engine.uploads.length === 1 && conversation(store).messages.length === 1);
+    const [message] = conversation(store).messages;
+    server.api.deleteForEveryone = async () => {
+      const deleted = { ...message, body: "", attachments: undefined, deletedAt: "2026-10-11T11:00:00Z", changedSeq: message.changedSeq + 1 };
+      store.handleEvent({ type: "message.updated", conversationId: C, seq: deleted.changedSeq, message: deleted });
+      return { message: deleted };
+    };
+    await store.deleteForEveryone(C, message.id);
+    expect(engine.abandoned).toEqual(["a1"]);
+    store.dispose();
+  });
+
+  test("photos and files share a message, in the order they were added", async () => {
+    const engine = fakeEngine();
+    const { store, server } = await openStore(fakeServer(), { attachments: engine.backend });
+    store.send(C, "", undefined, [prepared("h1"), preparedFile("a.zip")]);
+    await until(() => engine.uploads.length === 1);
+    expect(server.steps()).toEqual(["create", "upload a1 full", "upload a1 preview", "create", "send"]);
+    expect(conversation(store).messages[0].attachments?.map(({ kind }) => kind)).toEqual(["image", "file"]);
+    store.dispose();
+  });
+
+  test("a send whose answer was lost is one message and one upload", async () => {
+    const engine = fakeEngine();
+    const server = fakeServer();
+    const original = server.api.send;
+    let lost = false;
+    server.api.send = async (id, input) => {
+      const result = await original(id, input);
+      if (!lost) {
+        lost = true;
+        throw new TypeError("connection reset");
+      }
+      return result;
+    };
+    const { store } = await openStore(server, { attachments: engine.backend });
+    store.send(C, "", undefined, [preparedFile("a.zip")]);
+    await until(() => conversation(store).pending.length === 0 && engine.uploads.length > 0);
+    expect(server.messages).toHaveLength(1);
+    expect(engine.uploads).toHaveLength(1);
+    store.dispose();
+  });
+
+  test("Raven closed after the message was sent: the next start hands the file over", async () => {
+    const storage = memoryStorage();
+    const server = fakeServer();
+    // The engine never answers before the app closes.
+    const first = await openStore(server, { storage, attachments: { ...fakeEngine().backend, uploadFile: () => new Promise(() => {}) } });
+    first.store.send(C, "", undefined, [preparedFile("a.zip")]);
+    await until(() => ledger(storage)[0]?.sent === true);
+    first.store.dispose();
+
+    const engine = fakeEngine();
+    const { store } = await openStore(server, { storage, attachments: engine.backend });
+    await until(() => engine.uploads.length === 1 && ledger(storage).length === 0);
+    expect(engine.uploads[0].attachmentId).toBe("a1");
+    expect(server.messages).toHaveLength(1);
+    store.dispose();
+  });
+
+  test("Raven closed before hearing that the message arrived: it is looked up, not sent twice", async () => {
+    const storage = memoryStorage();
+    const server = fakeServer();
+    const original = server.api.send;
+    server.api.send = async (id, input) => {
+      await original(id, input);
+      return new Promise(() => {});
+    };
+    const first = await openStore(server, { storage, attachments: fakeEngine().backend });
+    first.store.send(C, "", undefined, [preparedFile("a.zip")]);
+    await until(() => server.messages.length === 1);
+    first.store.dispose();
+    server.api.send = original;
+
+    const engine = fakeEngine();
+    const { store } = await openStore(server, { storage, attachments: engine.backend });
+    await until(() => engine.uploads.length === 1 && conversation(store).pending.length === 0);
+    expect(server.messages).toHaveLength(1);
+    store.dispose();
+  });
+
+  test("Raven closed before the message was sent: it waits as unsent, file and all", async () => {
+    const storage = memoryStorage();
+    const server = fakeServer();
+    const first = await openStore(server, { storage, attachments: fakeEngine().backend });
+    server.failNext("send", httpError(403, "not now"));
+    const id = first.store.send(C, "", undefined, [preparedFile("a.zip")])!;
+    await until(() => conversation(first.store).pending[0]?.state === "failed");
+    first.store.dispose();
+
+    const engine = fakeEngine();
+    const { store } = await openStore(server, { storage, attachments: engine.backend });
+    await Bun.sleep(5);
+    expect(engine.uploads).toEqual([]);
+    store.retry(C, id);
+    await until(() => engine.uploads.length === 1);
+    expect(server.uploads.size).toBe(1);
+    expect(server.messages).toHaveLength(1);
+    store.dispose();
+  });
+
+  test("a file that can't be read any more is said before anything is sent", async () => {
+    const engine = fakeEngine();
+    engine.problems.set("C:/a.zip", "It’s gone.");
+    const { store, server } = await openStore(fakeServer(), { attachments: engine.backend });
+    store.send(C, "", undefined, [preparedFile("a.zip")]);
+    await until(() => conversation(store).pending[0]?.state === "failed");
+    expect(conversation(store).pending[0].error).toBe("It’s gone.");
+    expect(server.steps()).toEqual([]);
+    store.dispose();
+  });
+
+  test("over the quota or the disk is final, in the server's words; discarding gives the space back", async () => {
+    for (const status of [413, 507]) {
+      const engine = fakeEngine();
+      const server = fakeServer();
+      server.failNext("create", httpError(status, "No room."));
+      const { store } = await openStore(server, { attachments: engine.backend });
+      store.send(C, "", undefined, [preparedFile("a.zip")]);
+      await until(() => conversation(store).pending[0]?.state === "failed");
+      expect(conversation(store).pending[0].error).toBe("No room.");
+      store.dispose();
+    }
+    const server = fakeServer();
+    server.failNext("send", httpError(403, "no"));
+    const { store } = await openStore(server, { attachments: fakeEngine().backend });
+    const id = store.send(C, "", undefined, [preparedFile("a.zip")])!;
+    await until(() => conversation(store).pending[0]?.state === "failed");
+    store.discard(C, id);
+    await until(() => server.calls.includes("stop a1"));
+    store.dispose();
+  });
+
+  test("the engine refusing for good stops the file and says why; a passing trouble is tried again", async () => {
+    const engine = fakeEngine({ code: "changed", message: "It changed." });
+    const { store, server } = await openStore(fakeServer(), { attachments: engine.backend });
+    store.send(C, "", undefined, [preparedFile("a.zip")]);
+    await until(() => engine.failed.length === 1);
+    expect(engine.failed).toEqual(["a.zip: It changed."]);
+    expect(server.calls).toContain("stop a1");
+    store.dispose();
+
+    const later = fakeEngine({ code: "not-connected", message: "" });
+    const second = await openStore(fakeServer(), { attachments: later.backend });
+    second.store.send(C, "", undefined, [preparedFile("a.zip")]);
+    await until(() => later.uploads.length === 1, "the second try");
+    expect(later.failed).toEqual([]);
+    second.store.dispose();
+  });
+});
+
 describe("incoming live messages", () => {
   test("does not replay messages already fetched when an event repeats", async () => {
     const server = fakeServer();
@@ -926,5 +1127,98 @@ describe("the saved outbox before the first list load", () => {
     expect(storage.getItem("raven.chat.outbox.me")).toBeNull();
     expect(storage.getItem("raven.chat.outbox.https://a.example|me")).not.toBeNull();
     store.dispose();
+  });
+});
+
+describe("pinned messages", () => {
+  const pin = { byId: ME.id, byName: ME.displayName, at: "2026-11-02T10:00:00Z" };
+  async function fixture() {
+    const server = fakeServer();
+    const first = server.receive("Agenda for Friday");
+    const listConversations = server.api.listConversations;
+    server.api.listConversations = async () => {
+      const result = await listConversations();
+      return { ...result, conversations: result.conversations.map((item) => ({ ...item, kind: "nest" as const, treeId: "t1", peer: undefined, canManage: true })) };
+    };
+    const pinCalls: unknown[][] = [];
+    let pinned: ChatMessage[] = [];
+    let listAnswer: (() => Promise<{ pins: ChatMessage[] }>) | null = null;
+    server.api.pinMessage = async (...args) => {
+      pinCalls.push(args);
+      const [, messageId, on] = args;
+      if (on && pinned.length >= 1) throw httpError(422, "This room already has 1 pinned message, the most it can have. Unpin one first.");
+      const message: ChatMessage = { ...first, id: messageId, changedSeq: first.changedSeq + pinCalls.length, ...(on ? { pin } : {}) };
+      pinned = on ? [message] : [];
+      return { message };
+    };
+    server.api.listPins = () => (listAnswer ? listAnswer() : Promise.resolve({ pins: pinned }));
+    const { store } = await openStore(server);
+    return {
+      store, server, first, pinCalls,
+      holdList: (answer: () => Promise<{ pins: ChatMessage[] }>) => { listAnswer = answer; },
+      pins: () => store.getState().conversations[C].pins,
+    };
+  }
+
+  test("pinning applies the server's copy to the message and to a list that is open", async () => {
+    const f = await fixture();
+    try {
+      await f.store.loadPins(C);
+      expect(f.pins()).toEqual({ status: "loaded", items: [] });
+      await f.store.setPinned(C, f.first.id, true);
+      expect(f.pinCalls).toEqual([[C, f.first.id, true]]);
+      expect(conversation(f.store).messages[0].pin).toEqual(pin);
+      expect(f.pins()?.items.map((item) => item.id)).toEqual([f.first.id]);
+      await f.store.setPinned(C, f.first.id, false);
+      expect(conversation(f.store).messages[0].pin).toBeUndefined();
+      expect(f.pins()?.items).toEqual([]);
+    } finally { f.store.dispose(); }
+  });
+
+  test("a refusal is thrown with the server's words and changes nothing", async () => {
+    const f = await fixture();
+    try {
+      await f.store.setPinned(C, f.first.id, true);
+      const before = conversation(f.store).messages;
+      await expect(f.store.setPinned(C, "m-other", true)).rejects.toThrow("the most it can have");
+      expect(conversation(f.store).messages).toBe(before);
+    } finally { f.store.dispose(); }
+  });
+
+  test("a failed fetch keeps the reason for the list to show", async () => {
+    const f = await fixture();
+    try {
+      f.holdList(() => Promise.reject(httpError(503, "The server is busy. Try again in a minute.")));
+      await f.store.loadPins(C);
+      expect(f.pins()).toEqual({ status: "error", items: [], error: "The server is busy. Try again in a minute." });
+      f.holdList(() => Promise.reject(new Error("offline")));
+      await f.store.loadPins(C);
+      expect(f.pins()?.error).toBe("Couldn’t load the pinned messages. Check your connection, then try again.");
+    } finally { f.store.dispose(); }
+  });
+
+  test("a list fetched before my own pin answered does not undo it", async () => {
+    const f = await fixture();
+    try {
+      await f.store.loadPins(C);
+      let release!: () => void;
+      f.holdList(() => new Promise((resolve) => { release = () => resolve({ pins: [] }); }));
+      const loading = f.store.loadPins(C);
+      await f.store.setPinned(C, f.first.id, true);
+      release();
+      await loading;
+      expect(f.pins()?.items.map((item) => item.id)).toEqual([f.first.id]);
+    } finally { f.store.dispose(); }
+  });
+
+  test("only text rooms have pinned lists", async () => {
+    const { store, server } = await openStore();
+    let asked = false;
+    server.api.listPins = async () => { asked = true; return { pins: [] }; };
+    try {
+      await store.loadPins(C);
+      expect(asked).toBe(false);
+      expect(store.getState().conversations[C].pins).toBeUndefined();
+    } finally { store.dispose(); }
   });
 });

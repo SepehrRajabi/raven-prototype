@@ -6,7 +6,7 @@ import { toast } from "@/components/ui/toast";
 import { ConversationRow, UnreadDot } from "@/components/chat/ConversationRow";
 import type { ChatStore } from "@/lib/chat/store";
 import { useProfileKnock } from "../useProfileKnock";
-import { EmptyState, GroupedList, NestGlyph, PersonAvatar, SectionLabel } from "../atoms";
+import { EmptyState, GroupedList, NestGlyph, PersonAvatar, PresenceLine, SectionLabel } from "../atoms";
 import { PendingList } from "../Inbox";
 import { unreadConversations } from "../home";
 import { readLastVisited } from "../lastVisited";
@@ -257,7 +257,9 @@ export function ReachableRow({ person, data, onNavigate }: { person: ShellPerson
         <PersonAvatar id={person.id} name={person.name} presence={person.presence} className="h-8 w-8" />
         <span className="min-w-0">
           <span className="block truncate text-small font-medium">{person.name}</span>
-          <span className="block truncate text-caption text-muted-foreground">{personStatus(person, data) ?? PRESENCE[person.presence].label}</span>
+          <span className="block truncate text-caption text-muted-foreground">
+            <PresenceLine words={personStatus(person, data) ?? PRESENCE[person.presence].label} status={person.status} />
+          </span>
         </span>
       </button>
       <Button variant="secondary" size="sm" disabled={profileKnock.disabled} onClick={profileKnock.knock} title={profileKnock.description}>

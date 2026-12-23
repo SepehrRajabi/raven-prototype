@@ -1,0 +1,53 @@
+{
+  "id": "bedroom",
+  "name": "Bedroom",
+  "madeWith": "people",
+  "credits": "Models, textures and night sky from Poly Haven (CC0): ArmChair_01, ClassicConsole_01, GothicBed_01, fabric_pattern_07, moonlit_golf, painted_plaster_wall, painted_wooden_bench, painted_wooden_chair_01, potted_plant_01, throw_pillows_01, vintage_oil_lamp, wood_floor.",
+  "width": 2560,
+  "height": 1440,
+  "backdrop": "backdrop.webp",
+  "foreground": "foreground.webp",
+  "places": [
+    {
+      "id": "bed",
+      "label": "the bed",
+      "x": 1560.5,
+      "y": 802.9,
+      "scale": 0.3481,
+      "pose": "sit",
+      "facing": "left"
+    },
+    {
+      "id": "armchair",
+      "label": "the armchair",
+      "x": 1255.5,
+      "y": 966.9,
+      "scale": 0.5434,
+      "pose": "sit",
+      "facing": "right"
+    },
+    {
+      "id": "desk-chair",
+      "label": "the desk chair",
+      "x": 829.2,
+      "y": 840.9,
+      "scale": 0.3916,
+      "pose": "sit",
+      "facing": "left"
+    },
+    {
+      "id": "window-seat",
+      "label": "the window seat",
+      "x": 1121.0,
+      "y": 691.1,
+      "scale": 0.2851,
+      "pose": "sit",
+      "facing": "front"
+    }
+  ],
+  "arrival": {
+    "x": 1547.3,
+    "y": 1253.0,
+    "scale": 0.6009
+  }
+}

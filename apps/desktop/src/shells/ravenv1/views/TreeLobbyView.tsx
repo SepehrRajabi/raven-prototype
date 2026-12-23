@@ -9,7 +9,7 @@ import { RoomMeta } from "@/components/RoomLabels";
 import { treeCan } from "@/lib/permissions";
 import { RoomDialog } from "./RoomDoor";
 import { cn } from "@/lib/utils";
-import { AvatarStack, EmptyState, GroupedList, LiveDot, NestGlyph, PersonAvatar, SectionLabel } from "../atoms";
+import { AvatarStack, EmptyState, GroupedList, LiveDot, NestGlyph, PersonAvatar, PresenceLine, SectionLabel } from "../atoms";
 import { displayNameFor, lifecycleLabel, PRESENCE, presenceFromApi, type RavenShellData, type RavenView } from "../state";
 import type { RavenMediaAdapterState } from "../useRavenMediaAdapter";
 import { useTreeChatSummaries } from "../useChat";
@@ -26,6 +26,7 @@ import { pinnedEvents, upcomingEvents } from "@/lib/events";
 import { useNow } from "../useNow";
 import { TreeNestsSection } from "./TreeNestsSection";
 import { usePendingActions } from "../usePendingActions";
+import { hasStatus } from "@/lib/status";
 
 /** A tree's lobby answers: what is alive in this group right now? */
 export function TreeLobbyView({
@@ -449,6 +450,10 @@ function MemberRow({
   const presence = presenceFromApi({ state: member.presenceState, reachability: member.reachability });
   const away = presence === "offline" || presence === "invisible";
   const status = away ? null : nestName ? `In ${nestName}` : presence === "around" ? null : PRESENCE[presence].label;
+  // Sent only when they share it with you, and never while they are away.
+  const shared = away ? null : member.status;
+  // Beside the name, not after the status: that is their own text, and could pass for a
+  // role or push one out of view.
   const tags = isSelf
     ? `You · ${TREE_ROLE_LABEL[member.role]}`
     : member.role !== "member" ? TREE_ROLE_LABEL[member.role] : "";
@@ -461,8 +466,13 @@ function MemberRow({
       <PersonAvatar id={member.userId} name={displayNameFor(member)} presence={presence} className={cn("h-7 w-7", away && "opacity-60")} />
       <span className="min-w-0 flex-1">
         <span className={cn("block truncate text-small", away ? "text-muted-foreground" : "text-foreground")}>{displayNameFor(member)}</span>
-        {status || tags ? <span className="block truncate text-caption text-muted-foreground">{[status, tags].filter(Boolean).join(" · ")}</span> : null}
+        {status || hasStatus(shared) ? (
+          <span className="block truncate text-caption text-muted-foreground">
+            <PresenceLine words={status} status={shared} />
+          </span>
+        ) : null}
       </span>
+      {tags ? <span className="shrink-0 text-caption text-muted-foreground">{tags}</span> : null}
     </button>
   );
 }

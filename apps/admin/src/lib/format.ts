@@ -48,6 +48,7 @@ export const CAPABILITY_TEXT: Record<CapabilityName, { title: string; descriptio
   "messages.send": { title: "Send messages", description: "Write in conversations they can read. Needs Read messages." },
   "groups.create": { title: "Create group chats", description: "Start a group conversation with friends. Needs Read messages." },
   "invites.create": { title: "Invite people", description: "Make single-use invite codes for friends. Needs Invitations turned on. A limit caps open invites." },
+  "files.send": { title: "Send files", description: "Attach files of any type to messages. Needs Send messages. The limit is in GB and covers every file they have sent that is still stored." },
   "workshop.share_ports": { title: "Share ports", description: "Share a port from their computer with others in a call or room, through the relay. Also needs port sharing turned on for the server." },
   "workshop.use_ports": { title: "Use shared ports", description: "Connect to ports others have shared in a call or room." },
 };
@@ -64,6 +65,7 @@ export function capabilityText(capability: string): { title: string; description
 export const CAPABILITY_LIMITS: Partial<Record<CapabilityName, { one: string; many: string; label: string }>> = {
   "spaces.create": { one: "space", many: "spaces", label: "Most spaces one account may own" },
   "invites.create": { one: "open invite", many: "open invites", label: "Most open invites one account may have" },
+  "files.send": { one: "GB", many: "GB", label: "Most space one account’s files may take, in GB" },
 };
 
 /** What a capability comes to for one account, in words. */
@@ -80,6 +82,13 @@ export function describeEffective(capability: UserCapability, isAdmin: boolean):
     return `Allowed, up to ${plural(capability.effectiveLimit, limit.one, limit.many)}`;
   }
   return "Allowed";
+}
+
+/** A size in words, in the units the limits are set in: 1 GB is 1024 MB. */
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${Number((bytes / 1024 ** 3).toFixed(1))} GB`;
+  if (bytes >= 1024 ** 2) return `${Math.floor(bytes / 1024 ** 2)} MB`;
+  return `${Math.ceil(bytes / 1024)} KB`;
 }
 
 const ACTION_TEXT: Record<string, string> = {

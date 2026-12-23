@@ -207,7 +207,7 @@ func (s *Server) removeTreeMemberCore(treeID, userID, state string) error {
 		shown = access.textRoomsShownTo(userID, now)
 		// The role is dropped with the membership, so coming back later starts as a member.
 		if _, err := tx.Exec(
-			`UPDATE tree_members SET state = ?, role = 'member', left_at = ?, updated_at = ? WHERE tree_id = ? AND user_id = ? AND state = 'joined' AND role <> 'owner'`,
+			`UPDATE tree_members SET state = ?, role = 'member', share_status = FALSE, share_activity = FALSE, left_at = ?, updated_at = ? WHERE tree_id = ? AND user_id = ? AND state = 'joined' AND role <> 'owner'`,
 			state, now, now, treeID, userID,
 		); err != nil {
 			return err
@@ -304,7 +304,7 @@ func (s *Server) archiveNestCore(nestID, actorID string) error {
 		return err
 	} else if err == nil {
 		duration := durationSeconds(startedAt, now)
-		if _, err := tx.Exec(`UPDATE session_participants SET left_at = ?, last_seen_at = ?, status = 'left', hand_raised_at = NULL, updated_at = ? WHERE session_id = ? AND left_at IS NULL`, now, now, now, sessionID); err != nil {
+		if _, err := tx.Exec(`UPDATE session_participants SET left_at = ?, last_seen_at = ?, status = 'left', hand_raised_at = NULL, place = NULL, updated_at = ? WHERE session_id = ? AND left_at IS NULL`, now, now, now, sessionID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE nest_sessions SET ended_at = ?, duration_seconds = ?, status = 'ended', updated_at = ? WHERE id = ?`, now, duration, now, sessionID); err != nil {

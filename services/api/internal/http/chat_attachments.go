@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,9 @@ type ChatAttachment struct {
 	// AssetID and Format are set on a library GIF or sticker, fetched by the asset.
 	AssetID string `json:"assetId,omitempty"`
 	Format  string `json:"format,omitempty"`
+	// FileState and ChunkSize are set on a file: "uploading", "complete" or "stopped".
+	FileState string `json:"fileState,omitempty"`
+	ChunkSize int64  `json:"chunkSize,omitempty"`
 }
 
 type chatVariantRule struct {
@@ -70,6 +74,10 @@ func (s *Server) chatAttachmentCapabilities() map[string]any {
 		}
 		kinds[kind] = fiber.Map{"variants": variants, "maxPixels": rule.maxPixels, "maxSide": rule.maxSide, "previewMaxSide": chatImagePreviewSide}
 	}
+	if s.chatFileStore() != nil {
+		size := chatFileMaxBytes()
+		kinds[chatKindFile] = fiber.Map{"variants": map[string]int64{chatFileVariant: size}, "maxBytes": size, "chunkSize": chatFileChunkBytes()}
+	}
 	return fiber.Map{"version": 1, "kinds": kinds, "sources": []string{"stored"}, "maxPerMessage": chatMaxAttachments}
 }
 
@@ -85,8 +93,10 @@ func chatAttachmentReady(q chatQuerier, id string) (bool, error) {
 func loadChatAttachments(q chatQuerier, where string, args ...any) (map[string][]ChatAttachment, error) {
 	// A library attachment has no variants of its own; it lists its asset's.
 	rows, err := q.Query(`SELECT a.message_id, a.id, a.kind, a.source, a.content_type, a.size_bytes, a.name,
- a.width, a.height, a.duration_ms, a.placeholder, a.meta_json, COALESCE(v.variant, lv.variant), COALESCE(a.asset_id, ''), COALESCE(la.format, '')
+ a.width, a.height, a.duration_ms, a.placeholder, a.meta_json, COALESCE(v.variant, lv.variant), COALESCE(a.asset_id, ''), COALESCE(la.format, ''),
+ COALESCE(f.state, ''), COALESCE(f.chunk_bytes, 0)
  FROM chat_attachments a LEFT JOIN chat_attachment_variants v ON v.attachment_id = a.id
+ LEFT JOIN chat_files f ON f.object_key = v.object_key
  LEFT JOIN library_assets la ON la.id = a.asset_id
  LEFT JOIN library_asset_variants lv ON lv.asset_id = a.asset_id AND lv.variant <> 'original' AND lv.object_key IS NOT NULL
  WHERE `+where+` ORDER BY a.message_id, a.position, a.id, COALESCE(v.variant, lv.variant)`, args...)
@@ -99,8 +109,11 @@ func loadChatAttachments(q chatQuerier, where string, args ...any) (map[string][
 	for rows.Next() {
 		var a ChatAttachment
 		var message, meta, variant sql.NullString
-		if err := rows.Scan(&message, &a.ID, &a.Kind, &a.Source, &a.ContentType, &a.Size, &a.Name, &a.Width, &a.Height, &a.DurationMs, &a.Placeholder, &meta, &variant, &a.AssetID, &a.Format); err != nil {
+		if err := rows.Scan(&message, &a.ID, &a.Kind, &a.Source, &a.ContentType, &a.Size, &a.Name, &a.Width, &a.Height, &a.DurationMs, &a.Placeholder, &meta, &variant, &a.AssetID, &a.Format, &a.FileState, &a.ChunkSize); err != nil {
 			return nil, err
+		}
+		if a.Kind == chatKindFile && a.FileState == "" {
+			a.FileState = chatFileStopped
 		}
 		if a.ID != lastID {
 			a.Variants = []string{}
@@ -154,10 +167,19 @@ func withChatAttachments(q chatQuerier, messages []ChatMessage) error {
 func chatAttachmentSummaries(attachments []ChatAttachment) []ChatAttachmentSummary {
 	var out []ChatAttachmentSummary
 	for _, a := range attachments {
-		out = append(out, ChatAttachmentSummary{Kind: a.Kind})
+		out = append(out, chatAttachmentSummary(a.Kind, a.Name))
 	}
 	return out
 }
+
+// chatAttachmentSummary names a file and nothing else.
+func chatAttachmentSummary(kind, name string) ChatAttachmentSummary {
+	if kind != chatKindFile {
+		name = ""
+	}
+	return ChatAttachmentSummary{Kind: kind, Name: name}
+}
+
 func chatAttachmentResponse(q chatQuerier, id string) (fiber.Map, error) {
 	all, err := loadChatAttachments(q, `a.id = ?`, id)
 	if err != nil {
@@ -267,6 +289,11 @@ func (s *Server) createChatAttachment(c *fiber.Ctx) error {
 	if err := c.BodyParser(&in); err != nil {
 		return errChatInvalidBody
 	}
+	isFile := in.Kind == chatKindFile && s.chatFileStore() != nil
+	if isFile {
+		s.chatFileDeclare.Lock()
+		defer s.chatFileDeclare.Unlock()
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -304,15 +331,24 @@ func (s *Server) createChatAttachment(c *fiber.Ctx) error {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if err := validateChatAttachment(in); err != nil {
-		return err
-	}
-	var declared int64
-	for _, v := range in.Variants {
-		declared += v.Size
-	}
-	if err := chatPendingQuotaTx(tx, user, declared); err != nil {
-		return err
+	if isFile {
+		if err := validateChatFile(in); err != nil {
+			return err
+		}
+		if err := s.chatFileRoomTx(tx, user, in.Size); err != nil {
+			return err
+		}
+	} else {
+		if err := validateChatAttachment(in); err != nil {
+			return err
+		}
+		var declared int64
+		for _, v := range in.Variants {
+			declared += v.Size
+		}
+		if err := chatPendingQuotaTx(tx, user, declared); err != nil {
+			return err
+		}
 	}
 	id = auth.NewID()
 	result, err := tx.Exec(`INSERT INTO chat_attachments (id, conversation_id, uploader_id, client_upload_id, kind, source, content_type, size_bytes, name, width, height, placeholder, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (uploader_id, client_upload_id) DO NOTHING`, id, conversation, user, in.ClientUploadID, in.Kind, in.Source, in.ContentType, in.Size, in.Name, in.Width, in.Height, in.Placeholder, database.Now())
@@ -327,6 +363,26 @@ func (s *Server) createChatAttachment(c *fiber.Ctx) error {
 		if err := tx.QueryRow(`SELECT id FROM chat_attachments WHERE uploader_id = ? AND client_upload_id = ?`, user, in.ClientUploadID).Scan(&id); err != nil {
 			return err
 		}
+	} else if isFile {
+		file, err := s.createChatFileTx(c, tx, id, user, in.Size)
+		if err != nil {
+			return err
+		}
+		committed := false
+		defer func() {
+			if !committed {
+				_ = s.chatFileStore().DeleteFile(context.Background(), file.layout())
+			}
+		}()
+		response, err := chatAttachmentResponse(tx, id)
+		if err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		committed = true
+		return c.Status(201).JSON(response)
 	} else {
 		for _, v := range in.Variants {
 			if _, err := tx.Exec(`INSERT INTO chat_attachment_variants (attachment_id, variant, content_type, size_bytes) VALUES (?, ?, ?, ?)`, id, v.Variant, v.ContentType, v.Size); err != nil {
@@ -477,13 +533,27 @@ func (s *Server) uploadChatAttachment(c *fiber.Ctx) error {
 }
 
 func (s *Server) fetchChatAttachment(c *fiber.Ctx) error {
-	conversation, id, variant, user := c.Params("id"), c.Params("attachmentId"), c.Params("variant"), currentUser(c).ID
+	// A file is read in chunks or ranges, never whole into memory (chat_files.go).
+	if c.Params("variant") == chatFileVariant {
+		return errChatMessageGone
+	}
+	key, contentType, err := s.readableChatObject(c, c.Params("variant"))
+	if err != nil {
+		return err
+	}
+	return s.sendChatObject(c, key, contentType)
+}
+
+// readableChatObject finds the stored object behind an attachment's variant, for someone
+// who may see it: the uploader before it is sent, and whoever can read the message after.
+func (s *Server) readableChatObject(c *fiber.Ctx, variant string) (objectKey, objectType string, err error) {
+	conversation, id, user := c.Params("id"), c.Params("attachmentId"), currentUser(c).ID
 	access, err := s.chatAccessFor(s.db, conversation, user)
 	if err != nil {
 		if _, ok := err.(*fiber.Error); ok {
-			return errChatMessageGone
+			return "", "", errChatMessageGone
 		}
-		return err
+		return "", "", err
 	}
 	var key, contentType, uploader string
 	var message sql.NullString
@@ -491,28 +561,28 @@ func (s *Server) fetchChatAttachment(c *fiber.Ctx) error {
 	var deleted sql.NullString
 	err = s.db.QueryRow(`SELECT v.object_key, v.content_type, a.uploader_id, a.message_id, m.seq, m.deleted_at FROM chat_attachments a JOIN chat_attachment_variants v ON v.attachment_id = a.id LEFT JOIN chat_messages m ON m.id = a.message_id AND m.conversation_id = a.conversation_id WHERE a.id = ? AND a.conversation_id = ? AND v.variant = ? AND v.object_key IS NOT NULL`, id, conversation, variant).Scan(&key, &contentType, &uploader, &message, &seq, &deleted)
 	if errors.Is(err, sql.ErrNoRows) {
-		return errChatMessageGone
+		return "", "", errChatMessageGone
 	}
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	if !message.Valid {
 		if uploader != user {
-			return errChatMessageGone
+			return "", "", errChatMessageGone
 		}
 	} else {
 		if !seq.Valid || seq.Int64 < access.VisibleFromSeq || deleted.Valid {
-			return errChatMessageGone
+			return "", "", errChatMessageGone
 		}
 		hidden, err := chatMessageHiddenBy(s.db, message.String, user)
 		if err != nil {
-			return err
+			return "", "", err
 		}
 		if hidden {
-			return errChatMessageGone
+			return "", "", errChatMessageGone
 		}
 	}
-	return s.sendChatObject(c, key, contentType)
+	return key, contentType, nil
 }
 
 // sendChatObject answers with a stored chat object. Its key never changes once written,
@@ -580,17 +650,17 @@ func chatAttachmentSummaryMap(q chatQuerier, ids []any) (map[string][]ChatAttach
 	for _, id := range polls {
 		out[id] = append(out[id], ChatAttachmentSummary{Kind: "poll"})
 	}
-	rows, err := q.Query(`SELECT message_id, kind FROM chat_attachments WHERE message_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`) ORDER BY message_id, position`, ids...)
+	rows, err := q.Query(`SELECT message_id, kind, name FROM chat_attachments WHERE message_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`) ORDER BY message_id, position`, ids...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, kind string
-		if err := rows.Scan(&id, &kind); err != nil {
+		var id, kind, name string
+		if err := rows.Scan(&id, &kind, &name); err != nil {
 			return nil, err
 		}
-		out[id] = append(out[id], ChatAttachmentSummary{Kind: kind})
+		out[id] = append(out[id], chatAttachmentSummary(kind, name))
 	}
 	return out, rows.Err()
 }

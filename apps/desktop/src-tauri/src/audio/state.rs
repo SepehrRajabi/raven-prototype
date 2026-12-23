@@ -1885,6 +1885,18 @@ pub async fn audio_get_network_totals(
         .map_err(|message| AudioStateError::MediaPublisherFailed { message })
 }
 
+#[cfg(not(mobile))]
+pub(crate) fn transfer_call_active(state: &SharedAudioEngineState) -> bool {
+    state.read().is_ok_and(|engine| engine.capture_demand.call_active)
+}
+
+#[cfg(not(mobile))]
+pub(crate) async fn transfer_call_ping(state: &SharedAudioEngineState) -> Option<f64> {
+    let runtime = audio_runtime(state).ok()?;
+    let room = runtime.ops.try_lock().ok()?.engine.connected_room()?;
+    measure_audio_network_totals(room).await.ok()?.round_trip_ms
+}
+
 #[tauri::command]
 pub fn audio_get_capabilities() -> NativeAudioCapabilityReport {
     let mut supported_source_types = vec![AudioSourceType::Microphone, AudioSourceType::TestTone];

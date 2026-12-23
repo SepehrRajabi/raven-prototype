@@ -3,7 +3,7 @@ import { toast } from "@/components/ui/toast";
 import { failureText } from "@/lib/chat/errors";
 import { capabilitiesOf } from "@/lib/permissions";
 import { discard, readVariant, sweep } from "@/lib/chat/attachmentPrep";
-import { attachmentLimits, reactionLimits, canSendImages, type AttachmentLimits } from "@/lib/chat/attachments";
+import { reactionLimits } from "@/lib/chat/attachments";
 import { chatApi } from "@/lib/chat/chatApi";
 import { chatTray, setAttachmentsReady } from "@/lib/chat/composerTray";
 import { seedAttachment } from "@/lib/chat/media";
@@ -12,6 +12,7 @@ import { accountScope } from "@/lib/chat/outbox";
 import { ChatStore } from "@/lib/chat/store";
 import type { ChatConversation, ChatEvent, ChatState, ConversationState } from "@/lib/chat/types";
 import { eventStream } from "@/lib/eventStream";
+import { fileAttachments } from "@/lib/files/chatFiles";
 import { setTaskbarUnread } from "@/lib/taskbarBadge";
 import { trayCommands } from "@/lib/tray";
 import { friendsAndGroups, type FriendsAndGroups } from "./friendsAndGroups";
@@ -43,7 +44,7 @@ export function useChat(data: RavenShellData): ChatStore | null {
       storage: localStorage,
       outboxScope: accountScope(apiServerUrl, userId),
       onSignedOut: sessionExpired,
-      attachments: { readVariant, discard, sweep, seed: seedAttachment },
+      attachments: { readVariant, discard, sweep, seed: seedAttachment, ...fileAttachments },
     });
     setAttachmentsReady(next.attachmentsReady);
     setStore(next);
@@ -93,18 +94,6 @@ export function useChat(data: RavenShellData): ChatStore | null {
   }, [store]);
 
   return store;
-}
-
-/**
- * What this server lets a message carry, or null when images can't be sent to it. Null
- * means no attach button, no drop and no paste of images anywhere.
- */
-export function useImageLimits(data: RavenShellData): AttachmentLimits | null {
-  const properties = data.serverProperties.properties;
-  return useMemo(() => {
-    const limits = attachmentLimits(properties);
-    return canSendImages(limits) ? limits : null;
-  }, [properties]);
 }
 
 const noSubscription = () => () => undefined;

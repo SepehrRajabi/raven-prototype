@@ -89,7 +89,8 @@ export function ChatScreen({ conversationId, data, chat, onBack }: { conversatio
             }
             onTyping={() => chat.typing(conversationId)}
             onEditLast={ignore}
-            imageLimits={null}
+            limits={null}
+            onOpenFileSettings={ignore}
           />
         ) : null}
       </div>

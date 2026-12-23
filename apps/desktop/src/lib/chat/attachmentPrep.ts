@@ -20,7 +20,7 @@ export class PrepareError extends Error {
 export function prepareErrorText(code: string): string {
   switch (code) {
     case "unsupported":
-      return "Raven can only send images for now.";
+      return "Raven can’t send that as a photo.";
     case "tooLarge":
       return "That image is too large to send.";
     case "damaged":

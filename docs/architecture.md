@@ -76,6 +76,7 @@ Rules the engines are built around:
 - **A raised hand asks the room, not a host.** "I'd like to speak" is a marker on the person's own participation (`POST /v1/nests/:id/session/state`, see `docs/api.md`). The server orders the line and sends only places, never times. The client lowers the hand itself after about 3 s of the owner's own speech with the microphone live (`lib/raisedHand.ts`); speech while muted or server-muted does not count. "Your turn" is decided on the device from the voice activity already in the call: first in line and no one else speaking for 1.5 s. The hand cue plays when another person's hand goes up, never for hands already up when you arrive.
 - **A lost room is rejoined by the app.** The engines report why a connection was lost; the UI rejoins with fresh tokens and backoff, except after a duplicate sign-in, a removal, or a closed room.
 
+- **Scenes draw a room as a place.** A nest in a tree can name a built-in scene (`nests.scene`, `docs/api.md` › Scenes). The desktop app ships each scene as a backdrop, a foreground image with alpha and a manifest of places (`apps/desktop/src/assets/scenes/`, rendered by `tools/scenes/<id>/build.py` in Blender). People in the call are line figures standing at the arrival point or sitting in a place (`components/scene/`, `lib/scenes/layout.ts`). A place is temporary session state like the raised hand (`session_participants.place`, one person per place by a unique index); it is cleared on leave and on a scene change, and only the people in the call see it. Cameras and screen shares stay on the tile stage; the scene shows a line that switches to it. "Show as tiles" is per viewer and lasts only for that call.
 MobileNative, the native Android app, uses these same Rust media engines and React
 app state. A local Tauri plugin under `src-tauri/plugins/raven-mobile-native` adapts
 Android permissions, audio focus, Activity lifecycle and CameraX frames.
@@ -90,7 +91,7 @@ The desktop app has one page, loaded in several windows: `main`, the voice overl
 
 - `src-tauri/app_commands.rs` lists every command `lib.rs` registers. `build.rs` hands the list to Tauri, which turns on its access control for them, and generates the main window's permission set (all of them). A unit test fails when the list and `generate_handler!` differ.
 - `src-tauri/permissions/windows.toml` holds the smaller sets for the overlay, picture-in-picture and Studio windows, and `src-tauri/capabilities/*.json` assigns sets to window labels. A command no capability grants is refused.
-- `MAIN_ONLY` in the same file names the commands that start capture or a screen share, list cameras, screens or windows, join a call, open a Workshop path, or read a file the page names. `src/ipc_scope.rs` refuses them in Rust for every window but `main`, whatever the capability files say.
+- `MAIN_ONLY` in the same file names the commands that start capture or a screen share, list cameras, screens or windows, join a call, list the apps that are open, open a Workshop path, or read a file the page names. `src/ipc_scope.rs` refuses them in Rust for every window but `main`, whatever the capability files say.
 - Commands that read a file by path (`attachment_prepare`, `library_stage`, `read_ravenpack`) accept only paths the person dropped on a window or chose in the native pack picker during this session (`src/picked_paths.rs`, kept in memory only).
 - Release builds set a content security policy (`tauri.conf.json`): scripts only from the app itself, no workers, frames, plugins, `<base>` or form posts. Images, media and connections may reach any `http(s)`/`ws(s)` address, because each person chooses their own Raven server. Development builds (`tauri dev`) run without it.
 
@@ -101,6 +102,36 @@ Direct messages, groups and text Nests are served by the same API process and st
 The stream is allowed to lose events. What makes delivery complete is a counter on each conversation that increases by exactly one for every change, inside the transaction that makes the change. A client that receives a number more than one above what it has, or that has just reconnected, asks for everything after its number (`GET /v1/chat/conversations/:id/changes`). A client-chosen id on every send makes a retry return the first result instead of storing a second message. A Tree's voice and text Nests are grouped and ordered through two overlay tables, so the Nest tables are unchanged.
 
 On the desktop, chat state lives in a store outside React (`apps/desktop/src/lib/chat`) built from pure functions, and the message list is virtualized. The design, its invariants and the acceptance criteria are in [chat.md](chat.md); measured results are in [chat-testing.md](chat-testing.md); running it is in [chat-operations.md](chat-operations.md).
+
+### Desktop file transfers
+
+The main window declares attachments and sends messages. The Rust transfer engine
+reads and writes the bytes on disk and sends progress snapshots to the window.
+It uses parallel HTTP/1.1 requests over TLS, with plain HTTP available on loopback
+for local development. Four connections start, and one more is added for as long as
+each makes the transfer faster, up to eight. They work independently, so a slow or
+failed chunk does not hold up the others. Two uploads and three downloads run at once,
+smallest first, and files up to 16 MB may start beside them.
+
+Calls come first (`transfers/priority.rs`). During one, files share a single paced
+connection. It starts at 40% of the speed measured outside a call and goes up by 10%
+every two seconds while the call's ping stays within 20 ms of its resting value. When
+the ping rises by 50 ms the speed is halved, and near the speed that caused it the
+climb is 2% at a time.
+
+An upload reads the original file and asks the server which chunks it already has
+when starting or retrying. Downloads verify each chunk's SHA-256 and keep verified
+progress in a partial file beside the destination. What a download has is noted every
+two seconds and when it stops; after a crash it is checked against the disk, and at
+most those seconds are fetched again. The partial file is deleted if the sender stops or
+deletes the file. Once complete, Raven marks the
+file as downloaded on Windows and macOS and renames it without replacing an
+existing file. Native pickers, drag and drop, and clipboard grants control which
+local paths the engine accepts. A grant records the selected file's size and
+modified time for up to seven days so a queued message can hand it over after a
+restart. Account-specific transfer records persist in app data, while session
+tokens stay in memory. Account exports stream to the destination
+chosen in the native save dialog.
 
 ## Desktop update system
 

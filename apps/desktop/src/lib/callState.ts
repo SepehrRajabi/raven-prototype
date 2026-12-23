@@ -10,6 +10,20 @@ export function callStateSupported(session: Pick<SessionSummary, "participants">
   return (session?.participants ?? []).some((participant) => typeof participant.away === "boolean");
 }
 
+/** A server that knows about scenes sends the `scene` key on every nest, null when off. */
+export function sceneSupported(nest: { scene?: string | null } | null | undefined) {
+  return nest != null && "scene" in nest;
+}
+
+/**
+ * The scene a room's settings start from: "" when off, undefined when it can't have one
+ * (a server without scenes, or a room outside a tree).
+ */
+export function sceneSetting(nest: { scene?: string | null; treeId?: string | null; type: string } | null | undefined) {
+  if (!nest || !sceneSupported(nest) || !nest.treeId || nest.type !== "persistent") return undefined;
+  return nest.scene ?? "";
+}
+
 /** A server that sends a hand order also takes `hand` in a call-state patch. */
 export function raisedHandSupported(session: Pick<SessionSummary, "participants"> | null | undefined) {
   return (session?.participants ?? []).some((participant) => typeof participant.handOrder === "number");

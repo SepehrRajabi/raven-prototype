@@ -39,6 +39,7 @@ export type CapabilityName =
   | "messages.send"
   | "groups.create"
   | "invites.create"
+  | "files.send"
   | "workshop.share_ports"
   | "workshop.use_ports";
 
@@ -87,6 +88,8 @@ export interface UserDetail {
   spaces: UserSpace[];
   /** Whose invite code they joined with, if any. */
   invitedBy: { id: string; username: string; displayName: string } | null;
+  /** What the files they sent take on the server. Older servers leave it out. */
+  filesBytes?: number;
 }
 
 /** The server's two switches for new accounts. */

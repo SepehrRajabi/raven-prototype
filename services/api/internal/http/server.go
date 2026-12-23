@@ -73,6 +73,12 @@ type Server struct {
 	metrics            *serverMetrics
 	chatLocks          *keyedMutex
 	chatForwards       chatForwardBudget
+	// chatFileDeclare keeps the check for room and the declaration of a file together.
+	// chatFileLocks lets one request at a time store a chunk, and chatFileArrivals wakes
+	// downloads waiting for one.
+	chatFileDeclare  sync.Mutex
+	chatFileLocks    *keyedMutex
+	chatFileArrivals *chatFileArrivals
 	// linkPreviews fetches the cards for links in messages; nil when they are off.
 	linkPreviews *chatLinkPreviewer
 	// inviteLocks keeps one account's invite count and insert together.
@@ -145,6 +151,9 @@ type Nest struct {
 	Status         string  `json:"status"`
 	LifecycleState string  `json:"lifecycleState"`
 	Door           string  `json:"door"`
+	// Scene is the built-in scene the room is drawn as, or null when it is shown as tiles.
+	// It is always sent, so a client can tell that the server knows about scenes.
+	Scene *string `json:"scene"`
 	// Access is the viewer's own access to a tree's room. It is left out of copies of a
 	// nest that are not made for one person.
 	Access         *RoomAccess `json:"access,omitempty"`
@@ -256,6 +265,8 @@ func New(db *database.DB) *Server {
 		events:                newEventBroker(),
 		metrics:               newServerMetrics(),
 		chatLocks:             newKeyedMutex(),
+		chatFileLocks:         newKeyedMutex(),
+		chatFileArrivals:      newChatFileArrivals(),
 		linkPreviews:          newChatLinkPreviewerFromEnv(),
 		inviteLocks:           newKeyedMutex(),
 		serverVersion:         fallbackString(os.Getenv("RAVEN_VERSION"), "0.1.0"),
@@ -330,8 +341,11 @@ const (
 	// uploadReadTimeout is how long an upload may take to arrive: 20 MB at about
 	// 300 kbit/s.
 	uploadReadTimeout = 10 * time.Minute
-	// downloadWriteTimeout is how long a file or an account export may take to be sent.
+	// downloadWriteTimeout is how long a picture or other stored media may take to be sent.
 	downloadWriteTimeout = 30 * time.Minute
+	// fileWriteTimeout is the same for a whole file sent in chat, or an account export with
+	// such files in it: 2 GB at about 50 KB/s.
+	fileWriteTimeout = 12 * time.Hour
 	// streamWriteTimeout stands in for "no limit" on an event stream, which stays open
 	// as long as the app does. fasthttp reads zero as "use the default", so it is long
 	// instead. The stream itself notices a client that went away from its keepalives.
@@ -346,15 +360,30 @@ func requestLimits(method, path string) fasthttp.RequestConfig {
 	config := fasthttp.RequestConfig{MaxRequestBodySize: defaultBodyBytes}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	switch {
+	case method == fiber.MethodPut && isFileChunkPath(parts):
+		config.MaxRequestBodySize = chatFileMaxChunkBytes + 64*1024
+		config.ReadTimeout = uploadReadTimeout
 	case method == fiber.MethodPut && isUploadPath(parts):
 		config.MaxRequestBodySize = maxUploadBodyBytes
 		config.ReadTimeout = uploadReadTimeout
 	case method == fiber.MethodGet && path == "/v1/nest-events":
 		config.WriteTimeout = streamWriteTimeout
+	case method == fiber.MethodGet && (isFileContentPath(parts) || path == "/v1/account/export"):
+		config.WriteTimeout = fileWriteTimeout
 	case method == fiber.MethodGet && isDownloadPath(parts):
 		config.WriteTimeout = downloadWriteTimeout
 	}
 	return config
+}
+
+// isFileChunkPath is one chunk of a file sent in chat.
+func isFileChunkPath(parts []string) bool {
+	return len(parts) == 9 && parts[0] == "v1" && parts[1] == "chat" && parts[2] == "conversations" && parts[4] == "attachments" && parts[6] == "file" && parts[7] == "chunks"
+}
+
+// isFileContentPath is a whole file sent in chat, in one answer.
+func isFileContentPath(parts []string) bool {
+	return len(parts) == 8 && parts[0] == "v1" && parts[1] == "chat" && parts[2] == "conversations" && parts[4] == "attachments" && parts[6] == "file" && parts[7] == "content"
 }
 
 // isUploadPath is a chat attachment variant or a library original, the two routes that
@@ -508,6 +537,7 @@ func (s *Server) routes() {
 	service := authenticated.Use(s.requireCompatibleClient)
 	s.registerChatRoutes(service)
 	s.registerRoomAccessRoutes(service)
+	s.registerAccountFileRoutes(service)
 	s.registerLibraryRoutes(service)
 	s.registerWorkshopRoutes(service)
 	service.Get("/invites", s.listInvites)
@@ -543,6 +573,7 @@ func (s *Server) routes() {
 	service.Post("/presence", s.updatePresence)
 	service.Post("/presence/heartbeat", s.presenceHeartbeat)
 	service.Post("/presence/goodbye", s.presenceGoodbye)
+	s.registerStatusRoutes(service)
 	service.Post("/knocks", s.createKnock)
 	service.Get("/knocks", s.listKnocks)
 	service.Post("/knocks/:id/accept", s.acceptKnock)
@@ -593,6 +624,7 @@ func (s *Server) getServerProperties(c *fiber.Ctx) error {
 	chat := map[string]any{"version": chatProtocolVersion, "maxMessageLength": chatMaxBodyRunes, "editWindowSeconds": int(chatEditWindow.Seconds()), "maxGroupMembers": chatMaxGroupMembers}
 	chat["notifications"] = true
 	chat["reactions"] = map[string]any{"maxPerPerson": chatMaxReactionsPerPerson, "maxKinds": chatMaxReactionKinds}
+	chat["pins"] = map[string]any{"max": chatMaxPins}
 	chat["polls"] = chatPollCapabilities()
 	if attachments := s.chatAttachmentCapabilities(); attachments != nil {
 		chat["attachments"] = attachments
@@ -812,6 +844,7 @@ func (s *Server) startSession(c *fiber.Ctx, user User) error {
 		if err := s.db.QueryRow(`SELECT id FROM auth_sessions WHERE token_hash = ? AND revoked_at IS NULL`, database.SessionTokenHash(previousToken)).Scan(&previousID); err == nil {
 			_, _ = s.db.Exec(`UPDATE auth_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, database.Now(), previousID)
 			s.endSessionStreams(previousID)
+			_ = s.endActivityOf(previousID)
 		}
 	}
 	sessionID := auth.NewID()
@@ -1592,54 +1625,46 @@ func (s *Server) joinOrRequest(nest Nest, user User) (fiber.Map, error) {
 	return fiber.Map{"status": "waiting", "nest": withLinks(nest), "joinRequest": request}, nil
 }
 
+// nestColumns lists, for a table aliased n, the columns scanNest reads, in its order.
+const nestColumns = `n.id, n.name, n.join_code, n.creator_user_id, n.tree_id, n.type, n.status, n.lifecycle_state, n.door, n.scene, n.created_at, n.updated_at, n.archived_at, n.ended_at, n.empty_since, n.expires_at, n.last_activity_at`
+
+// scanNest reads one row selected with nestColumns.
+func scanNest(scanner rowScanner) (Nest, error) {
+	var nest Nest
+	var treeID, scene, archivedAt, endedAt, emptySince, expiresAt sql.NullString
+	err := scanner.Scan(&nest.ID, &nest.Name, &nest.JoinCode, &nest.CreatorUserID, &treeID, &nest.Type, &nest.Status, &nest.LifecycleState, &nest.Door, &scene, &nest.CreatedAt, &nest.UpdatedAt, &archivedAt, &endedAt, &emptySince, &expiresAt, &nest.LastActivityAt)
+	nest.TreeID = nullStringPtr(treeID)
+	nest.Scene = nullStringPtr(scene)
+	nest.ArchivedAt = nullStringPtr(archivedAt)
+	nest.EndedAt = nullStringPtr(endedAt)
+	nest.EmptySince = nullStringPtr(emptySince)
+	nest.ExpiresAt = nullStringPtr(expiresAt)
+	return withLinks(nest), err
+}
+
 func (s *Server) queryNests(clause string, args ...any) ([]Nest, error) {
-	query := `SELECT n.id, n.name, n.join_code, n.creator_user_id, n.tree_id, n.type, n.status, n.lifecycle_state, n.door, n.created_at, n.updated_at, n.archived_at, n.ended_at, n.empty_since, n.expires_at, n.last_activity_at FROM nests n ` + clause
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.db.Query(`SELECT `+nestColumns+` FROM nests n `+clause, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	nests := []Nest{}
 	for rows.Next() {
-		var nest Nest
-		var treeID, archivedAt, endedAt, emptySince, expiresAt sql.NullString
-		if err := rows.Scan(&nest.ID, &nest.Name, &nest.JoinCode, &nest.CreatorUserID, &treeID, &nest.Type, &nest.Status, &nest.LifecycleState, &nest.Door, &nest.CreatedAt, &nest.UpdatedAt, &archivedAt, &endedAt, &emptySince, &expiresAt, &nest.LastActivityAt); err != nil {
+		nest, err := scanNest(rows)
+		if err != nil {
 			return nil, err
 		}
-		nest.TreeID = nullStringPtr(treeID)
-		nest.ArchivedAt = nullStringPtr(archivedAt)
-		nest.EndedAt = nullStringPtr(endedAt)
-		nest.EmptySince = nullStringPtr(emptySince)
-		nest.ExpiresAt = nullStringPtr(expiresAt)
-		nests = append(nests, withLinks(nest))
+		nests = append(nests, nest)
 	}
 	return nests, rows.Err()
 }
 
 func (s *Server) findNest(id string) (Nest, error) {
-	var nest Nest
-	var treeID, archivedAt, endedAt, emptySince, expiresAt sql.NullString
-	err := s.db.QueryRow(`SELECT id, name, join_code, creator_user_id, tree_id, type, status, lifecycle_state, door, created_at, updated_at, archived_at, ended_at, empty_since, expires_at, last_activity_at FROM nests WHERE id = ?`, id).
-		Scan(&nest.ID, &nest.Name, &nest.JoinCode, &nest.CreatorUserID, &treeID, &nest.Type, &nest.Status, &nest.LifecycleState, &nest.Door, &nest.CreatedAt, &nest.UpdatedAt, &archivedAt, &endedAt, &emptySince, &expiresAt, &nest.LastActivityAt)
-	nest.TreeID = nullStringPtr(treeID)
-	nest.ArchivedAt = nullStringPtr(archivedAt)
-	nest.EndedAt = nullStringPtr(endedAt)
-	nest.EmptySince = nullStringPtr(emptySince)
-	nest.ExpiresAt = nullStringPtr(expiresAt)
-	return withLinks(nest), err
+	return scanNest(s.db.QueryRow(`SELECT `+nestColumns+` FROM nests n WHERE n.id = ?`, id))
 }
 
 func (s *Server) findNestByCode(code string) (Nest, error) {
-	var nest Nest
-	var treeID, archivedAt, endedAt, emptySince, expiresAt sql.NullString
-	err := s.db.QueryRow(`SELECT id, name, join_code, creator_user_id, tree_id, type, status, lifecycle_state, door, created_at, updated_at, archived_at, ended_at, empty_since, expires_at, last_activity_at FROM nests WHERE join_code = ?`, code).
-		Scan(&nest.ID, &nest.Name, &nest.JoinCode, &nest.CreatorUserID, &treeID, &nest.Type, &nest.Status, &nest.LifecycleState, &nest.Door, &nest.CreatedAt, &nest.UpdatedAt, &archivedAt, &endedAt, &emptySince, &expiresAt, &nest.LastActivityAt)
-	nest.TreeID = nullStringPtr(treeID)
-	nest.ArchivedAt = nullStringPtr(archivedAt)
-	nest.EndedAt = nullStringPtr(endedAt)
-	nest.EmptySince = nullStringPtr(emptySince)
-	nest.ExpiresAt = nullStringPtr(expiresAt)
-	return withLinks(nest), err
+	return scanNest(s.db.QueryRow(`SELECT `+nestColumns+` FROM nests n WHERE n.join_code = ?`, code))
 }
 
 func (s *Server) findUserByID(id string) (User, error) {
@@ -1957,8 +1982,9 @@ func (s *Server) renameNest(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusForbidden, "creator or moderator role required")
 	}
 	var body struct {
-		Name string  `json:"name"`
-		Door *string `json:"door"`
+		Name  string  `json:"name"`
+		Door  *string `json:"door"`
+		Scene *string `json:"scene"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid Nest payload")
@@ -1970,17 +1996,29 @@ func (s *Server) renameNest(c *fiber.Ctx) error {
 			return err
 		}
 	}
+	var scene *string
+	if body.Scene != nil {
+		var err error
+		if scene, err = normalizeNestScene(*body.Scene); err != nil {
+			return err
+		}
+	}
 	nest, err := s.findNest(nestID)
 	if err != nil {
 		return err
 	}
-	if body.Door == nil || strings.TrimSpace(body.Name) != "" {
+	if (body.Door == nil && body.Scene == nil) || strings.TrimSpace(body.Name) != "" {
 		if nest, err = s.renameNestCore(nestID, body.Name); err != nil {
 			return err
 		}
 	}
 	if body.Door != nil {
 		if nest, err = s.setNestDoor(nest, door); err != nil {
+			return err
+		}
+	}
+	if body.Scene != nil {
+		if nest, err = s.setNestScene(nest, scene); err != nil {
 			return err
 		}
 	}

@@ -27,6 +27,9 @@ type ParticipantSummary struct {
 	// ServerMuted and ServerDeafened were set by a moderator, and the person cannot undo them.
 	ServerMuted    bool `json:"serverMuted"`
 	ServerDeafened bool `json:"serverDeafened"`
+	// Place is where the person sits in the room's scene, empty when they stand. It is
+	// cleared when they leave, so it says nothing about any earlier call.
+	Place string `json:"place"`
 	// ListenOnly is set for someone the owner's rules let listen here and not send anything.
 	ListenOnly bool `json:"listenOnly,omitempty"`
 }
@@ -86,7 +89,7 @@ func (s *Server) listLauncherNests(c *fiber.Ctx) error {
 
 func (s *Server) launcherNestsForUser(userID string) ([]LauncherNest, error) {
 	rows, err := s.db.Query(
-		`SELECT n.id, n.name, n.join_code, n.creator_user_id, n.tree_id, n.type, n.status, n.lifecycle_state, n.door, n.created_at, n.updated_at, n.archived_at, n.ended_at, n.empty_since, n.expires_at, n.last_activity_at
+		`SELECT `+nestColumns+`
 		 FROM nests n
 		 WHERE n.status = 'active' AND `+nestVisibleSQL("n")+`
 		 ORDER BY n.last_activity_at DESC, n.created_at DESC`,
@@ -99,21 +102,15 @@ func (s *Server) launcherNestsForUser(userID string) ([]LauncherNest, error) {
 
 	items := []LauncherNest{}
 	for rows.Next() {
-		var nest Nest
-		var treeID, archivedAt, endedAt, emptySince, expiresAt sql.NullString
-		if err := rows.Scan(&nest.ID, &nest.Name, &nest.JoinCode, &nest.CreatorUserID, &treeID, &nest.Type, &nest.Status, &nest.LifecycleState, &nest.Door, &nest.CreatedAt, &nest.UpdatedAt, &archivedAt, &endedAt, &emptySince, &expiresAt, &nest.LastActivityAt); err != nil {
+		nest, err := scanNest(rows)
+		if err != nil {
 			return nil, err
 		}
-		nest.TreeID = nullStringPtr(treeID)
-		nest.ArchivedAt = nullStringPtr(archivedAt)
-		nest.EndedAt = nullStringPtr(endedAt)
-		nest.EmptySince = nullStringPtr(emptySince)
-		nest.ExpiresAt = nullStringPtr(expiresAt)
 		summary, err := s.activeSessionForNest(nest.ID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
-		item := LauncherNest{Nest: withLinks(nest)}
+		item := LauncherNest{Nest: nest}
 		if err == nil {
 			item.Active = true
 			item.ActiveParticipantCount = len(summary.Participants)
@@ -247,7 +244,8 @@ func (s *Server) leaveCallSession(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"session": summary})
 }
 
-// setCallState updates the caller's own "Back in a bit", deafened and raised-hand markers.
+// setCallState updates the caller's own "Back in a bit", deafened and raised-hand markers,
+// and the place they sit in the room's scene.
 // It never touches another person's row, and it writes no event log entry:
 // these are live markers, not history (presence is consent, not telemetry).
 func (s *Server) setCallState(c *fiber.Ctx) error {
@@ -257,6 +255,8 @@ func (s *Server) setCallState(c *fiber.Ctx) error {
 		Away     *bool `json:"away"`
 		Deafened *bool `json:"deafened"`
 		Hand     *bool `json:"hand"`
+		// Place is a place id in the room's scene; "" stands up.
+		Place *string `json:"place"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid call state payload")
@@ -267,7 +267,7 @@ func (s *Server) setCallState(c *fiber.Ctx) error {
 		}
 		return sql.ErrNoRows
 	}
-	summary, changed, err := s.updateParticipantState(nestID, user.ID, participantStatePatch{Away: body.Away, Deafened: body.Deafened, Hand: body.Hand})
+	summary, changed, err := s.updateParticipantState(nestID, user.ID, participantStatePatch{Away: body.Away, Deafened: body.Deafened, Hand: body.Hand, Place: body.Place})
 	if err != nil {
 		return err
 	}
@@ -280,6 +280,7 @@ func (s *Server) setCallState(c *fiber.Ctx) error {
 // participantStatePatch holds the markers a person sets for themselves; nil leaves one as it is.
 type participantStatePatch struct {
 	Away, Deafened, Hand *bool
+	Place                *string
 }
 
 func (s *Server) updateParticipantState(nestID, userID string, patch participantStatePatch) (SessionSummary, bool, error) {
@@ -290,18 +291,32 @@ func (s *Server) updateParticipantState(nestID, userID string, patch participant
 	}
 	defer tx.Rollback()
 	var sessionID string
-	if err := tx.QueryRow(`SELECT id FROM nest_sessions WHERE nest_id = ? AND ended_at IS NULL`, nestID).Scan(&sessionID); err != nil {
+	var scene sql.NullString
+	if err := tx.QueryRow(
+		`SELECT ns.id, n.scene FROM nest_sessions ns JOIN nests n ON n.id = ns.nest_id WHERE ns.nest_id = ? AND ns.ended_at IS NULL`,
+		nestID,
+	).Scan(&sessionID, &scene); err != nil {
 		return SessionSummary{}, false, err
 	}
 	var currentAway, currentDeafened bool
-	var currentHand sql.NullString
+	var currentHand, currentPlace sql.NullString
 	if err := tx.QueryRow(
-		`SELECT away, deafened, hand_raised_at FROM session_participants WHERE session_id = ? AND user_id = ? AND left_at IS NULL`,
+		`SELECT away, deafened, hand_raised_at, place FROM session_participants WHERE session_id = ? AND user_id = ? AND left_at IS NULL`,
 		sessionID, userID,
-	).Scan(&currentAway, &currentDeafened, &currentHand); err != nil {
+	).Scan(&currentAway, &currentDeafened, &currentHand, &currentPlace); err != nil {
 		return SessionSummary{}, false, err
 	}
-	nextAway, nextDeafened, nextHand := currentAway, currentDeafened, currentHand
+	nextAway, nextDeafened, nextHand, nextPlace := currentAway, currentDeafened, currentHand, currentPlace
+	if patch.Place != nil {
+		place, err := normalizePlace(*patch.Place)
+		if err != nil {
+			return SessionSummary{}, false, err
+		}
+		if place != "" && !scene.Valid {
+			return SessionSummary{}, false, fiber.NewError(fiber.StatusBadRequest, "This room has no scene to sit in")
+		}
+		nextPlace = sql.NullString{String: place, Valid: place != ""}
+	}
 	if patch.Away != nil {
 		nextAway = *patch.Away
 	}
@@ -316,16 +331,19 @@ func (s *Server) updateParticipantState(nestID, userID string, patch participant
 			nextHand = sql.NullString{String: now, Valid: true}
 		}
 	}
-	// Someone who stepped away is not waiting to speak.
+	// Someone who stepped away is not waiting to speak. They keep their seat.
 	if nextAway && !currentAway {
 		nextHand = sql.NullString{}
 	}
-	changed := nextAway != currentAway || nextDeafened != currentDeafened || nextHand.Valid != currentHand.Valid
+	changed := nextAway != currentAway || nextDeafened != currentDeafened || nextHand.Valid != currentHand.Valid || nextPlace != currentPlace
 	if changed {
 		if _, err := tx.Exec(
-			`UPDATE session_participants SET away = ?, deafened = ?, hand_raised_at = ?, updated_at = ? WHERE session_id = ? AND user_id = ? AND left_at IS NULL`,
-			nextAway, nextDeafened, nextHand, now, sessionID, userID,
+			`UPDATE session_participants SET away = ?, deafened = ?, hand_raised_at = ?, place = ?, updated_at = ? WHERE session_id = ? AND user_id = ? AND left_at IS NULL`,
+			nextAway, nextDeafened, nextHand, nextPlace, now, sessionID, userID,
 		); err != nil {
+			if nextPlace.Valid && nextPlace != currentPlace && database.IsUniqueViolation(err) {
+				return SessionSummary{}, false, errPlaceTaken
+			}
 			return SessionSummary{}, false, err
 		}
 	}
@@ -608,7 +626,7 @@ func (s *Server) leaveActiveSession(nestID, userID, status string) (*SessionSumm
 	if err := tx.QueryRow(`SELECT id, started_at FROM nest_sessions WHERE nest_id = ? AND ended_at IS NULL`, nestID).Scan(&sessionID, &startedAt); err != nil {
 		return nil, err
 	}
-	res, err := tx.Exec(`UPDATE session_participants SET left_at = ?, last_seen_at = ?, status = ?, hand_raised_at = NULL, updated_at = ? WHERE session_id = ? AND user_id = ? AND left_at IS NULL`, now, now, status, now, sessionID, userID)
+	res, err := tx.Exec(`UPDATE session_participants SET left_at = ?, last_seen_at = ?, status = ?, hand_raised_at = NULL, place = NULL, updated_at = ? WHERE session_id = ? AND user_id = ? AND left_at IS NULL`, now, now, status, now, sessionID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -730,7 +748,7 @@ func (s *Server) sessionsForNest(nestID string) ([]SessionSummary, error) {
 
 func (s *Server) activeParticipants(sessionID string) ([]ParticipantSummary, error) {
 	rows, err := s.db.Query(
-		`SELECT u.id, u.username, `+spaceNameSQL("tm", "up", "u")+`, sp.joined_at, sp.away, sp.deafened, sp.hand_raised_at,
+		`SELECT u.id, u.username, `+spaceNameSQL("tm", "up", "u")+`, sp.joined_at, sp.away, sp.deafened, sp.hand_raised_at, COALESCE(sp.place, ''),
 		        COALESCE(CASE WHEN n.tree_id IS NOT NULL AND n.type = 'persistent' THEN tm.server_muted ELSE nm.server_muted END, FALSE),
 		        COALESCE(CASE WHEN n.tree_id IS NOT NULL AND n.type = 'persistent' THEN tm.server_deafened ELSE nm.server_deafened END, FALSE),
 		        COALESCE(CASE WHEN n.tree_id IS NOT NULL AND n.type = 'persistent' THEN `+listenOnlySQL("tm", "n.id")+` END, FALSE)
@@ -754,7 +772,7 @@ func (s *Server) activeParticipants(sessionID string) ([]ParticipantSummary, err
 	for rows.Next() {
 		var participant ParticipantSummary
 		var handRaisedAt sql.NullString
-		if err := rows.Scan(&participant.UserID, &participant.Username, &participant.DisplayName, &participant.JoinedAt, &participant.Away, &participant.Deafened, &handRaisedAt, &participant.ServerMuted, &participant.ServerDeafened, &participant.ListenOnly); err != nil {
+		if err := rows.Scan(&participant.UserID, &participant.Username, &participant.DisplayName, &participant.JoinedAt, &participant.Away, &participant.Deafened, &handRaisedAt, &participant.Place, &participant.ServerMuted, &participant.ServerDeafened, &participant.ListenOnly); err != nil {
 			return nil, err
 		}
 		participants = append(participants, participant)
