@@ -694,6 +694,7 @@ export class ApiClient {
    * shows its update screen, and requests that would only be refused again are not sent.
    */
   private updateRequired: ServerCompatibility | null = null;
+  private readonly sessionListeners = new Set<() => void>();
 
   getBaseUrl() {
     return this.baseUrl;
@@ -747,6 +748,7 @@ export class ApiClient {
     const vault = parseVault(stored);
     // A session still in localStorage is newer than the store's copy: an older version, or
     // a run without the store, wrote it.
+    const previous = this.sessionId;
     this.sessionId = readLocal(SESSION_ID_KEY) || vault.active;
     this.accounts = readStoredAccounts(localStorage)
       .map((item) => ({ ...item, sessionId: item.sessionId || vault.accounts[accountKey(item)] || "" }))
@@ -754,6 +756,7 @@ export class ApiClient {
     this.secretBackend = backend;
     this.sessionStore = "keychain";
     this.persistSessions();
+    if (this.sessionId !== previous) this.sessionChanged();
     await this.secretWrites;
     return this.sessionStore;
   }
@@ -797,6 +800,22 @@ export class ApiClient {
     });
   }
 
+  /**
+   * Tells the listener when the sign-in in use changes: signing in, signing out, a session
+   * that ended, another saved account. A new id the server gives the same sign-in is not
+   * a change. Returns the function that stops it.
+   */
+  onSessionChange(listener: () => void) {
+    this.sessionListeners.add(listener);
+    return () => {
+      this.sessionListeners.delete(listener);
+    };
+  }
+
+  private sessionChanged() {
+    for (const listener of [...this.sessionListeners]) listener();
+  }
+
   setSessionId(sessionId: string) {
     const previous = this.sessionId;
     if (previous === sessionId) return;
@@ -807,13 +826,17 @@ export class ApiClient {
         item.serverUrl === this.baseUrl && item.sessionId === previous ? { ...item, sessionId } : item);
     }
     this.persistSessions();
+    // With no session before, this is a sign-in rather than a new id for the same one.
+    if (!previous) this.sessionChanged();
   }
 
   clearSession() {
     // Sign out and expiry both end here, so the account leaves the saved list too.
-    if (this.sessionId) this.accounts = removeBySession(this.accounts, this.baseUrl, this.sessionId);
+    const previous = this.sessionId;
+    if (previous) this.accounts = removeBySession(this.accounts, this.baseUrl, previous);
     this.sessionId = "";
     this.persistSessions();
+    if (previous) this.sessionChanged();
   }
 
   /** Saved sign-ins for the account menu and the sign-in screen, active first. */
@@ -844,19 +867,23 @@ export class ApiClient {
   activateAccount(account: SavedAccount) {
     localStorage.setItem(API_SERVER_URL_KEY, account.serverUrl);
     this.baseUrl = readStoredApiServerUrl();
+    const previous = this.sessionId;
     this.sessionId = account.sessionId;
     this.accounts = this.accounts.map((item) =>
       item.serverUrl === account.serverUrl && item.sessionId === account.sessionId
         ? { ...item, lastUsedAt: Date.now() }
         : item);
     this.persistSessions();
+    if (this.sessionId !== previous) this.sessionChanged();
     return this.flushSessions();
   }
 
   /** Leaves the sign-in screen next; the current account stays saved. The caller reloads once this resolves. */
   beginAddAccount() {
+    const previous = this.sessionId;
     this.sessionId = "";
     this.persistSessions();
+    if (previous) this.sessionChanged();
     return this.flushSessions();
   }
 

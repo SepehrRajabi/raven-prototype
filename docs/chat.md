@@ -377,7 +377,7 @@ they include a reply or attachments. The composer has a searchable emoji picker 
 recents and a skin tone preference, plus `:shortcode` suggestions and completion. The
 picker offers emoji through Unicode 15.0, matching the bundled font.
 
-- `apps/desktop/src/lib/eventStream.ts`: one shared stream for the shell and chat.
+- `apps/desktop/src/lib/eventStream.ts`: one shared stream for the shell and chat, open while someone is signed in and opened again after each sign-in.
 - `apps/desktop/src/lib/chat/`: a store with no framework in it, read through
   `useSyncExternalStore`, built from pure functions (`reducer.ts` for state, `outbox.ts`
   for sending, `format.ts` for text, `layout.ts` for arranging). A new message re-renders
