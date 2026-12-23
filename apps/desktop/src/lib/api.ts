@@ -551,10 +551,10 @@ export interface TreeDetails {
   notes?: TreeNote[];
   /** Scheduled events that are not over, pinned first. Absent from older servers. */
   events?: TreeEvent[];
-  /** The asker's role here and what it allows, decided by the server. */
   /**
-   * Whether this space's members see your status line (`shareStatus`) and what you are
-   * using (`shareActivity`). Absent from older servers.
+   * The asker's role here and what it allows, decided by the server. `shareStatus` and
+   * `shareActivity` say whether this space's members see your status line and what you are
+   * using; both are absent from older servers.
    */
   viewer?: { role: TreeRole; permissions: string[]; shareStatus?: boolean; shareActivity?: boolean };
   /** The space's sticker settings. Absent from servers without GIFs and stickers. */
