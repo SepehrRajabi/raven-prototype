@@ -227,7 +227,7 @@ The Compose file, edge config and firewall scripts are kept in `infra/raven/`.
 - The edge adds `Strict-Transport-Security` (one year, without subdomains),
   `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`.
 - Profile pictures and chat images are files in `/srv/raven/media` (no object store).
-- A nightly backup (04:41 UTC, 14 days) of the database and media is in `/srv/raven/backups`;
+- A nightly backup (04:41 UTC, 3 days) of the database and media is in `/srv/raven/backups`;
   see [Backups](#backups).
 - The data as it was when Raven left Vala is in `/srv/raven/pre-migration/` (root only).
 
@@ -235,7 +235,7 @@ The Compose file, edge config and firewall scripts are kept in `infra/raven/`.
 
 `raven-backup.timer` runs `/srv/raven/backup-raven.sh` nightly. It dumps the database,
 checks the dump with `pg_restore --list`, archives `/srv/raven/media`, checks the archive
-with `tar -t`, and deletes backups older than 14 days. By default the backups stay
+with `tar -t`, and deletes backups older than 3 days. By default the backups stay
 unencrypted on this machine (root only), which does not protect against losing the host.
 Two optional steps, set in `/etc/raven-backup.env` (mode 600), change that:
 

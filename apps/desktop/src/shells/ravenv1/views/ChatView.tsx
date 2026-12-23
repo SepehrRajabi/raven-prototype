@@ -702,9 +702,12 @@ function describeConfirmation(confirming: Confirmation, name: string, kind: Conv
       }
       return {
         title: "Delete this message for everyone?",
-        description: confirming.message.attachments?.length
-          ? "Its images and text are erased for everyone in the conversation and can’t be brought back. A note stays where it was."
-          : "Its text is erased for everyone in the conversation and can’t be brought back. A note stays where it was.",
+        // The server erases every copy of an original. A copy goes alone.
+        description: `${confirming.message.attachments?.length ? "Its images and text are" : "Its text is"} erased for everyone in the conversation and can’t be brought back. ${
+          confirming.message.origin
+            ? "The original and any other copies stay."
+            : "Copies that people forwarded or saved are deleted too."
+        } A note stays where it was.`,
         confirmLabel: "Delete",
       };
     case "remove-member":

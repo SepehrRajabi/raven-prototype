@@ -1,6 +1,6 @@
 #!/bin/sh
 # Nightly backup on the Raven host: a pg_dump (custom format, verified with pg_restore
-# --list) and a tarball of the media folder (verified with tar -t), kept 14 days in
+# --list) and a tarball of the media folder (verified with tar -t), kept 3 days in
 # /srv/raven/backups.
 #
 # On its own this stays on the same machine as the data. It protects against a bad change
@@ -65,5 +65,5 @@ if [ -n "$offsite" ]; then
 fi
 
 find "$backup_dir" -type f \( -name 'raven-*.dump' -o -name 'raven-*.dump.age' \
-  -o -name 'raven-media-*.tar.gz' -o -name 'raven-media-*.tar.gz.age' \) -mtime +14 -delete
+  -o -name 'raven-media-*.tar.gz' -o -name 'raven-media-*.tar.gz.age' \) -mtime +2 -delete
 printf 'Raven backup completed: %s%s\n' "$made" "${offsite:+ (copied to $offsite)}"
