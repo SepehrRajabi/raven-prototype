@@ -6,6 +6,7 @@ use std::{
 use tauri::{Manager, RunEvent, WindowEvent};
 
 mod account_export;
+mod transfers;
 pub mod attachments;
 pub mod library;
 pub mod audio;
@@ -102,7 +103,26 @@ pub fn run() {
             library::library_discard,
             library::library_pick_pack,
             library::read_ravenpack,
-            account_export::save_export_file,
+            account_export::account_export_download,
+            transfers::transfer_connect,
+            transfers::transfer_disconnect,
+            transfers::transfer_list,
+            transfers::transfer_pick_files,
+            transfers::transfer_inspect_paths,
+            transfers::transfer_clipboard_files,
+            transfers::transfer_stage,
+            transfers::transfer_discard,
+            transfers::transfer_upload,
+            transfers::transfer_download,
+            transfers::transfer_pause,
+            transfers::transfer_resume,
+            transfers::transfer_cancel,
+            transfers::transfer_show,
+            transfers::transfer_open,
+            transfers::transfer_can_open,
+            transfers::transfer_settings_get,
+            transfers::transfer_settings_set,
+            transfers::transfer_pick_folder,
             audio_get_state,
             audio_get_capabilities,
             audio_get_network_totals,
@@ -234,6 +254,7 @@ pub fn run() {
         ]))
         .setup(|app| {
             attachments::initialize(app.handle());
+            transfers::initialize(app.handle())?;
             library::initialize(app.handle());
             if should_start_api_sidecar() {
                 start_api_sidecar(app.handle())?;
