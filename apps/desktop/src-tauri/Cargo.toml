@@ -155,8 +155,8 @@ ashpd = "0.12.3"
 libc = "0.2"
 # The window that says why Raven can't start, and the page's process ending. The same
 # versions tauri's WebKitGTK backend already builds.
-gtk = "0.18"
-webkit2gtk = { version = "2.0", features = ["v2_20"] }
+gtk = "0.19"
+webkit2gtk = { version = "3.1", features = ["v2_20"] }
 # Push to talk reads key and mouse state. Loaded at runtime, as global-hotkey already does.
 x11-dl = "2.21"
 
