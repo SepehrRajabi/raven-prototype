@@ -729,6 +729,9 @@ func (s *Server) requireAuth(c *fiber.Ctx) error {
 	if err := sess.Save(); err != nil {
 		return err
 	}
+	// Save also puts the token on the response. Only signing in may return it: a client
+	// that caches an image keeps its headers, and with them a usable token.
+	c.Response().Header.Del("X-Session-ID")
 	c.Locals(string(currentUserKey), user)
 	c.Locals("authSessionID", sessionID)
 	// Someone holding a temporary password can do nothing but replace it.

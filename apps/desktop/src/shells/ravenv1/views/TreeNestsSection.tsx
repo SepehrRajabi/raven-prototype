@@ -170,7 +170,7 @@ export function TreeNestsSection({
                   ),
                 )}
               </GroupedList>
-            ) : (
+            ) : !state?.listLoaded ? null : (
               <p className="px-1 text-small text-muted-foreground">Nothing here yet. Use Arrange to move something in.</p>
             )}
           </section>

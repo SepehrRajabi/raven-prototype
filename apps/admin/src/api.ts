@@ -112,7 +112,7 @@ export class AdminApi {
     } catch {
       throw new ApiError("Couldn’t reach the server. Check your connection and try again.", 0);
     }
-    // The server hands back the session id on every request, and a new one at sign-in.
+    // The server returns the session id at sign-in (up to 0.1.12, on every request).
     const next = response.headers.get("X-Session-ID");
     if (next) this.storage.setItem(SESSION_KEY, next);
     if (response.status === 204) return undefined as T;

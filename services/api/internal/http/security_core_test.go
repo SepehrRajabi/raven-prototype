@@ -451,3 +451,25 @@ func TestLiveKitDevelopmentCredentialsStayOnThisMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A response that carries the token puts it in the client's cache beside the image or
+// JSON it came with, so only signing in returns it.
+func TestSessionTokenIsReturnedOnlyAtSignIn(t *testing.T) {
+	server, token := newTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/v1/auth/me", nil)
+	setTestCompatibilityHeaders(req)
+	req.Header.Set("X-Session-ID", token)
+	resp, err := server.app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("X-Session-ID"); got != "" {
+		t.Fatal("an ordinary response returned the session token")
+	}
+	// The sign-in still works after a response without it.
+	getJSON(t, server, token, "/v1/auth/me", http.StatusOK)
+}

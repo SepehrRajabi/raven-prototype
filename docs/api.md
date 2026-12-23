@@ -12,7 +12,7 @@ Authenticated routes require:
 X-Session-ID: <opaque-session-id>
 ```
 
-The login response returns the session token in the `X-Session-ID` response header. Raven account sessions are stateful and stored in the configured Raven database. Each request extends a session to 30 days from that request, but never past 90 days from sign-in; after that the device has to sign in again.
+The login and sign-up responses return the session token in the `X-Session-ID` response header. No other response carries it (servers up to 0.1.12 put it on every response), and a client must not take a session from anything but signing in: a cached response keeps the headers it was saved with. Raven account sessions are stateful and stored in the configured Raven database. Each request extends a session to 30 days from that request, but never past 90 days from sign-in; after that the device has to sign in again.
 
 The token works like a password, so the server never stores or returns it after sign-in: the database keeps only its SHA-256 hash. Every session also has a separate public `id`, which session lists and revoke routes use. That id can sign a device out but cannot be used as `X-Session-ID`.
 

@@ -791,7 +791,7 @@ export class ApiClient {
       } catch (err) {
         // The store stopped answering: keep sessions where Raven kept them before.
         this.sessionStore = "local";
-        logUiError("credential store write failed; sessions stay in local storage", err);
+          logUiError("credential store write failed; sessions stay in local storage", err);
         writeLocalSessions(this.sessionId, this.accounts);
       }
     });
@@ -801,7 +801,7 @@ export class ApiClient {
     const previous = this.sessionId;
     if (previous === sessionId) return;
     this.sessionId = sessionId;
-    // The server rotates ids; keep the saved entry for this session valid.
+    // Signing in over a session replaces it; keep its saved entry valid.
     if (previous) {
       this.accounts = this.accounts.map((item) =>
         item.serverUrl === this.baseUrl && item.sessionId === previous ? { ...item, sessionId } : item);
@@ -904,6 +904,7 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify({ username, password }),
       auth: false,
+      startsSession: true,
     });
     rememberApiServerUrl(this.baseUrl);
     return response;
@@ -914,6 +915,7 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(request),
       auth: false,
+      startsSession: true,
     });
     rememberApiServerUrl(this.baseUrl);
     return response;
@@ -1021,8 +1023,6 @@ export class ApiClient {
       hasConnected = true;
       connectedThisAttempt = true;
       handlers.onOpen?.(reconnected);
-      const nextSessionId = response.headers.get("X-Session-ID");
-      if (nextSessionId) this.setSessionId(nextSessionId);
       const reader = response.body.getReader();
       activeReader = reader;
       const decoder = new TextDecoder();
@@ -1618,12 +1618,12 @@ export class ApiClient {
 
   private async request<T>(
     path: string,
-    init: RequestInit & { auth?: boolean; response?: "json" | "none" | "blob" } = {},
+    init: RequestInit & { auth?: boolean; startsSession?: boolean; response?: "json" | "none" | "blob" } = {},
   ): Promise<T> {
     if (this.updateRequired && isCompatibilityGatedPath(path)) {
       throw new ApiError(this.updateRequired.message, 426, this.updateRequired.reasonCode, this.updateRequired);
     }
-    const { auth = true, response: responseMode = "json", ...requestInit } = init;
+    const { auth = true, startsSession = false, response: responseMode = "json", ...requestInit } = init;
     const headers = new Headers(init.headers);
     headers.set("Accept", "application/json");
     if (init.body && !headers.has("Content-Type") && typeof init.body === "string") headers.set("Content-Type", "application/json");
@@ -1632,8 +1632,13 @@ export class ApiClient {
     addClientCompatibilityHeaders(headers);
 
     const response = await fetch(this.url(path), { ...requestInit, headers });
-    const nextSessionId = response.headers.get("X-Session-ID");
-    if (nextSessionId) this.setSessionId(nextSessionId);
+    // Only signing in gives the app a session. Servers up to 0.1.12 put the session on every
+    // response, and the webview keeps the headers of an image it caches: taking a session
+    // from one brought an ended session back days later.
+    if (startsSession && response.ok) {
+      const nextSessionId = response.headers.get("X-Session-ID");
+      if (nextSessionId) this.setSessionId(nextSessionId);
+    }
     if (response.status === 204) return undefined as T;
     if (response.ok && responseMode === "none") {
       await response.body?.cancel().catch(() => undefined);

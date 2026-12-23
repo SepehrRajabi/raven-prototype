@@ -164,7 +164,7 @@ describe("the API client and saved accounts", () => {
     return new ApiClient();
   }
 
-  test("a rotated session id updates the saved entry", () => {
+  test("a replaced session id updates the saved entry", () => {
     const mine = account();
     const other = account({ userId: "u2", sessionId: "s2" });
     const client = clientWith([mine, other], mine);
@@ -173,6 +173,20 @@ describe("the API client and saved accounts", () => {
     expect(saved.find((item) => item.userId === "u1")?.sessionId).toBe("s1-rotated");
     expect(saved.find((item) => item.userId === "u2")?.sessionId).toBe("s2");
     expect(storage.get("raven.sessionId")).toBe("s1-rotated");
+  });
+
+  test("only signing in takes a session from a response", async () => {
+    const mine = account();
+    const client = clientWith([mine], mine);
+    // A cached image answers with the headers it was saved with, an old session included.
+    globalThis.fetch = (async () => new Response("{}", { status: 200, headers: { "X-Session-ID": "stale" } })) as unknown as typeof fetch;
+    await client.callBlob("/v1/library/assets/a/poster");
+    await client.home();
+    expect(client.getSessionId()).toBe("s1");
+
+    globalThis.fetch = (async () => new Response("{}", { status: 200, headers: { "X-Session-ID": "fresh" } })) as unknown as typeof fetch;
+    await client.login("mina", "password");
+    expect(client.getSessionId()).toBe("fresh");
   });
 
   test("clearing the session drops only the matching account", () => {
