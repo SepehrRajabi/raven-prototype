@@ -25,6 +25,7 @@ import { WatcherStack, WatchingMark } from "./WatcherStack";
 import { motionClass, useMotionArmed, useStageMotion, type MotionEntry } from "./stageMotion";
 import { bestGridColumns, newestScreenShareKey, newShareKeys, partitionStageTiles, resolveStageFocusKeys, showsListening } from "./stageState";
 import { isConnecting } from "@/lib/callArrivals";
+import { useKeepScreenAwake } from "@/lib/useKeepScreenAwake";
 import { useNativeMediaTiles, type NativeMediaTile } from "./useNativeMediaTiles";
 import { effectiveReceiving, receivingKey, useVideoReceiving } from "./useVideoReceiving";
 
@@ -173,6 +174,7 @@ export function LiveMediaStage({
     const receiving = effectiveReceiving(tile.receiving, pendingFor(tile.participantId, tile.source));
     return { ...tile, receiving, watching: receiving, loading: tile.source === "screenshare" ? receiving && !tile.streamUrl : tile.loading };
   }), [callStates, connectedPeerIds, nativeTiles, ownPreview, pendingFor]);
+  useKeepScreenAwake(tiles.some((tile) => tile.source === "screenshare" && !tile.isLocal && tile.receiving));
 
   const { visual, cards, voice } = useMemo(() => partitionStageTiles(tiles), [tiles]);
   const raisedCount = tiles.filter((tile) => tile.source === "camera" && (tile.handOrder ?? 0) > 0).length;

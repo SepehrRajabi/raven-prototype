@@ -79,6 +79,9 @@ struct SharedTrackMeta {
     app_exe_name: Option<String>,
     #[serde(rename = "appIconDataUrl", default)]
     app_icon_data_url: Option<String>,
+    /// The sound of a screen share, heard only by the people watching it.
+    #[serde(rename = "screenShare", default)]
+    screen_share: bool,
 }
 
 /// Largest app icon (as a data URL) shared with peers. Raven's icons are 32 px PNGs of a
@@ -108,6 +111,7 @@ fn shared_track_meta(sources: &[AudioSourceState]) -> HashMap<String, SharedTrac
                         .app_icon_data_url
                         .clone()
                         .filter(|icon| is_app && icon.len() <= MAX_SHARED_ICON_BYTES),
+                    screen_share: source.screen_share,
                 },
             ))
         })
@@ -567,22 +571,29 @@ impl ReceivePolicy {
     }
 }
 
-/// [`ReceivePolicy`] shared with the room's event loop, one bit per kind.
+/// [`ReceivePolicy`] shared with the room's event loop, one bit per kind, and whose screen
+/// shares are watched: a share's sound is received only along with its picture.
 #[derive(Debug)]
-struct RemoteReceive(AtomicU8);
+struct RemoteReceive {
+    kinds: AtomicU8,
+    watched: Mutex<HashSet<String>>,
+}
 
 impl RemoteReceive {
     const VOICES: u8 = 1;
     const SATELLITES: u8 = 2;
 
     fn new(policy: ReceivePolicy) -> Self {
-        let receive = Self(AtomicU8::new(0));
+        let receive = Self {
+            kinds: AtomicU8::new(0),
+            watched: Mutex::default(),
+        };
         receive.store(policy);
         receive
     }
 
     fn load(&self) -> ReceivePolicy {
-        let bits = self.0.load(Ordering::SeqCst);
+        let bits = self.kinds.load(Ordering::SeqCst);
         ReceivePolicy {
             voices: bits & Self::VOICES != 0,
             satellites: bits & Self::SATELLITES != 0,
@@ -596,8 +607,46 @@ impl RemoteReceive {
             } else {
                 0
             };
-        self.0.store(bits, Ordering::SeqCst);
+        self.kinds.store(bits, Ordering::SeqCst);
     }
+
+    /// Returns whether the set changed.
+    fn set_watched(&self, sharers: impl IntoIterator<Item = String>) -> bool {
+        let sharers: HashSet<String> = sharers.into_iter().collect();
+        let mut watched = self.watched.lock().unwrap();
+        let changed = *watched != sharers;
+        *watched = sharers;
+        changed
+    }
+
+    /// The kind is received and, for a screen share's sound, its sharer is watched.
+    fn hears(&self, source: TrackSource, sharer: &str, screen_share: bool) -> bool {
+        self.load().admits(source)
+            && (!screen_share || self.watched.lock().unwrap().contains(sharer))
+    }
+
+    /// Whether this remote publication should be subscribed now.
+    fn wants(
+        &self,
+        publication: &RemoteTrackPublication,
+        participant: &RemoteParticipant,
+        local_identity: &str,
+    ) -> bool {
+        is_eligible_remote_publication(publication, participant, local_identity)
+            && self.hears(
+                publication.source(),
+                base_participant_identity(&participant.identity().0),
+                is_screen_share_audio(&participant.metadata(), &publication.name()),
+            )
+    }
+}
+
+fn is_screen_share_audio(metadata: &str, track_name: &str) -> bool {
+    track_name.strip_prefix("raven-audio-").is_some_and(|id| {
+        parse_shared_meta(metadata)
+            .get(id)
+            .is_some_and(|track| track.screen_share)
+    })
 }
 
 fn base_participant_identity(identity: &str) -> &str {
@@ -1064,6 +1113,17 @@ impl AudioEngine {
                 && !self.subscribe_revoked,
         };
         self.receive_remote_audio.store(policy);
+        self.apply_remote_subscriptions();
+    }
+
+    /// Whose screen shares the user is watching now.
+    pub fn set_watched_shares(&mut self, sharers: Vec<String>) {
+        if self.receive_remote_audio.set_watched(sharers) {
+            self.apply_remote_subscriptions();
+        }
+    }
+
+    fn apply_remote_subscriptions(&mut self) {
         let subscription_updates = if let Some(connection) = self.connection.as_ref() {
             let local_identity =
                 base_participant_identity(&connection.room.local_participant().identity().0)
@@ -1071,12 +1131,9 @@ impl AudioEngine {
             let mut updates = Vec::new();
             for participant in connection.room.remote_participants().values() {
                 for publication in participant.track_publications().values() {
-                    let should_subscribe = policy.admits(publication.source())
-                        && is_eligible_remote_publication(
-                            publication,
-                            participant,
-                            &local_identity,
-                        );
+                    let should_subscribe =
+                        self.receive_remote_audio
+                            .wants(publication, &participant, &local_identity);
                     if publication.is_desired() != should_subscribe {
                         updates.push((publication.clone(), should_subscribe));
                     }
@@ -1168,6 +1225,36 @@ impl AudioEngine {
             }
         }
 
+        // Share each published track's source type + human name with peers via participant
+        // metadata, so their Incoming Tracks show what we're actually sending. It goes before
+        // the tracks are published, so a listener knows a screen share's sound when it sees
+        // it. Only re-send when it changes (this runs on every mixer mutation, incl. fader
+        // ticks) or when a full reconnect replaced it with the token's metadata.
+        if let Some(json) = encode_shared_meta(shared_track_meta(sources)) {
+            if json != self.published_meta || room.local_participant().metadata() != json {
+                let metadata_room = Arc::clone(&room);
+                let metadata = json.clone();
+                let result = handle
+                    .spawn(async move {
+                        metadata_room
+                            .local_participant()
+                            .set_metadata(metadata)
+                            .await
+                    })
+                    .await;
+                match result {
+                    Ok(Ok(())) => {
+                        self.published_meta = json;
+                    }
+                    Ok(Err(error)) => {
+                        eprintln!("[audio-engine] failed to publish track metadata: {error}");
+                    }
+                    Err(error) => {
+                        eprintln!("[audio-engine] track metadata task failed: {error}");
+                    }
+                }
+            }
+        }
         // Publish newly-publishing sources.
         let to_publish: Vec<AudioSourceState> = desired
             .values()
@@ -1206,34 +1293,6 @@ impl AudioEngine {
             }
         }
 
-        // Share each published track's source type + human name with peers via participant
-        // metadata, so their Incoming Tracks show what we're actually sending. Only re-send
-        // when it changes (this runs on every mixer mutation, incl. fader ticks).
-        if let Some(json) = encode_shared_meta(shared_track_meta(sources)) {
-            if json != self.published_meta {
-                let metadata_room = Arc::clone(&room);
-                let metadata = json.clone();
-                let result = handle
-                    .spawn(async move {
-                        metadata_room
-                            .local_participant()
-                            .set_metadata(metadata)
-                            .await
-                    })
-                    .await;
-                match result {
-                    Ok(Ok(())) => {
-                        self.published_meta = json;
-                    }
-                    Ok(Err(error)) => {
-                        eprintln!("[audio-engine] failed to publish track metadata: {error}");
-                    }
-                    Err(error) => {
-                        eprintln!("[audio-engine] track metadata task failed: {error}");
-                    }
-                }
-            }
-        }
         first_error.map_or(Ok(()), Err)
     }
 
@@ -1398,7 +1457,7 @@ impl AudioEngine {
                         let subscription_local_identity = local_identity.clone();
                         runtime_handle.spawn(async move {
                             tokio::task::yield_now().await;
-                            let receiving = subscription_receive_remote_audio.load();
+                            let receiving = &subscription_receive_remote_audio;
                             for (participant, publications) in participants_with_tracks {
                                 for publication in publications {
                                     reconcile_remote_publication(
@@ -1428,7 +1487,7 @@ impl AudioEngine {
                             &publication,
                             &participant,
                             &local_identity,
-                            receive_remote_audio.load(),
+                            &receive_remote_audio,
                         );
                         update_receive_health(
                             &app,
@@ -1436,7 +1495,7 @@ impl AudioEngine {
                             &room,
                             &readers,
                             &local_identity,
-                            receive_remote_audio.load(),
+                            &receive_remote_audio,
                             None,
                         );
                     }
@@ -1472,7 +1531,8 @@ impl AudioEngine {
                         let RemoteTrack::Audio(audio_track) = track else {
                             continue;
                         };
-                        if !receive_remote_audio.load().admits(publication.source()) {
+                        if !receive_remote_audio.wants(&publication, &participant, &local_identity)
+                        {
                             publication.set_subscribed(false);
                             continue;
                         }
@@ -1828,7 +1888,7 @@ impl AudioEngine {
                             &room,
                             &readers,
                             &local_identity,
-                            receive_remote_audio.load(),
+                            &receive_remote_audio,
                             None,
                         );
                     }
@@ -1861,7 +1921,7 @@ impl AudioEngine {
                                 &room,
                                 &readers,
                                 &local_identity,
-                                receive_remote_audio.load(),
+                                &receive_remote_audio,
                                 None,
                             );
                         }
@@ -1942,7 +2002,7 @@ impl AudioEngine {
                                 &room,
                                 &readers,
                                 &local_identity,
-                                receive_remote_audio.load(),
+                                &receive_remote_audio,
                                 None,
                             );
                         }
@@ -1987,14 +2047,13 @@ impl AudioEngine {
                         // SDK sends their subscribe requests down the old session, which drops
                         // them. Each then reads as wanted with no track, so a reconcile alone
                         // would send nothing: ask again for those.
-                        let receiving = receive_remote_audio.load();
                         for participant in room.remote_participants().values() {
                             for publication in participant.track_publications().values() {
                                 let wanted = reconcile_remote_publication(
                                     publication,
                                     participant,
                                     &local_identity,
-                                    receiving,
+                                    &receive_remote_audio,
                                 );
                                 if wanted && !publication.is_subscribed() {
                                     schedule_subscription_retry(
@@ -2023,7 +2082,7 @@ impl AudioEngine {
                             &room,
                             &readers,
                             &local_identity,
-                            receive_remote_audio.load(),
+                            &receive_remote_audio,
                             None,
                         );
                     }
@@ -2079,6 +2138,25 @@ impl AudioEngine {
                                 participant.name(),
                                 &parse_shared_meta(&metadata),
                             );
+                            if let Participant::Remote(remote) = &participant {
+                                for publication in remote.track_publications().values() {
+                                    reconcile_remote_publication(
+                                        publication,
+                                        remote,
+                                        &local_identity,
+                                        &receive_remote_audio,
+                                    );
+                                }
+                                update_receive_health(
+                                    &app,
+                                    &shared,
+                                    &room,
+                                    &readers,
+                                    &local_identity,
+                                    &receive_remote_audio,
+                                    None,
+                                );
+                            }
                         }
                     }
                     _ => {}
@@ -2198,10 +2276,9 @@ fn reconcile_remote_publication(
     publication: &RemoteTrackPublication,
     participant: &RemoteParticipant,
     local_identity: &str,
-    receive: ReceivePolicy,
+    receive: &RemoteReceive,
 ) -> bool {
-    let should_subscribe = receive.admits(publication.source())
-        && is_eligible_remote_publication(publication, participant, local_identity);
+    let should_subscribe = receive.wants(publication, participant, local_identity);
     if publication.is_desired() != should_subscribe {
         publication.set_subscribed(should_subscribe);
     }
@@ -2260,7 +2337,7 @@ fn schedule_subscription_retry(
         let mut last_error = "Incoming audio could not be restored.".to_string();
         for delay in RECOVERY_DELAYS {
             if !active.load(Ordering::SeqCst)
-                || !receive_remote_audio.load().admits(publication.source())
+                || !receive_remote_audio.wants(&publication, &participant, &local_identity)
             {
                 retrying.lock().unwrap().remove(&key);
                 return;
@@ -2464,24 +2541,17 @@ fn update_receive_health(
     room: &Room,
     readers: &Arc<Mutex<HashMap<String, JoinHandle<()>>>>,
     local_identity: &str,
-    receive: ReceivePolicy,
+    receive: &RemoteReceive,
     error: Option<String>,
 ) {
-    let eligible = if receive.any() {
+    let eligible = if receive.load().any() {
         room.remote_participants()
             .values()
             .map(|participant| {
                 participant
                     .track_publications()
                     .values()
-                    .filter(|publication| {
-                        receive.admits(publication.source())
-                            && is_eligible_remote_publication(
-                                publication,
-                                participant,
-                                local_identity,
-                            )
-                    })
+                    .filter(|publication| receive.wants(publication, participant, local_identity))
                     .count()
             })
             .sum()
@@ -2866,6 +2936,43 @@ mod shared_meta_tests {
         assert_eq!(entry.app_name, None);
         assert_eq!(entry.app_exe_name, None);
         assert_eq!(entry.app_icon_data_url, None);
+    }
+
+    #[test]
+    fn screen_share_sound_is_heard_only_while_its_share_is_watched() {
+        let mut shared = published(AudioSourceType::SystemAudio, "Screen audio", None);
+        shared.screen_share = true;
+        let satellite = published(AudioSourceType::SystemAudio, "Music", None);
+        let json = encode_shared_meta(shared_track_meta(&[shared.clone(), satellite.clone()]))
+            .expect("encode");
+        let name = |source: &AudioSourceState| {
+            format!(
+                "raven-audio-{}",
+                source.published_track.as_ref().expect("track").track_id
+            )
+        };
+        assert!(is_screen_share_audio(&json, &name(&shared)));
+        assert!(!is_screen_share_audio(&json, &name(&satellite)));
+        // A peer on an older version says nothing about it, and is heard as before.
+        assert!(!is_screen_share_audio(
+            "{\"app\":\"Raven\"}",
+            &name(&shared)
+        ));
+
+        let receive = RemoteReceive::new(ReceivePolicy::ALL);
+        let source = TrackSource::ScreenshareAudio;
+        assert!(!receive.hears(source, "ada", true));
+        assert!(receive.hears(source, "ada", false));
+        assert!(receive.set_watched(["ada".to_string()]));
+        assert!(!receive.set_watched(["ada".to_string()]));
+        assert!(receive.hears(source, "ada", true));
+        assert!(!receive.hears(source, "grace", true));
+        // Watching does not override a deafen.
+        receive.store(ReceivePolicy {
+            voices: false,
+            satellites: false,
+        });
+        assert!(!receive.hears(source, "ada", true));
     }
 
     #[test]
