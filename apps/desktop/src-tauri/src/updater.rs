@@ -28,6 +28,7 @@ const FIRST_CHECK_DELAY: Duration = Duration::from_secs(10);
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 const DOWNLOAD_ATTEMPTS: u32 = 3;
+const UNPACKED_APPIMAGE: &str = "Raven is running from an unpacked AppImage, so it can’t update itself.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -239,6 +240,11 @@ impl UpdaterRuntime {
         let Some(found) = found else {
             return Err("There is no update to download. Check for updates first.".to_string());
         };
+        if !can_replace_itself() {
+            return Ok(self.update(|state| {
+                state.snapshot.error = Some(UNPACKED_APPIMAGE.to_string());
+            }));
+        }
         self.update(|state| {
             state.snapshot.phase = UpdatePhase::Downloading;
             state.snapshot.error = None;
@@ -320,6 +326,9 @@ impl UpdaterRuntime {
         // checked as well, so a page that failed to report one cannot end a call.
         if engine_in_call(&self.0.app) {
             return Err("Raven can’t restart while you are in a call.".to_string());
+        }
+        if !can_replace_itself() {
+            return Err(UNPACKED_APPIMAGE.to_string());
         }
         let (found, bytes) = {
             let state = self.0.state.lock().expect("updater state poisoned");
@@ -404,6 +413,31 @@ fn is_signature_failure(error: &tauri_plugin_updater::Error) -> bool {
             | Error::SignedVersionMismatch { .. }
             | Error::MissingSignedVersion
     )
+}
+
+/// Whether the updater can put the new version in place of this one. On Linux an AppImage
+/// is replaced through the file `$APPIMAGE` names. Run from an unpacked AppImage that
+/// variable is unset, and the plugin would write the whole new AppImage over the program
+/// inside the folder, nesting one AppImage in the other. Packages install through the
+/// package manager and need neither.
+fn can_replace_itself() -> bool {
+    if !cfg!(target_os = "linux") {
+        return true;
+    }
+    let appimage = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from);
+    replaces_itself_on_linux(
+        tauri::utils::platform::bundle_type(),
+        appimage.as_deref(),
+    )
+}
+
+fn replaces_itself_on_linux(
+    bundle: Option<tauri::utils::config::BundleType>,
+    appimage: Option<&std::path::Path>,
+) -> bool {
+    use tauri::utils::config::BundleType;
+    matches!(bundle, Some(BundleType::Deb | BundleType::Rpm))
+        || appimage.is_some_and(|path| path.is_file())
 }
 
 /// Debug builds may point at another manifest (`RAVEN_UPDATE_ENDPOINT`) to rehearse an
@@ -519,6 +553,29 @@ mod tests {
             config["plugins"]["updater"]["endpoints"][0],
             super::UPDATE_ENDPOINT
         );
+    }
+
+    #[test]
+    fn an_unpacked_appimage_is_never_overwritten() {
+        use std::path::Path;
+        use tauri::utils::config::BundleType;
+        let this_file = std::env::current_exe().expect("test binary");
+        // Started from the AppImage file itself.
+        assert!(super::replaces_itself_on_linux(
+            Some(BundleType::AppImage),
+            Some(&this_file)
+        ));
+        // Unpacked with --appimage-extract: no $APPIMAGE, or one that is gone.
+        assert!(!super::replaces_itself_on_linux(Some(BundleType::AppImage), None));
+        assert!(!super::replaces_itself_on_linux(
+            Some(BundleType::AppImage),
+            Some(Path::new("/no/such/Raven.AppImage"))
+        ));
+        // A development build is not an installation.
+        assert!(!super::replaces_itself_on_linux(None, None));
+        // Packages update through the package manager.
+        assert!(super::replaces_itself_on_linux(Some(BundleType::Deb), None));
+        assert!(super::replaces_itself_on_linux(Some(BundleType::Rpm), None));
     }
 
     #[test]

@@ -184,6 +184,8 @@ sudo apt install \
   gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good
 ```
 
+GIFs and video stickers are WebM, which WebKitGTK plays through GStreamer. Without the "good" plugin set (Matroska, VP9 and `autoaudiosink`), creating a player freezes the page. `src-tauri/src/video_playback.rs` looks for the elements in the GStreamer WebKit will use, and `lib/library/webmPlayback.ts` puts that together with `canPlayType`: no `<video>` is created before both say yes, and the person is told which part is missing. Raven never bundles the plugins; [linux.md](linux.md) is the page for people who use Raven, and [releasing.md](releasing.md) says how the AppImage finds the system's.
+
 Package names vary by distro. On Fedora/Arch, install the equivalent WebKitGTK/Tauri build dependencies, portal backend, PipeWire tools, and GStreamer PipeWire plugin.
 
 ## Linux Verification Plan

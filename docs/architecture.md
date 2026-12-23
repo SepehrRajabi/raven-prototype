@@ -33,6 +33,24 @@ store answers (a Linux session without a Secret Service, for example), sessions 
 `localStorage` as before, and the reason is written to `ui-errors.log`. If the store stops
 answering later, sessions go back to `localStorage` for that run.
 
+Raven says this once in the window, and Settings › System check shows it for as long as it is so.
+
+## Starting on the desktop
+
+`src-tauri/src/startup.rs` runs first and makes sure a Raven that cannot start says why. It
+checks what has to be there before a window can open (a display on Linux; WebView2 and Media
+Foundation on Windows), turns an error or panic during startup into a message, and waits 20
+seconds for the page to call `startup_page_ready`. On Linux it also watches WebKit's page
+process: when that ends, Raven leaves the call and shows what WebKit printed. The messages are
+plain GTK or Windows dialogs, because the web view may be what failed, and are also written to
+`startup.log` beside `ui-errors.log`. macOS only gets the log. The AppImage has one more check
+before any of this, for libraries the loader would refuse Raven without
+([releasing.md](releasing.md)).
+
+Parts Raven can do without never stop it. `src-tauri/src/system_check.rs` looks at them when
+Settings › System check is opened; the wording and install commands are in
+`lib/systemCheck.ts`.
+
 ## RTC
 
 Raven uses LiveKit for realtime media. The API uses LiveKit's Go packages to issue a LiveKit access token, valid for 5 minutes, only to users whose Nest membership state is `joined`. The LiveKit session name is derived from the internal Nest id, while the product UI continues to use Nest terminology.

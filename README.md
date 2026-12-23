@@ -47,6 +47,10 @@ cd apps/desktop && bun install && bun run tauri dev    # terminal 3
 
 macOS remembers permissions for an app's code signature, and an unsigned build's signature changes with every rebuild, so each new build asks for the microphone, camera and screen recording again. Run `apps/desktop/scripts/macos-signing-identity.sh` once: it adds a self-signed "Raven Local Code Signing" identity to your login keychain, and `bun run tauri build` then signs with it, so rebuilds keep their permissions. The certificate is only trusted on your Mac, so on another Mac right-click the app and choose **Open** the first time.
 
+## Running on Linux
+
+GIFs, video stickers and screen sharing need GStreamer plugins from your distribution, which Raven does not include. [docs/linux.md](docs/linux.md) says how to check for them and install them, and what to do when Raven doesn't start.
+
 ## Start LiveKit for RTC
 
 For local development, run LiveKit in dev mode:

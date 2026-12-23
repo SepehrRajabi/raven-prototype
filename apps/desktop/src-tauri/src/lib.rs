@@ -33,12 +33,19 @@ pub mod overlay;
 pub mod push_to_talk;
 mod secrets;
 #[cfg(not(mobile))]
+mod startup;
+#[cfg(target_os = "linux")]
+mod startup_window;
+#[cfg(not(mobile))]
+mod system_check;
+#[cfg(not(mobile))]
 mod thumbnail_toolbar;
 #[cfg(not(mobile))]
 pub mod tray;
 #[cfg(not(mobile))]
 pub mod updater;
 pub mod video;
+mod video_playback;
 pub mod workshop;
 
 use audio::state::{
@@ -95,6 +102,9 @@ struct ApiProcess(Mutex<Option<Child>>);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // First: from here on, whatever stops Raven is shown to the person.
+    #[cfg(not(mobile))]
+    startup::begin();
     let _ = rustls::crypto::ring::default_provider().install_default();
     let video_frames =
         VideoFrameService::start().expect("failed to start native video frame service");
@@ -294,6 +304,13 @@ pub fn run() {
             updater::updater_set_busy,
             #[cfg(not(mobile))]
             diagnostics::diagnostics_log_ui_error,
+            #[cfg(not(mobile))]
+            startup::startup_page_ready,
+            #[cfg(not(mobile))]
+            system_check::system_check,
+            #[cfg(not(mobile))]
+            system_check::system_set_software_drawing,
+            video_playback::video_playback_check,
             secrets::secret_get,
             secrets::secret_set,
             secrets::secret_delete,
@@ -378,7 +395,12 @@ pub fn run() {
 
     builder
         .build(tauri::generate_context!())
-        .expect("error while building Raven desktop")
+        .unwrap_or_else(|err| {
+            #[cfg(not(mobile))]
+            startup::build_failed(&err);
+            #[cfg(mobile)]
+            panic!("error while building Raven: {err}");
+        })
         .run(|app_handle, event| match event {
             #[cfg(not(mobile))]
             RunEvent::Ready => {
@@ -417,6 +439,7 @@ fn setup_desktop(app: &tauri::App) {
     });
     tray::show_main_at_launch(app.handle(), tray_ready);
     diagnostics::watch_webview_processes(app.handle());
+    startup::watch(app.handle());
 }
 
 /// Say goodbye to LiveKit before the process ends, so the people in the room see this

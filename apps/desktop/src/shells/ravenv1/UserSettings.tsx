@@ -4,7 +4,7 @@ import { InvitationsSettings } from "./InvitationsSettings";
 import { YourDataSettings } from "./YourDataSettings";
 import { WorkshopSettings } from "./WorkshopSettings";
 import { capabilitiesOf } from "@/lib/permissions";
-import { Bell, Check, Sticker as StickerIcon, Download, Info, Keyboard, MessageSquare, MonitorUp, Palette, PanelBottom, RefreshCw, Server as ServerIcon, ShieldCheck, Ticket, User as UserIcon, Video, Wrench } from "lucide-react";
+import { Bell, Check, Sticker as StickerIcon, Download, Info, Keyboard, ListChecks, MessageSquare, MonitorUp, Palette, PanelBottom, RefreshCw, Server as ServerIcon, ShieldCheck, Ticket, User as UserIcon, Video, Wrench } from "lucide-react";
 import { ChatSettingsPage } from "@/components/chat/ChatSettings";
 import { LibrarySettingsPage } from "@/components/library/LibrarySettings";
 import type { ChatStore } from "@/lib/chat/store";
@@ -19,6 +19,7 @@ import { PushToTalkSettings } from "@/components/PushToTalkSettings";
 import { TraySettingsPanel } from "@/components/TraySettings";
 import { NotificationSettingsPanel } from "@/components/NotificationSettings";
 import { SquareImageUpload } from "@/components/SquareImageUpload";
+import { SystemCheckSettingsPanel } from "@/components/SystemCheckSettings";
 import { UpdatesSettingsPanel } from "@/components/updates/UpdatesSettings";
 import { api, type AuthSession, type UILabelPreference } from "@/lib/api";
 import type { RavenUpdater } from "@/lib/updater";
@@ -71,6 +72,7 @@ const ICONS: Record<UserSettingsSection, ReactNode> = {
   notifications: <Bell />,
   server: <ServerIcon />,
   workshop: <Wrench />,
+  "system-check": <ListChecks />,
   updates: <RefreshCw />,
   about: <Info />,
 };
@@ -80,7 +82,7 @@ const category = (id: UserSettingsSection) => ({ id, label: SETTINGS_PAGE_LABELS
 const GROUPS: SettingsCategoryGroup[] = [
   { label: "You", categories: (["profile", "messages", "library", "sessions", "data", "invitations"] as const).map(category) },
   { label: "App", categories: (["appearance", "audio-video", "hotkeys", "voice-overlay", "tray", "notifications"] as const).map(category) },
-  { label: "System", categories: (["server", "workshop", "updates", "about"] as const).map(category) },
+  { label: "System", categories: (["server", "workshop", "system-check", "updates", "about"] as const).map(category) },
 ];
 
 const SECTION_IDS = new Set(GROUPS.flatMap((group) => group.categories.map((category) => category.id)));
@@ -221,6 +223,12 @@ function UserSettingsPage({
       return <ServerSettings data={data} />;
     case "workshop":
       return <WorkshopSettings data={data} />;
+    case "system-check":
+      return (
+        <SettingsPage title="System check" description="What Raven uses from this computer, and whether it works.">
+          <SystemCheckSettingsPanel version={updater.state?.currentVersion ?? ""} />
+        </SettingsPage>
+      );
     case "updates":
       return (
         <SettingsPage title="Updates">

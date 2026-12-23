@@ -1,0 +1,14 @@
+# The window the AppImage shows when something Raven needs is missing. It links only to GTK,
+# so it opens where Raven itself would not load. Built and added to the AppImage by
+# infra/release/build-linux-appimage.sh; the same window is part of Raven for what goes
+# wrong later (src/startup_window.rs).
+[package]
+name = "raven-startup-window"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+gtk = "0.18"
+
+[workspace]

@@ -11,6 +11,7 @@
         "recommends": [
           "gstreamer1.0-pipewire",
           "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-good",
           "gstreamer1.0-tools",
           "pipewire-bin",
           "xdg-desktop-portal"
@@ -23,6 +24,8 @@
           "/usr/bin/pw-dump",
           "/usr/bin/pw-record",
           "gstreamer-plugin-pipewire",
+          "gstreamer1-plugins-good",
+          "gstreamer-plugins-good",
           "pipewire-gstreamer",
           "xdg-desktop-portal"
         ]

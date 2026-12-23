@@ -3728,7 +3728,7 @@ pub mod platform {
         pub fn runtime_readiness() -> Result<(), String> {
             if !command_available("pw-record") {
                 return Err(
-                    "System audio needs PipeWire tools (`pw-record`). Install `pipewire-bin`."
+                    "System audio needs PipeWire’s `pw-record`. Settings › System check shows how to install it."
                         .to_string(),
                 );
             }

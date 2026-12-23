@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { AlertTriangle, Hand, Loader2, LogOut, Settings, WifiOff } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { PasswordStoreNotice } from "@/components/PasswordStoreNotice";
+import { WebmProblemNotice } from "@/components/library/WebmProblemNotice";
 import { toast, Toaster } from "@/components/ui/toast";
 import { callVoteHeadline } from "@/lib/callVote";
 import { UpdatesSettingsPanel } from "@/components/updates/UpdatesSettings";
@@ -244,6 +246,8 @@ export function RavenShellV1() {
     [],
   );
 
+  const openSystemCheck = useCallback(() => navigate({ kind: "settings", section: "system-check" }), [navigate]);
+
   // "Settings" and "Check for updates" in the tray menu. The window is already brought
   // forward natively; this opens the page.
   const checkForUpdates = updater.checkNow;
@@ -462,6 +466,8 @@ export function RavenShellV1() {
         <DeviceDock data={data} media={media} chat={chat} view={view} onNavigate={navigation.navigate} onToggleMixer={toggleMixer} />
       </ErrorBoundary>
       <RoomKnockToasts data={data} media={media} />
+      <WebmProblemNotice />
+      <PasswordStoreNotice signedIn={Boolean(data.user)} onOpenSystemCheck={openSystemCheck} />
       <Toaster />
     </div>
   );

@@ -92,7 +92,7 @@ fn indent(value: &str) -> String {
 }
 
 /// UTC, to the second, without a date library.
-fn timestamp() -> String {
+pub(crate) fn timestamp() -> String {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs() as i64)
@@ -274,8 +274,8 @@ pub fn watch_webview_processes(_app: &AppHandle) {}
 
 /// The page that owned the call is gone, so nothing knows the call is up: leave both
 /// rooms and release capture. The reloaded page rejoins (see `crashRecovery.ts`).
-#[cfg(windows)]
-async fn end_call_before_reload(app: &AppHandle) {
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) async fn end_call_before_reload(app: &AppHandle) {
     use crate::audio::state::{audio_set_call_active, disconnect_audio_room, SharedAudioEngineState};
     use crate::video::state::{disconnect_video_room, SharedVideoEngineState};
 

@@ -25,6 +25,7 @@ export type UserSettingsSection =
   | "notifications"
   | "server"
   | "workshop"
+  | "system-check"
   | "updates"
   | "about";
 
@@ -43,6 +44,7 @@ export const SETTINGS_PAGE_LABELS: Record<UserSettingsSection, string> = {
   notifications: "Notifications",
   server: "Server",
   workshop: "Workshop",
+  "system-check": "System check",
   updates: "Updates",
   about: "About",
 };
@@ -278,6 +280,7 @@ function pages({ labels, mac }: SettingsSearchContext): PageSpec[] {
       keywords: ["advanced", "power tools", "experimental"],
       sections: [{ title: "Port sharing", keywords: ["tunnel", "port forwarding", "tcp", "udp", "game server", "ssh"] }],
     },
+    { page: "system-check", keywords: ["missing", "packages", "gstreamer", "webkit", "pipewire", "portal", "graphics", "driver", "troubleshoot", "problem", "install", "software drawing", "empty window"] },
     { page: "updates", keywords: ["version", "check for updates", "upgrade", "download", "new version"] },
     {
       page: "about",

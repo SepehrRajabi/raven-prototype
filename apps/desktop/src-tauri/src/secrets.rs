@@ -56,6 +56,16 @@ fn unavailable(err: keyring::Error) -> SecretError {
     SecretError::Unavailable(err.to_string())
 }
 
+/// Whether the credential store answers, for Settings › System check. Reads nothing Raven
+/// did not write, and drops what it reads.
+#[cfg(not(mobile))]
+pub(crate) fn store_answers() -> Result<(), String> {
+    match keyring::Entry::new(SERVICE, "sessions").and_then(|entry| entry.get_password()) {
+        Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
 /// The secret saved under `key`, or `None` when there is none.
 #[tauri::command]
 pub async fn secret_get(window: WebviewWindow, key: String) -> Result<Option<String>, SecretError> {

@@ -738,6 +738,17 @@ pub fn list_windows() -> Result<Vec<WindowTarget>, VideoCaptureError> {
     screen::list_windows()
 }
 
+/// The two halves of Linux screen sharing's readiness, for Settings › System check.
+#[cfg(target_os = "linux")]
+pub fn screen_portal_readiness() -> Result<(), String> {
+    screen::portal_readiness()
+}
+
+#[cfg(target_os = "linux")]
+pub fn pipewire_plugin_installed() -> bool {
+    screen::pipewire_plugin_installed()
+}
+
 pub fn screen_capture_runtime_readiness() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
@@ -2157,26 +2168,60 @@ mod screen {
                     .to_string(),
             );
         }
-        let portal = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
+        portal_readiness()?;
+        if pipewire_plugin_installed() {
+            Ok(())
+        } else {
+            Err("Screen sharing needs GStreamer’s PipeWire plugin. Settings › System check shows how to install it.".to_string())
+        }
+    }
+
+    pub(super) fn portal_readiness() -> Result<(), String> {
+        let runtime = portal_runtime()
             .map_err(|error| format!("Screen sharing could not start its portal check: {error}"))?;
-        portal.block_on(Screencast::new()).map_err(|error| {
-            format!("Screen sharing needs a working xdg-desktop-portal ScreenCast service: {error}")
-        })?;
-        let pipewire_plugin = Command::new(system_tool("gst-inspect-1.0"))
+        // Making the proxy succeeds even where there is no portal, so ask it something.
+        let sources = runtime
+            .block_on(async {
+                // Made in here because a timer needs the runtime around it.
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    Screencast::new().await?.available_source_types().await
+                })
+                .await
+            })
+            .map_err(|_| "Screen sharing needs xdg-desktop-portal, which did not answer within 5 seconds.".to_string())?
+            .map_err(|error| {
+                format!("Screen sharing needs a working xdg-desktop-portal ScreenCast service: {error}")
+            })?;
+        if sources.is_empty() {
+            return Err("xdg-desktop-portal is running, but its part for this desktop offers no screens to share.".to_string());
+        }
+        Ok(())
+    }
+
+    /// The runtime every portal call uses. ashpd keeps one D-Bus connection for the whole
+    /// process, served by the runtime that opened it: with a runtime per call, the second
+    /// call waited forever.
+    fn portal_runtime() -> std::io::Result<&'static tokio::runtime::Runtime> {
+        static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+        if let Some(runtime) = RUNTIME.get() {
+            return Ok(runtime);
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("raven-portal")
+            .enable_all()
+            .build()?;
+        Ok(RUNTIME.get_or_init(|| runtime))
+    }
+
+    pub(super) fn pipewire_plugin_installed() -> bool {
+        Command::new(system_tool("gst-inspect-1.0"))
             .arg("pipewiresrc")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
-        match pipewire_plugin {
-            Ok(status) if status.success() => Ok(()),
-            _ => Err(
-                "Screen sharing needs GStreamer and its PipeWire plugin (`gstreamer1.0-pipewire`)."
-                    .to_string(),
-            ),
-        }
+            .status()
+            .is_ok_and(|status| status.success())
     }
 
     #[derive(Debug)]
@@ -2280,12 +2325,9 @@ mod screen {
     }
 
     fn open_portal_selection(kind: VideoSourceKind) -> Result<PortalSelection, VideoCaptureError> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|error| VideoCaptureError::StreamFailed {
-                message: format!("failed to start portal runtime: {error}"),
-            })?;
+        let runtime = portal_runtime().map_err(|error| VideoCaptureError::StreamFailed {
+            message: format!("failed to start portal runtime: {error}"),
+        })?;
         runtime.block_on(open_portal_selection_async(kind))
     }
 

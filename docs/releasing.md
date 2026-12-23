@@ -175,6 +175,12 @@ to replace the AppImage: Raven installed from one of these packages still says w
 new version is out, but installing it from Raven fails, so people update by installing
 the new package.
 
+The updater replaces the AppImage only when Raven was started from the AppImage file,
+which sets `$APPIMAGE`. Run from an unpacked AppImage (`--appimage-extract`) that
+variable is unset, and Tauri's updater would write the new AppImage over the program
+inside the folder. Raven checks for this before downloading, says it can't update
+itself, and offers the download instead.
+
 To build one locally, with Docker, from the repository root (after `bun run build` in
 `apps/desktop`):
 
@@ -378,6 +384,32 @@ The Linux build runs in a pinned Ubuntu 22.04 image
 (`infra/release/Dockerfile.linux-appimage`), so the AppImage works on Ubuntu 22.04,
 Debian 12 and anything newer. The first build takes a while; later ones reuse
 `~/raven-build/cache` inside WSL.
+
+Tauri's bundler cannot leave libraries out of the AppImage, so
+`infra/release/finish-linux-appimage.sh` corrects the AppDir it leaves behind and packs
+the AppImage again with the same linuxdeploy plugin:
+
+- it removes the bundled `libwayland-*`, which has to match the host's libEGL and Mesa
+  (with a bundled copy, WebKit on Mesa 26 fails with `EGL_BAD_PARAMETER` and the window
+  stays empty);
+- it moves GStreamer's core, GLib and what they share with system plugins to
+  `usr/lib/gstreamer-core`, one folder per library, and adds `linux/raven-gstreamer.sh` to
+  `AppRun`. At start that script takes each of them from the system when it has GStreamer,
+  and from the AppImage otherwise, so the plugins people install work (current ones do not
+  load into the bundled GLib 2.72). It runs `ldd` on the result first and falls back to the
+  AppImage's own when something would not load. This relies on the builder being the oldest
+  supported release: a library from the system is then never older than the bundled one;
+- it adds `linux/raven-startup.sh` to `AppRun`, last. It runs `ldd` on Raven and WebKit's
+  helper programs with the libraries chosen above, and when something is missing shows it
+  with `raven-startup-window` (a small GTK program from `src-tauri/startup-window`, built by
+  `build-linux-appimage.sh`), or with kdialog, zenity, xmessage or a notification where GTK
+  doesn't load. A library the AppImage newly leaves to the system needs its package names in
+  `raven_packages` there;
+- it keeps X11 as the GTK backend but lets people choose with `RAVEN_GDK_BACKEND`
+  (`RAVEN_GDK_BACKEND=wayland` for native Wayland);
+- it makes `AppRun` resolve its own file, so it can be started through a symlink;
+- it points `.DirIcon` at the icon inside the AppImage instead of a path in the build
+  container.
 
 ## Rehearsing an update
 

@@ -41,7 +41,9 @@ docker run --rm \
   --volume "$cache/target:/cargo-target" \
   --workdir /workspace/apps/desktop \
   "$image" \
-  cargo tauri build --bundles appimage --config /workspace/infra/release/tauri.linux.release.conf.json
+  bash -euc 'cargo tauri build --bundles appimage --config /workspace/infra/release/tauri.linux.release.conf.json
+    cargo build --release --locked --manifest-path src-tauri/startup-window/Cargo.toml
+    bash /workspace/infra/release/finish-linux-appimage.sh /cargo-target/release/bundle/appimage "$XDG_CACHE_HOME/tauri" /cargo-target/release/raven-startup-window'
 
 mapfile -t artifacts < <(find "$cache/target/release/bundle/appimage" -maxdepth 1 -type f -name '*.AppImage' -newer "$root/apps/desktop/dist/index.html" -print)
 if [ "${#artifacts[@]}" -ne 1 ]; then

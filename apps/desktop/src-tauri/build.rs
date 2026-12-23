@@ -16,6 +16,16 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-z,max-page-size=16384");
     }
 
+    // Windows "N" editions have no Media Foundation, and Windows refuses a program that links
+    // to it before the program can say why. Load it on first use instead; startup.rs checks
+    // that it is there and explains when it is not.
+    if target_os == "windows" && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        for library in ["mf.dll", "mfplat.dll", "mfreadwrite.dll"] {
+            println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{library}");
+        }
+        println!("cargo:rustc-link-arg-bins=delayimp.lib");
+    }
+
     println!("cargo:rerun-if-changed=app_commands.rs");
     write_main_window_set();
     // Listing the commands turns on Tauri's ACL for them: a window may call only what its

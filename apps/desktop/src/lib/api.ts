@@ -686,6 +686,7 @@ export class ApiClient {
    * the state until `restoreSessions` has run, and the fallback when no store answers.
    */
   private sessionStore: "local" | "keychain" = "local";
+  private secretStoreFailed = false;
   private secretBackend: SecretBackend | null = null;
   private secretWrites: Promise<void> = Promise.resolve();
   private baseUrl = readStoredApiServerUrl();
@@ -741,6 +742,7 @@ export class ApiClient {
       stored = await backend.get(SESSION_VAULT_KEY);
     } catch (err) {
       this.sessionStore = "local";
+      this.secretStoreFailed = true;
       logUiError("credential store unavailable; sessions stay in local storage", err);
       return this.sessionStore;
     }
@@ -761,6 +763,11 @@ export class ApiClient {
   /** "keychain" once sessions are kept in the OS credential store. */
   getSessionStore() {
     return this.sessionStore;
+  }
+
+  /** The OS credential store was asked and did not answer, so sessions are in `localStorage`. */
+  passwordStoreFailed() {
+    return this.secretStoreFailed;
   }
 
   /** Resolves once every session change so far has been saved. Await it before a reload. */
@@ -791,7 +798,8 @@ export class ApiClient {
       } catch (err) {
         // The store stopped answering: keep sessions where Raven kept them before.
         this.sessionStore = "local";
-          logUiError("credential store write failed; sessions stay in local storage", err);
+        this.secretStoreFailed = true;
+        logUiError("credential store write failed; sessions stay in local storage", err);
         writeLocalSessions(this.sessionId, this.accounts);
       }
     });

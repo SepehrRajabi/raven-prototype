@@ -1,5 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
 import App from "@/App";
 import { StudioWindow } from "@/components/studio/StudioWindow";
 import { VoiceOverlayWindow } from "@/components/VoiceOverlayWindow";
@@ -21,6 +22,9 @@ import "@/styles.css";
 const route = parseRoute();
 
 installGlobalErrorLogging();
+// Raven's own process waits for this before it calls the window empty (src-tauri/src/startup.rs).
+// Said before the sign-in is read, which can wait for someone to unlock their keyring.
+if (route.kind === "app") void invoke("startup_page_ready").catch(() => undefined);
 installSpeakingColor();
 installTheme();
 installCustomThemes();

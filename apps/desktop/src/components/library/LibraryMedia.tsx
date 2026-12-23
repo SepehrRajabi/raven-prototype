@@ -3,6 +3,7 @@ import type { AnimationItem } from "lottie-web/build/player/lottie_light";
 import { CHAT_CAP, PlaybackScope, type PlaybackMode, type TileState } from "@/lib/library/playback";
 import { getLibraryUrl, getLottie, getStill, libraryKey, loadLottie } from "@/lib/library/media";
 import type { LibraryFormat, LibraryKind } from "@/lib/library/types";
+import { useWebmPlays } from "@/lib/library/webmPlayback";
 import { cn } from "@/lib/utils";
 import { useCachedUrl } from "@/components/chat/attachmentHooks";
 
@@ -78,9 +79,11 @@ export function LibraryMedia({
   const hasStill = variants.includes("poster") || format === "webp";
   const stillKey = !hasStill ? null : libraryKey(assetId, variants.includes("poster") ? "poster" : "still");
   const still = useCachedUrl(stillKey, () => getStill(assetId, format, variants) ?? Promise.reject(new Error("no still")), state.near);
-  const wantsPlay = state.playing && format !== "tgs" && !broken;
+  // Creating a <video> where it can't play may freeze the page, so it waits for a yes.
+  const webmPlays = useWebmPlays(format === "webm" && state.playing);
+  const wantsPlay = state.playing && format !== "tgs" && !broken && (format !== "webm" || webmPlays === true);
   const play = useCachedUrl(format === "tgs" ? null : libraryKey(assetId, "play"), () => getLibraryUrl(assetId, "play"), wantsPlay);
-  const failed = broken || play.failed || play.gone;
+  const failed = broken || (format === "webm" && webmPlays === false) || play.failed || play.gone;
   const label = libraryLabel(media);
 
   const own = active === undefined;
