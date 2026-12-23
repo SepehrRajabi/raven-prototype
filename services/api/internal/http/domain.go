@@ -1148,15 +1148,10 @@ func (s *Server) presenceHeartbeat(c *fiber.Ctx) error {
 		return err
 	}
 	wasOffline := effectiveUserPresence(presence, time.Now().UTC()).State == "offline"
-	if presence.State == "offline" {
-		presence, err = s.upsertPresence(user, "available", "around", nil)
-	} else if presence.State == "in_nest" && !nestHeartbeat && !wasOffline {
+	if presence.State == "in_nest" && !nestHeartbeat && !wasOffline {
 		return c.JSON(fiber.Map{"presence": effectiveUserPresence(presence, time.Now().UTC())})
-	} else if presence.State == "in_nest" && !nestHeartbeat {
-		presence, err = s.upsertPresence(user, "available", presence.Reachability, nil)
-	} else {
-		presence, err = s.upsertPresence(user, presence.State, presence.Reachability, presence.ActiveNestID)
 	}
+	presence, err = s.applyPresenceHeartbeat(user, presence, nestHeartbeat)
 	if err != nil {
 		return err
 	}
@@ -1880,6 +1875,48 @@ func applyEffectiveTreeMemberPresence(member *TreeMember, updatedAt string) {
 	member.PresenceState = effective.State
 	member.Reachability = effective.Reachability
 	member.ActiveNestID = effective.ActiveNestID
+}
+
+// applyPresenceHeartbeat marks the user as still here. `read` is the presence the heartbeat
+// read a moment before. A heartbeat changes the state only to bring someone back online,
+// or out of a call the app says it is no longer in, and only while the row still holds
+// what it read. A choice made in between, such as Invisible, is never written over: the
+// heartbeat then only keeps it fresh.
+func (s *Server) applyPresenceHeartbeat(user User, read UserPresence, nestHeartbeat bool) (UserPresence, error) {
+	state, reachability := "", ""
+	switch {
+	case read.State == "offline":
+		state, reachability = "available", "around"
+	case read.State == "in_nest" && !nestHeartbeat:
+		state, reachability = "available", read.Reachability
+	}
+	now := database.Now()
+	if state != "" {
+		readNestID := ""
+		if read.ActiveNestID != nil {
+			readNestID = *read.ActiveNestID
+		}
+		// Someone with no row yet gets one; an existing row changes only if it is unchanged.
+		result, err := s.db.Exec(
+			`INSERT INTO user_presence (user_id, state, reachability, active_nest_id, updated_at)
+			 VALUES (?, ?, ?, NULL, ?)
+			 ON CONFLICT(user_id) DO UPDATE SET state = excluded.state, reachability = excluded.reachability, active_nest_id = NULL, updated_at = excluded.updated_at
+			 WHERE user_presence.state = ? AND user_presence.reachability = ? AND COALESCE(user_presence.active_nest_id, '') = ?`,
+			user.ID, state, reachability, now, read.State, read.Reachability, readNestID,
+		)
+		if err != nil {
+			return UserPresence{}, err
+		}
+		if changed, err := result.RowsAffected(); err != nil {
+			return UserPresence{}, err
+		} else if changed > 0 {
+			return s.presenceForUser(user)
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE user_presence SET updated_at = ? WHERE user_id = ?`, now, user.ID); err != nil {
+		return UserPresence{}, err
+	}
+	return s.presenceForUser(user)
 }
 
 func (s *Server) upsertPresence(user User, state, reachability string, activeNestID *string) (UserPresence, error) {
