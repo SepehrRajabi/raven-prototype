@@ -456,7 +456,12 @@ func TestCapabilitiesGateEachPartOfRaven(t *testing.T) {
 	}
 	want := allCapabilities()
 	want.CreateInvites = false
-	if caps := me(); caps != want {
+	caps := me()
+	if caps.MaxFilesGB == nil || *caps.MaxFilesGB != 5 {
+		t.Fatalf("a new account should start with 5 GB for files, got %+v", caps)
+	}
+	caps.MaxFilesGB = nil
+	if caps != want {
 		t.Fatalf("a new account should start with everything allowed, got %+v", caps)
 	}
 

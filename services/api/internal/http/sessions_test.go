@@ -730,8 +730,11 @@ func TestFriendsExposePresenceAndHeartbeatRestoresSelectedStatus(t *testing.T) {
 	if err := json.Unmarshal(friendsResponse, &friends); err != nil {
 		t.Fatal(err)
 	}
-	if friends.Friends[0].PresenceState != "invisible" || friends.Friends[0].Reachability != "unavailable" {
-		t.Fatalf("heartbeat should restore selected invisible status, got %+v", friends.Friends[0])
+	if friends.Friends[0].PresenceState != "offline" || friends.Friends[0].Reachability != "unavailable" {
+		t.Fatalf("a friend must not be told someone is Invisible, got %+v", friends.Friends[0])
+	}
+	if own, err := server.presenceForUser(bob); err != nil || own.State != "invisible" || own.Reachability != "unavailable" {
+		t.Fatalf("heartbeat should restore selected invisible status, got %+v (%v)", own, err)
 	}
 }
 

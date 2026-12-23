@@ -39,6 +39,11 @@ pub fn grant(path: &Path) {
     push(&mut list, path.to_path_buf());
 }
 
+/// Forgets a path when the person removes it from the transfer tray.
+pub fn revoke(path: &Path) {
+    granted().lock().unwrap_or_else(PoisonError::into_inner).retain(|entry| entry != path);
+}
+
 /// True when `path` was dropped or picked in this session, spelled exactly as Raven
 /// handed it to the page.
 pub fn is_granted(path: &Path) -> bool {

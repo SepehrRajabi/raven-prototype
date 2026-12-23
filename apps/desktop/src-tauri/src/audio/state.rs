@@ -575,6 +575,15 @@ impl AudioEngineState {
         Ok(source.clone())
     }
 
+    /// Marks a source as a screen share's sound, so peers hear it only while watching.
+    pub fn mark_screen_share_audio(
+        &mut self,
+        source_id: AudioSourceId,
+    ) -> Result<(), AudioStateError> {
+        self.local_source_mut(source_id)?.screen_share = true;
+        Ok(())
+    }
+
     /// Records which app an app-audio source captures, so peers can show its icon and
     /// executable. `None` clears it; other source types ignore it.
     pub fn set_local_source_app_identity(
@@ -1874,6 +1883,18 @@ pub async fn audio_get_network_totals(
     measure_audio_network_totals(room)
         .await
         .map_err(|message| AudioStateError::MediaPublisherFailed { message })
+}
+
+#[cfg(not(mobile))]
+pub(crate) fn transfer_call_active(state: &SharedAudioEngineState) -> bool {
+    state.read().is_ok_and(|engine| engine.capture_demand.call_active)
+}
+
+#[cfg(not(mobile))]
+pub(crate) async fn transfer_call_ping(state: &SharedAudioEngineState) -> Option<f64> {
+    let runtime = audio_runtime(state).ok()?;
+    let room = runtime.ops.try_lock().ok()?.engine.connected_room()?;
+    measure_audio_network_totals(room).await.ok()?.round_trip_ms
 }
 
 #[tauri::command]
@@ -3381,6 +3402,7 @@ pub async fn add_and_publish_shared_audio_source(
             _ => None,
         };
         let new_id = guard.add_local_source(source_type, display_name).id;
+        guard.mark_screen_share_audio(new_id)?;
         if let Some(processing) = processing {
             guard.set_local_webrtc_processing(new_id, processing)?;
         }
@@ -3401,6 +3423,19 @@ pub async fn add_and_publish_shared_audio_source(
     }
     emit_audio_track_publish_instruction(app, &instruction)?;
     Ok(new_id)
+}
+
+/// Subscribe to the sound of the screen shares being watched, and no others. `watched` is
+/// read once the engine is free, so the newest report wins when several are waiting.
+pub(crate) async fn follow_watched_shares(
+    state: &SharedAudioEngineState,
+    watched: impl FnOnce() -> Vec<String>,
+) {
+    let Ok(runtime) = audio_runtime(state) else {
+        return;
+    };
+    let mut ops = runtime.ops.lock().await;
+    ops.engine.set_watched_shares(watched());
 }
 
 /// Remove a local audio source previously created by [`add_and_publish_shared_audio_source`].

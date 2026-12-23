@@ -8,7 +8,11 @@ use tauri::{Manager, RunEvent};
 #[cfg(not(mobile))]
 mod account_export;
 #[cfg(not(mobile))]
+mod activity;
+#[cfg(not(mobile))]
 mod theme_files;
+#[cfg(not(mobile))]
+mod transfers;
 pub mod attachments;
 pub mod library;
 pub mod audio;
@@ -144,11 +148,51 @@ pub fn run() {
             library::library_pick_pack,
             library::read_ravenpack,
             #[cfg(not(mobile))]
-            account_export::save_export_file,
+            activity::activity_running_apps,
             #[cfg(not(mobile))]
             theme_files::open_theme_file,
             #[cfg(not(mobile))]
             theme_files::save_theme_file,
+            #[cfg(not(mobile))]
+            account_export::account_export_download,
+            #[cfg(not(mobile))]
+            transfers::transfer_connect,
+            #[cfg(not(mobile))]
+            transfers::transfer_disconnect,
+            #[cfg(not(mobile))]
+            transfers::transfer_list,
+            #[cfg(not(mobile))]
+            transfers::transfer_pick_files,
+            #[cfg(not(mobile))]
+            transfers::transfer_inspect_paths,
+            #[cfg(not(mobile))]
+            transfers::transfer_clipboard_files,
+            #[cfg(not(mobile))]
+            transfers::transfer_stage,
+            #[cfg(not(mobile))]
+            transfers::transfer_discard,
+            #[cfg(not(mobile))]
+            transfers::transfer_upload,
+            #[cfg(not(mobile))]
+            transfers::transfer_download,
+            #[cfg(not(mobile))]
+            transfers::transfer_pause,
+            #[cfg(not(mobile))]
+            transfers::transfer_resume,
+            #[cfg(not(mobile))]
+            transfers::transfer_cancel,
+            #[cfg(not(mobile))]
+            transfers::transfer_show,
+            #[cfg(not(mobile))]
+            transfers::transfer_open,
+            #[cfg(not(mobile))]
+            transfers::transfer_can_open,
+            #[cfg(not(mobile))]
+            transfers::transfer_settings_get,
+            #[cfg(not(mobile))]
+            transfers::transfer_settings_set,
+            #[cfg(not(mobile))]
+            transfers::transfer_pick_folder,
             audio_get_state,
             audio_get_capabilities,
             audio_get_network_totals,
@@ -324,6 +368,8 @@ pub fn run() {
             #[cfg(mobile)]
             mobile_native::media::initialize(app.handle());
             attachments::initialize(app.handle());
+            #[cfg(not(mobile))]
+            transfers::initialize(app.handle())?;
             library::initialize(app.handle());
             if should_start_api_sidecar() {
                 start_api_sidecar(app.handle())?;

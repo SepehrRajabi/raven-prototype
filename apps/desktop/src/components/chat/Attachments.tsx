@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { FileQuestion, ImageOff, RotateCw } from "lucide-react";
-import { gridRows, IMAGE_MAX_WIDTH, imageBox, planAttachments, UNKNOWN_RENDERER } from "@/lib/chat/attachments";
+import { FileCard, UnsentFileCard } from "@/components/files/FileCard";
+import { gridRows, groupByKind, IMAGE_MAX_WIDTH, imageBox, planAttachments, UNKNOWN_RENDERER } from "@/lib/chat/attachments";
 import { listVariant } from "@/lib/chat/imageActions";
 import { getAttachmentUrl, getLocalUrl, localKey, mediaCache, serverKey } from "@/lib/chat/media";
 import type { ChatAttachment, PendingAttachment } from "@/lib/chat/types";
@@ -110,6 +111,8 @@ interface RendererProps {
   conversationId: string;
   attachments: ChatAttachment[];
   senderName: string;
+  /** This person sent it, from here or another of their devices. */
+  mine?: boolean;
   /** Opens the viewer at an image of this run. */
   onOpen?: (attachment: ChatAttachment) => void;
   footer?: ReactNode;
@@ -168,6 +171,15 @@ function LibraryAttachments({ attachments, footer }: RendererProps) {
   );
 }
 
+/** Files, one card each. */
+function FileAttachments({ conversationId, attachments, mine = false }: RendererProps) {
+  return (
+    <div className="flex flex-col gap-1">
+      {attachments.map((attachment) => <FileCard key={attachment.id} conversationId={conversationId} attachment={attachment} mine={mine} />)}
+    </div>
+  );
+}
+
 /** What LibraryMedia needs from a message's GIF or sticker; null when it is incomplete. */
 export function libraryMediaOf(attachment: ChatAttachment): LibraryMediaSource | null {
   if (!attachment.assetId || !attachment.format || (attachment.kind !== "gif" && attachment.kind !== "sticker")) return null;
@@ -175,11 +187,11 @@ export function libraryMediaOf(attachment: ChatAttachment): LibraryMediaSource |
 }
 
 /** The renderer for each kind this version can draw. A new kind is a new entry here. */
-const attachmentRenderers: Record<string, (props: RendererProps) => ReactNode> = { image: ImageAttachments, gif: LibraryAttachments, sticker: LibraryAttachments };
+const attachmentRenderers: Record<string, (props: RendererProps) => ReactNode> = { image: ImageAttachments, gif: LibraryAttachments, sticker: LibraryAttachments, file: FileAttachments };
 const RENDERED_KINDS: ReadonlySet<string> = new Set(Object.keys(attachmentRenderers));
 
 /** A message's attachments, each run of one kind drawn by that kind's renderer. */
-export function MessageAttachments({ conversationId, attachments, senderName, onOpen, footer }: RendererProps) {
+export function MessageAttachments({ conversationId, attachments, senderName, mine, onOpen, footer }: RendererProps) {
   const runs = planAttachments(attachments, RENDERED_KINDS);
   return (
     <div className="flex flex-col gap-1">
@@ -187,14 +199,28 @@ export function MessageAttachments({ conversationId, attachments, senderName, on
         const last = index === runs.length - 1;
         if (run.renderer === UNKNOWN_RENDERER) return <UnknownAttachments key={index} />;
         const Renderer = attachmentRenderers[run.renderer];
-        return <Renderer key={index} conversationId={conversationId} attachments={run.attachments} senderName={senderName} onOpen={onOpen} footer={last ? footer : undefined} />;
+        return <Renderer key={index} conversationId={conversationId} attachments={run.attachments} senderName={senderName} mine={mine} onOpen={onOpen} footer={last ? footer : undefined} />;
       })}
     </div>
   );
 }
 
-/** The images of a message still being sent, from the copies on this computer, at the same sizes. */
+/**
+ * What a message still being sent holds: its images from the copies on this computer, at
+ * the same sizes, and a card for each file. `footer` sits over the last image.
+ */
 export function PendingAttachments({ attachments, footer }: { attachments: PendingAttachment[]; footer?: ReactNode }) {
+  const runs = groupByKind(attachments);
+  return (
+    <div className="flex flex-col gap-1">
+      {runs.map((run, index) => (run[0].kind === "file"
+        ? run.map(({ clientUploadId, description }) => <UnsentFileCard key={clientUploadId} name={description.name} size={description.size} />)
+        : <PendingImages key={index} attachments={run} footer={index === runs.length - 1 ? footer : undefined} />))}
+    </div>
+  );
+}
+
+function PendingImages({ attachments, footer }: { attachments: PendingAttachment[]; footer?: ReactNode }) {
   const images = attachments.map(({ handle, description }): ImageEntry => {
     const variant = description.variants.some((candidate) => candidate.variant === "preview") ? "preview" : "full";
     const contentType = description.variants.find((candidate) => candidate.variant === variant)?.contentType ?? description.contentType;

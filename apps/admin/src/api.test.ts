@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { AdminApi, ApiError, nextAuditCursor } from "./api";
 import { parseRoute, routeHref } from "./lib/route";
 import { sendResult } from "./lib/sendResult";
-import { capabilityText, describeAction, describeDetail, describeEffective, formatAgo } from "./lib/format";
+import { capabilityText, describeAction, describeDetail, describeEffective, formatAgo, formatBytes } from "./lib/format";
 import type { AuditEvent, UserCapability } from "./types";
 
 class MemoryStore {
@@ -196,6 +196,8 @@ describe("wording", () => {
     expect(describeEffective({ ...base, mode: "deny", effective: false }, true)).toBe("Allowed (administrator)");
     expect(describeEffective({ ...base, capability: "spaces.create", effectiveLimit: 1 }, false)).toBe("Allowed, up to 1 space");
     expect(describeEffective({ ...base, capability: "invites.create", effectiveLimit: 3 }, false)).toBe("Allowed, up to 3 open invites");
+    expect(describeEffective({ ...base, capability: "files.send", effectiveLimit: 5 }, false)).toBe("Allowed, up to 5 GB");
+    expect([0, 1, 300 * 1024 ** 2, 5 * 1024 ** 3, 1.5 * 1024 ** 3].map(formatBytes)).toEqual(["0 KB", "1 KB", "300 MB", "5 GB", "1.5 GB"]);
     expect(describeEffective({ ...base, capability: "invites.create", effective: false }, false)).toBe("Not allowed (Invitations are off)");
     expect(describeEffective({ ...base, capability: "invites.create", effective: false }, true)).toBe("Not allowed (Invitations are off)");
   });

@@ -63,16 +63,20 @@ thumbhash = "0.1"
 # build (livekit-api 0.5.6 against livekit-protocol 0.7.13). Use `cargo update -p <crate>`
 # for other crates until the move to livekit 0.10.
 livekit = { version = "0.7", features = ["rustls-tls-webpki-roots"] }
-tokio = { version = "1.52.3", features = ["rt-multi-thread", "sync", "macros", "net", "time", "io-util"] }
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "sync", "macros", "net", "time", "io-util", "fs"] }
 # The Workshop's port sharing talks to the server's relay over QUIC. Same versions livekit already
 # builds; roots are the webpki ones, so the relay needs a publicly trusted certificate.
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 webpki-roots = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+fs2 = "0.4"
+httpdate = "1"
+tempfile = "3"
 futures-util = { version = "0.3", features = ["io", "sink"] }
 # Port sharing's WebSocket route (plan 02): yamux streams over one WebSocket with TLS.
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 yamux = "0.14"
-tokio-util = { version = "0.7", features = ["compat"] }
+tokio-util = { version = "0.7", features = ["compat", "rt"] }
 sonora = "0.3"
 # The voice detector inside sonora's gain control, used on its own to tell speech from
 # keyboards. Same versions sonora already depends on.
@@ -113,6 +117,7 @@ windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Media_Audio",
     "Win32_System_Com",
+    "Win32_System_DataExchange",
     "Win32_System_Threading",
     "Win32_System_ProcessStatus",
     "Win32_System_LibraryLoader",
@@ -156,6 +161,8 @@ webkit2gtk = { version = "2.0", features = ["v2_20"] }
 x11-dl = "2.21"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+xattr = "1"
 # Native macOS display/window and system/app audio capture via ScreenCaptureKit.
 # macos_14_0 adds the one-off screenshot behind the share picker's thumbnails; it is
 # checked at run time, so macOS 13 still runs Raven and shows the picker without them.
@@ -166,8 +173,8 @@ nokhwa-bindings-macos = "0.2.4"
 # Closing the main window in full screen waits for AppKit to finish leaving it.
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSResponder", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSNotification", "NSOperation", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSResponder", "NSWindow", "NSRunningApplication", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSEnumerator", "NSNotification", "NSOperation", "NSString"] }
 # How each microphone is connected (Bluetooth or not). Already built as part of cpal.
 coreaudio-sys = { version = "0.2", default-features = false, features = ["core_audio"] }
 

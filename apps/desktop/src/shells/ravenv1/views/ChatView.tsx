@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { Archive, ArchiveRestore, Bell, BellOff, Eraser, Hand, ImagePlus, LogIn, LogOut, MoreHorizontal, Pencil, Trash2, Users } from "lucide-react";
+import { Archive, ArchiveRestore, Bell, BellOff, Eraser, Hand, LogIn, LogOut, MoreHorizontal, Paperclip, Pencil, Trash2, Users } from "lucide-react";
 import { GroupPeopleDialog, RenameDialog } from "@/components/chat/ChatDialogs";
 import { ForwardDialog } from "@/components/chat/ForwardDialog";
 import { PollDialog } from "@/components/chat/PollDialog";
@@ -9,15 +9,19 @@ import { ImageViewer } from "@/components/chat/ImageViewer";
 import { Composer } from "@/components/chat/Composer";
 import { ConversationAvatar, SystemBadge } from "@/components/chat/ConversationRow";
 import { MessageList, type MessageListHandle } from "@/components/chat/MessageList";
+import { PinnedMessagesButton } from "@/components/chat/PinnedMessages";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
 import { failureText } from "@/lib/chat/errors";
 import { notifies } from "@/lib/chat/notify";
+import { pinLimits } from "@/lib/chat/pins";
 import { canSelect, clickSelection, selectionAfterKey, startSelection, type MessageSelection } from "@/lib/chat/selection";
 import { canShow, isLibraryMessage, pollLimits, reactionLimits, summaryOf } from "@/lib/chat/attachments";
-import { addToTray } from "@/lib/chat/composerTray";
+import { dropIntoTray } from "@/lib/chat/composerTray";
+import { useSendLimits } from "@/lib/files/useFiles";
+import { copyWarning, deleteForEveryoneText, DOWNLOADS_STAY } from "@/lib/files/warnings";
 import { dropsClaimed } from "@/lib/library/dropTarget";
 import { libraryCapabilities, type LibraryItem } from "@/lib/library/types";
 import { RoomMeta } from "@/components/RoomLabels";
@@ -29,13 +33,13 @@ import { excerptOf, textNestsOfTree } from "@/lib/chat/reducer";
 import type { MentionCandidate, MentionResolver, MentionTarget } from "@/lib/chat/mentions";
 import type { ChatStore } from "@/lib/chat/store";
 import type { ChatAttachment, ChatMember, ChatMessage, ChatPollDraft, ConversationState, PreparedAttachment } from "@/lib/chat/types";
-import { EmptyState, PersonAvatar } from "../atoms";
+import { EmptyState, PersonAvatar, PresenceLine } from "../atoms";
 import { personNestAction, personStatus } from "../people";
 import { displayNameFor, PRESENCE, type RavenShellData, type RavenView, type ShellPerson } from "../state";
 import type { NestEntryController } from "../useNestEntry";
 import { useProfileKnock } from "../useProfileKnock";
 import type { RavenMediaAdapterState } from "../useRavenMediaAdapter";
-import { useChatSelector, useChatState, useConversation, useImageLimits, useWindowActive } from "../useChat";
+import { useChatSelector, useChatState, useConversation, useWindowActive } from "../useChat";
 import { ViewHeader } from "./shared";
 import { PortsControl } from "@/components/workshop/PortsPanel";
 
@@ -151,16 +155,16 @@ function OpenConversation({
   const [forwarding, setForwarding] = useState<string[] | null>(null);
   const [writingPoll, setWritingPoll] = useState(false);
   const [dropping, setDropping] = useState(false);
-  const imageLimits = useImageLimits(data);
-  // Images can come in only where something can be sent, and not while editing a message.
-  const takesImages = summary.canSend && imageLimits && !editing ? imageLimits : null;
+  const limits = useSendLimits(data);
+  // Things can be dropped only where something can be sent, and not while editing a message.
+  const takesDrops = summary.canSend && limits && !editing ? limits : null;
   const libraryCaps = useMemo(() => libraryCapabilities(data.serverProperties.properties), [data.serverProperties.properties]);
   const library = useMemo(() => (libraryCaps && summary.canSend && me ? { userId: me, inSpace: Boolean(summary.treeId), capabilities: libraryCaps } : null), [libraryCaps, summary.canSend, me, summary.treeId]);
 
   // Files dragged over the window. Only the conversation on screen listens, so a drop
   // lands nowhere else.
   useEffect(() => {
-    if (!takesImages) return;
+    if (!takesDrops) return;
     let stop: (() => void) | null = null;
     let live = true;
     void getCurrentWebview()
@@ -172,7 +176,7 @@ function OpenConversation({
           setDropping(false);
           // The open GIF and sticker picker takes the files instead.
           if (dropsClaimed()) return;
-          addToTray(id, payload.paths.map((path) => ({ kind: "path" as const, path })), takesImages);
+          void dropIntoTray(id, payload.paths, takesDrops);
         }
       })
       .then((unlisten) => {
@@ -184,7 +188,7 @@ function OpenConversation({
       stop?.();
       setDropping(false);
     };
-  }, [id, takesImages]);
+  }, [id, takesDrops]);
   // The list does not carry who is in a group; fetch that when the group is opened.
   const needsMembers = summary.kind === "group" && conversation.members.length === 0;
   useEffect(() => {
@@ -278,10 +282,12 @@ function OpenConversation({
     void chat.saveMessage(message.id).then(({ conversationId, copy, already }) => {
       toast({
         title: already ? "Already in Saved messages" : "Added to Saved messages",
+        description: copyWarning([message], me) ?? undefined,
         action: { label: "Open", onClick: () => onNavigate({ kind: "chat", id: conversationId, at: copy?.seq }) },
       });
     }, report("Couldn’t add that to Saved messages."));
-  }, [chat, onNavigate, report]);
+  }, [chat, me, onNavigate, report]);
+  const openFileSettings = useCallback(() => onNavigate({ kind: "settings", section: "files" }), [onNavigate]);
   const openSource = useCallback((conversationId: string, seq: number) => onNavigate({ kind: "chat", id: conversationId, at: seq }), [onNavigate]);
 
   const selecting = selection !== null;
@@ -296,6 +302,12 @@ function OpenConversation({
   const openPerson = useCallback((userId: string) => onNavigate({ kind: "user", id: userId }), [onNavigate]);
   const openSpace = useCallback((treeId: string) => onNavigate({ kind: "tree", id: treeId }), [onNavigate]);
   const limitsForReactions = useMemo(() => reactionLimits(data.serverProperties.properties), [data.serverProperties.properties]);
+  // Pins live only in a space's text rooms, and only on a server that has them.
+  const pinsHere = summary.kind === "nest" && pinLimits(data.serverProperties.properties) !== null;
+  const loadPins = useCallback(() => void chat.loadPins(id), [chat, id]);
+  const goToPinned = useCallback((message: ChatMessage) => list.current?.goTo(message.seq), []);
+  const unpin = useCallback((message: ChatMessage) => chat.setPinned(id, message.id, false), [chat, id]);
+  const membersCanPin = useCallback((on: boolean) => chat.setMembersCanPin(id, on), [chat, id]);
   const startSelecting = useCallback((message: ChatMessage) => {
     setReplyingTo(null);
     setEditing(null);
@@ -310,10 +322,13 @@ function OpenConversation({
     return !message || canSelect(message);
   });
   const saveChosen = () => {
-    void chat.saveMessages(chosenIds()).then(({ conversationId, copy, already }) => {
+    const chosen = chosenIds();
+    const warning = copyWarning(chosen.map((each) => conversation.messages.find((message) => message.id === each)), me);
+    void chat.saveMessages(chosen).then(({ conversationId, copy, already }) => {
       setSelection(null);
       toast({
         title: already ? "Already in Saved messages" : "Added to Saved messages",
+        description: warning ?? undefined,
         action: { label: "Open", onClick: () => onNavigate({ kind: "chat", id: conversationId, at: copy?.seq }) },
       });
     }, report("Couldn’t add those to Saved messages."));
@@ -395,7 +410,9 @@ function OpenConversation({
 
   // Their presence and status, as in the sidebar. "Around" needs no words there, but here
   // the line would otherwise be empty, so it is said.
-  const status = peer && !peer.presenceUnknown ? personStatus(peer, data) ?? PRESENCE[peer.presence].label : null;
+  const status = peer && !peer.presenceUnknown
+    ? <PresenceLine words={personStatus(peer, data) ?? PRESENCE[peer.presence].label} status={peer.status} />
+    : null;
   const subtitle: ReactNode = connection === "offline"
     ? <span className="text-warning">Reconnecting… Messages you send will go when Raven is back online.</span>
     : summary.kind === "dm"
@@ -452,6 +469,22 @@ function OpenConversation({
                 people={(summary.treeId ? data.getTreeDetails(summary.treeId)?.members ?? [] : [])
                   .filter((member) => member.userId !== data.user?.id && member.state === "joined")
                   .map((member) => ({ id: member.userId, name: displayNameFor(member) }))}
+              />
+            ) : null}
+            {pinsHere ? (
+              <PinnedMessagesButton
+                pins={conversation.pins}
+                me={me}
+                canPin={Boolean(summary.canPin)}
+                canManage={summary.canManage}
+                canWrite={summary.canSend}
+                membersCanPin={Boolean(summary.membersCanPin)}
+                onMembersCanPin={summary.canManage ? membersCanPin : undefined}
+                nest={data.labels.nestSingular.toLowerCase()}
+                resolve={mentionResolver}
+                onLoad={loadPins}
+                onGo={goToPinned}
+                onUnpin={unpin}
               />
             ) : null}
             {peer ? <PersonActions person={peer} data={data} media={media} entry={entry} onNavigate={onNavigate} /> : null}
@@ -532,6 +565,7 @@ function OpenConversation({
           selection={selection}
           onToggleSelected={toggleSelected}
           mentions={mentions}
+          pins={pinsHere}
         />
 
         {selection ? (
@@ -564,7 +598,8 @@ function OpenConversation({
               if (summary.kind !== "saved") chat.typing(id);
             }}
             onEditLast={editLast}
-            imageLimits={imageLimits}
+            limits={limits}
+            onOpenFileSettings={openFileSettings}
             library={library}
             onSendLibrary={sendLibrary}
             onCreatePoll={polls ? () => setWritingPoll(true) : undefined}
@@ -581,9 +616,9 @@ function OpenConversation({
               : `You and ${name} are not friends at the moment. What was said stays here, but new messages can’t be sent.`}
           </p>
         )}
-        {dropping && takesImages ? (
+        {dropping && takesDrops ? (
           <div className="pointer-events-none absolute inset-3 z-10 flex animate-fade-in flex-col items-center justify-center gap-2 rounded-card border-2 border-dashed border-input bg-card/90 text-body text-muted-foreground">
-            <ImagePlus className="h-5 w-5" aria-hidden />
+            <Paperclip className="h-5 w-5" aria-hidden />
             Drop to add to the message
           </div>
         ) : null}
@@ -600,6 +635,7 @@ function OpenConversation({
           messageIds={forwarding}
           messages={forwarding.map((chosen) => conversation.messages.find((each) => each.id === chosen))}
           from={summary.kind}
+          me={me}
           onClose={() => setForwarding(null)}
           onForwarded={(conversationId, seq) => {
             setForwarding(null);
@@ -724,15 +760,15 @@ function describeConfirmation(confirming: Confirmation, name: string, kind: Conv
       if (kind === "saved") {
         return {
           title: "Delete this message?",
-          description: "It’s erased from Saved messages and can’t be brought back. If you saved it from a conversation, the original stays there.",
+          description: `It’s erased from Saved messages and can’t be brought back. ${
+            confirming.message.origin ? "The original stays where you saved it from." : "Copies of it that were forwarded are deleted too."
+          }${confirming.message.attachments?.some((attachment) => attachment.kind === "file") ? ` ${DOWNLOADS_STAY}` : ""}`,
           confirmLabel: "Delete",
         };
       }
       return {
         title: "Delete this message for everyone?",
-        description: confirming.message.attachments?.length
-          ? "Its images and text are erased for everyone in the conversation and can’t be brought back. A note stays where it was."
-          : "Its text is erased for everyone in the conversation and can’t be brought back. A note stays where it was.",
+        description: deleteForEveryoneText(confirming.message),
         confirmLabel: "Delete",
       };
     case "remove-member":

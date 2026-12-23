@@ -150,6 +150,9 @@ export interface UserCapabilities {
   /** Workshop port sharing: publishing a local port, and connecting to one. */
   sharePorts?: boolean;
   usePorts?: boolean;
+  /** Sending files in chat, and how many GB of them the server keeps for this account; null is no limit. */
+  sendFiles?: boolean;
+  maxFilesGb?: number | null;
 }
 
 /** One invite code as the person who made it sees it. The code itself is shown only once. */
@@ -204,6 +207,8 @@ export interface Nest {
   lifecycleState: "created" | "waiting" | "ready" | "active" | "empty" | "expired" | "closed";
   /** Absent from older servers, which have no doors. */
   door?: NestDoor;
+  /** The built-in scene the room is drawn as, null when off. Absent from servers without scenes. */
+  scene?: string | null;
   /** Your own access to a space's room. Absent outside a space and from an older server. */
   access?: RoomAccess;
   createdAt: string;
@@ -230,6 +235,8 @@ export interface ParticipantSummary {
   serverDeafened?: boolean;
   /** "I'd like to speak": 0 when down, else the place in line (1 is first). Absent on an older server. */
   handOrder?: number;
+  /** The place the person sits in the room's scene, "" when standing. Absent on an older server. */
+  place?: string;
   /** They may hear this call and send nothing to it. Absent on an older server. */
   listenOnly?: boolean;
 }
@@ -238,6 +245,8 @@ export interface CallStatePatch {
   away?: boolean;
   deafened?: boolean;
   hand?: boolean;
+  /** A place id in the room's scene; "" stands up. */
+  place?: string;
 }
 
 export interface SessionSummary {
@@ -349,6 +358,34 @@ export interface TreeMember {
   presenceState: UserPresenceState;
   reachability: UserReachability;
   activeNestId?: string | null;
+  /** The line they share, when they share it with you. */
+  status?: PersonStatus;
+}
+
+/** What someone is shown as using: an app they chose to share, never one Raven guessed. */
+export type ActivityKind = "playing" | "listening" | "watching" | "using";
+
+/**
+ * A status as someone else sees it. The server sends it only to the person's friends and
+ * to members of the spaces they chose, with only the parts chosen for that space, and
+ * never while they are offline or Invisible.
+ */
+export interface PersonStatus {
+  text?: string;
+  emoji?: string;
+  activityKind?: ActivityKind;
+  activityName?: string;
+}
+
+/** Your own status, with when its line clears. */
+export interface OwnStatus extends PersonStatus {
+  clearsAt?: string;
+}
+
+/** What one space's members see of your status: the line, what you are using, or both. */
+export interface TreeStatusSharing {
+  shareStatus?: boolean;
+  shareActivity?: boolean;
 }
 
 export interface TreeJoinRequest {
@@ -409,6 +446,8 @@ export interface Friend {
   presenceState: UserPresenceState;
   reachability: UserReachability;
   activeNestId?: string | null;
+  /** The line they share. Friends always see it while they are online. */
+  status?: PersonStatus;
 }
 
 export interface FriendRequest {
@@ -521,8 +560,12 @@ export interface TreeDetails {
   notes?: TreeNote[];
   /** Scheduled events that are not over, pinned first. Absent from older servers. */
   events?: TreeEvent[];
-  /** The asker's role here and what it allows, decided by the server. */
-  viewer?: { role: TreeRole; permissions: string[] };
+  /**
+   * The asker's role here and what it allows, decided by the server. `shareStatus` and
+   * `shareActivity` say whether this space's members see your status line and what you are
+   * using; both are absent from older servers.
+   */
+  viewer?: { role: TreeRole; permissions: string[]; shareStatus?: boolean; shareActivity?: boolean };
   /** The space's sticker settings. Absent from servers without GIFs and stickers. */
   library?: { savedStickersPublishable: boolean };
 }
@@ -530,6 +573,8 @@ export interface TreeDetails {
 export interface HomeState {
   user: User;
   presence: UserPresence;
+  /** Your own status. Absent from servers that do not have statuses. */
+  status?: OwnStatus;
   trees: Tree[];
   activeNests: LauncherNest[];
   temporaryNests: LauncherNest[];
@@ -690,11 +735,13 @@ export class ApiClient {
   private secretBackend: SecretBackend | null = null;
   private secretWrites: Promise<void> = Promise.resolve();
   private baseUrl = readStoredApiServerUrl();
+  private readonly sessionIdListeners = new Set<() => void>();
   /**
    * Set while the server refuses this version of Raven as too old (HTTP 426). The shell
    * shows its update screen, and requests that would only be refused again are not sent.
    */
   private updateRequired: ServerCompatibility | null = null;
+  private readonly sessionListeners = new Set<() => void>();
 
   getBaseUrl() {
     return this.baseUrl;
@@ -749,6 +796,7 @@ export class ApiClient {
     const vault = parseVault(stored);
     // A session still in localStorage is newer than the store's copy: an older version, or
     // a run without the store, wrote it.
+    const previous = this.sessionId;
     this.sessionId = readLocal(SESSION_ID_KEY) || vault.active;
     this.accounts = readStoredAccounts(localStorage)
       .map((item) => ({ ...item, sessionId: item.sessionId || vault.accounts[accountKey(item)] || "" }))
@@ -756,6 +804,7 @@ export class ApiClient {
     this.secretBackend = backend;
     this.sessionStore = "keychain";
     this.persistSessions();
+    if (this.sessionId !== previous) this.sessionChanged();
     await this.secretWrites;
     return this.sessionStore;
   }
@@ -805,23 +854,44 @@ export class ApiClient {
     });
   }
 
+  /**
+   * Tells the listener when the sign-in in use changes: signing in, signing out, a session
+   * that ended, another saved account. A new id the server gives the same sign-in is not
+   * a change. Returns the function that stops it.
+   */
+  onSessionChange(listener: () => void) {
+    this.sessionListeners.add(listener);
+    return () => {
+      this.sessionListeners.delete(listener);
+    };
+  }
+
+  private sessionChanged() {
+    for (const listener of [...this.sessionListeners]) listener();
+  }
+
   setSessionId(sessionId: string) {
     const previous = this.sessionId;
     if (previous === sessionId) return;
     this.sessionId = sessionId;
+    for (const listener of this.sessionIdListeners) listener();
     // Signing in over a session replaces it; keep its saved entry valid.
     if (previous) {
       this.accounts = this.accounts.map((item) =>
         item.serverUrl === this.baseUrl && item.sessionId === previous ? { ...item, sessionId } : item);
     }
     this.persistSessions();
+    // With no session before, this is a sign-in rather than a new id for the same one.
+    if (!previous) this.sessionChanged();
   }
 
   clearSession() {
     // Sign out and expiry both end here, so the account leaves the saved list too.
-    if (this.sessionId) this.accounts = removeBySession(this.accounts, this.baseUrl, this.sessionId);
+    const previous = this.sessionId;
+    if (previous) this.accounts = removeBySession(this.accounts, this.baseUrl, previous);
     this.sessionId = "";
     this.persistSessions();
+    if (previous) this.sessionChanged();
   }
 
   /** Saved sign-ins for the account menu and the sign-in screen, active first. */
@@ -852,19 +922,23 @@ export class ApiClient {
   activateAccount(account: SavedAccount) {
     localStorage.setItem(API_SERVER_URL_KEY, account.serverUrl);
     this.baseUrl = readStoredApiServerUrl();
+    const previous = this.sessionId;
     this.sessionId = account.sessionId;
     this.accounts = this.accounts.map((item) =>
       item.serverUrl === account.serverUrl && item.sessionId === account.sessionId
         ? { ...item, lastUsedAt: Date.now() }
         : item);
     this.persistSessions();
+    if (this.sessionId !== previous) this.sessionChanged();
     return this.flushSessions();
   }
 
   /** Leaves the sign-in screen next; the current account stays saved. The caller reloads once this resolves. */
   beginAddAccount() {
+    const previous = this.sessionId;
     this.sessionId = "";
     this.persistSessions();
+    if (previous) this.sessionChanged();
     return this.flushSessions();
   }
 
@@ -885,6 +959,14 @@ export class ApiClient {
   getSessionId() {
     return this.sessionId;
   }
+
+  /** Hears every new session id, also one the server gives the same sign-in. */
+  subscribeSession = (listener: () => void): (() => void) => {
+    this.sessionIdListeners.add(listener);
+    return () => {
+      this.sessionIdListeners.delete(listener);
+    };
+  };
 
   getUpdateRequired() {
     return this.updateRequired;
@@ -947,12 +1029,6 @@ export class ApiClient {
 
   accountDeletion() {
     return this.request<AccountDeletionState>("/v1/account/deletion");
-  }
-
-  /** A .zip of everything the person can see. Throws an ApiError with `retryAfterSeconds` when they asked too often. */
-  async exportAccount(): Promise<ArrayBuffer> {
-    const blob = await this.request<Blob>("/v1/account/export", { response: "blob" });
-    return blob.arrayBuffer();
   }
 
   deleteAccount(input: { password: string; confirmUsername: string; messages: "erase" | "keep" }) {
@@ -1410,7 +1486,7 @@ export class ApiClient {
     return this.request<void>(`/v1/nests/${nestId}/archive`, { method: "POST" });
   }
 
-  updateNestSettings(nestId: string, settings: { name?: string; door?: NestDoor }) {
+  updateNestSettings(nestId: string, settings: { name?: string; door?: NestDoor; scene?: string }) {
     return this.request<{ nest: Nest }>(`/v1/nests/${nestId}/settings`, {
       method: "POST",
       body: JSON.stringify(settings),
@@ -1559,6 +1635,36 @@ export class ApiClient {
   /** Go offline for everyone right away (the app is closing or signing out). */
   presenceGoodbye() {
     return this.request<void>("/v1/presence/goodbye", { method: "POST", keepalive: true });
+  }
+
+  /** Set the line you share. An empty text and emoji clear it; the activity stays. */
+  setStatus(status: { text: string; emoji: string; clearsAt?: string | null }) {
+    return this.request<{ status: OwnStatus }>("/v1/status", { method: "POST", body: JSON.stringify(status) });
+  }
+
+  clearStatus() {
+    return this.request<{ status: OwnStatus }>("/v1/status", { method: "DELETE" });
+  }
+
+  /** `repeat` keeps what this device shows; it never replaces what another one does. */
+  setActivity(kind: ActivityKind, name: string, repeat: boolean, signal?: AbortSignal) {
+    return this.request<{ status: OwnStatus }>("/v1/status/activity", { method: "POST", body: JSON.stringify({ kind, name, repeat }), signal });
+  }
+
+  /** Takes down what this device shows. Another device's activity stays. */
+  clearActivity(signal?: AbortSignal) {
+    return this.request<{ status: OwnStatus }>("/v1/status/activity", { method: "DELETE", signal });
+  }
+
+  /**
+   * What the members of one space see: your line, what you are using, or both. A choice
+   * left out stays as it is. Friends see both either way.
+   */
+  setTreeShareStatus(treeId: string, choice: TreeStatusSharing) {
+    return this.request<Required<TreeStatusSharing>>(`/v1/trees/${encodeURIComponent(treeId)}/share-status`, {
+      method: "POST",
+      body: JSON.stringify(choice),
+    });
   }
 
   createKnock(payload: { toUserId?: string; username?: string; nestId?: string; message?: string }) {

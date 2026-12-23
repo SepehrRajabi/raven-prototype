@@ -1,3 +1,5 @@
+import { serverTakesFiles } from "@/lib/files/limits";
+import { useTransferConnection } from "@/lib/files/useFiles";
 import { capabilitiesOf } from "@/lib/permissions";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { AlertTriangle, Hand, Loader2, LogOut, Settings, WifiOff } from "lucide-react";
@@ -67,6 +69,8 @@ export function RavenShellV1() {
   const entry = useNestEntry(data.joinNest, media.joinMediaSession, media.cancelMediaJoin);
   const leaveCall = media.leaveMediaSession;
   const leaveFromFallback = media.activeNestId ? () => void leaveCall().catch(() => undefined) : undefined;
+  // Before chat: files left from the last time are handed over as soon as chat has started.
+  useTransferConnection(data);
   const chat = useChat(data);
   const pendingCallFlow = data.pending.some((item) => item.kind === "knock");
 
@@ -387,8 +391,9 @@ export function RavenShellV1() {
         <ErrorBoundary name="sidebar" resetKey={viewKey(view)} fallback={(retry) => <RegionFallback compact onRetry={retry} />}>
         {view.kind === "settings" ? (
           <UserSettingsNav
-            section={resolveUserSettingsSection(view.section, Boolean(capabilitiesOf(data.user).createInvites))}
+            section={resolveUserSettingsSection(view.section, Boolean(capabilitiesOf(data.user).createInvites), serverTakesFiles(data.serverProperties.properties))}
             canInvite={Boolean(capabilitiesOf(data.user).createInvites)}
+            hasFiles={serverTakesFiles(data.serverProperties.properties)}
             labels={data.labels}
             onSelect={(section) => navigation.navigate({ kind: "settings", section })}
             onBack={navigation.leaveView}
@@ -498,7 +503,7 @@ function UpdateRecoveryShell({
           className="grid min-h-0 flex-1 grid-cols-[var(--sidebar-w)_minmax(0,1fr)] pb-2 pr-2"
           style={{ "--sidebar-w": `${Math.min(sidebarWidth, sidebarMaxWidth)}px` } as CSSProperties}
         >
-          <UserSettingsNav section={section} canInvite={false} labels={data.labels} onSelect={setSection} onBack={() => onShowSettings(false)} />
+          <UserSettingsNav section={section} canInvite={false} hasFiles={false} labels={data.labels} onSelect={setSection} onBack={() => onShowSettings(false)} />
           <Island className="flex min-h-0 min-w-0 flex-col overflow-hidden">
             <UserSettingsView section={section} data={data} media={media} updater={updater} />
           </Island>

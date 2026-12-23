@@ -36,7 +36,8 @@ func quotaLimit(name string, fallback int) int64 {
 }
 
 // chatPendingQuotaTx checks that declaring more bytes keeps the person's unsent
-// attachments within RAVEN_CHAT_PENDING_MB. Unsent uploads expire after a day.
+// attachments within RAVEN_CHAT_PENDING_MB. Unsent uploads expire after a day. Files have
+// their own quota (chatFileRoomTx).
 func chatPendingQuotaTx(tx *database.Tx, userID string, adding int64) error {
 	limit := quotaLimit("RAVEN_CHAT_PENDING_MB", chatPendingMBDefault)
 	if limit <= 0 {
@@ -45,7 +46,7 @@ func chatPendingQuotaTx(tx *database.Tx, userID string, adding int64) error {
 	var pending int64
 	if err := tx.QueryRow(
 		`SELECT COALESCE(SUM(v.size_bytes), 0) FROM chat_attachments a JOIN chat_attachment_variants v ON v.attachment_id = a.id
-		 WHERE a.uploader_id = ? AND a.message_id IS NULL`, userID,
+		 WHERE a.uploader_id = ? AND a.message_id IS NULL AND a.kind <> 'file'`, userID,
 	).Scan(&pending); err != nil {
 		return err
 	}

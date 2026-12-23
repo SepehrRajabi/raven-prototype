@@ -965,6 +965,9 @@ pub struct AudioSourceState {
     pub runtime: AudioSourceRuntimeState,
     pub channel_strip: LocalChannelStripState,
     pub published_track: Option<PublishedTrackMetadata>,
+    /// The sound of a screen share: listeners hear it only while they watch that share.
+    #[serde(skip)]
+    pub screen_share: bool,
 }
 
 impl AudioSourceState {
@@ -986,6 +989,7 @@ impl AudioSourceState {
             runtime: AudioSourceRuntimeState::default(),
             channel_strip: LocalChannelStripState::default(),
             published_track: None,
+            screen_share: false,
         }
     }
 }

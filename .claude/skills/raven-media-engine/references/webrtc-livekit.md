@@ -58,7 +58,9 @@ Every room connects with `auto_subscribe = false`. Each engine decides per publi
 and calls `set_subscribed`:
 
 - Audio (`desired_remote_audio_subscription`): audio kind, `raven-audio-` prefix, not
-  our own base identity, and receiving enabled.
+  our own base identity, and receiving enabled. A track marked `screenShare` in the
+  publisher's metadata is received only while the viewer receives that person's screen
+  (`follow_watched_shares`, called by the video viewer).
 - Video (`should_receive_video`): video kind with a known source, never from an
   `#audio` identity; our own tracks only when self-preview mode is `Rtc`; otherwise the
   per-participant receive preference. With no preference, cameras are received and

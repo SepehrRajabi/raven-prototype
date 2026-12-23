@@ -1,0 +1,88 @@
+# The web app (apps/desktop/web), served from the updates host under /app/:
+#
+#   Raven_X.Y.Z_web.zip   the contents of web/dist
+#
+# A pushed v* tag that matches the app's version publishes the zip on its GitHub release,
+# creating the release if release.ps1 hasn't yet (infra/release/attach-to-github-release.sh).
+# Running this workflow by hand on the tag with "attach to release" ticked does the same,
+# for a run that failed. Uploading it to the host is by hand (docs/releasing.md, Web app).
+name: Web app
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    paths:
+      - ".github/workflows/web-app.yml"
+      - "apps/desktop/web/**"
+      - "apps/desktop/src/**"
+      - "apps/desktop/package.json"
+      - "apps/desktop/bun.lock"
+  pull_request:
+    paths:
+      - ".github/workflows/web-app.yml"
+      - "apps/desktop/web/**"
+      - "apps/desktop/src/**"
+      - "apps/desktop/package.json"
+      - "apps/desktop/bun.lock"
+  workflow_dispatch:
+    inputs:
+      attach_to_release:
+        description: "Attach the zip to the GitHub release of this tag (run on a v* tag)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-app-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Build
+        working-directory: apps/desktop
+        run: |
+          bun install --frozen-lockfile
+          bun run web:build
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          mkdir -p "$RUNNER_TEMP/web"
+          (cd web/dist && zip -qr "$RUNNER_TEMP/web/Raven_${version}_web.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: ${{ runner.temp }}/web/*.zip
+          if-no-files-found: error
+
+  attach:
+    name: Publish on the GitHub release
+    if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.attach_to_release)
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            apps/desktop/src-tauri/tauri.conf.json
+            docs/release-notes
+            infra/release
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: ${{ runner.temp }}/builds
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: infra/release/attach-to-github-release.sh SHA256SUMS-web "$RUNNER_TEMP/builds"

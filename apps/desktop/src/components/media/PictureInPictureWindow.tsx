@@ -16,6 +16,7 @@ import {
   type VideoMixerState,
   type VideoStreamEndpoint,
 } from "@/lib/video";
+import { useKeepScreenAwake } from "@/lib/useKeepScreenAwake";
 import { sharePausedText } from "./stageState";
 import { useNativeMediaTiles } from "./useNativeMediaTiles";
 import { VideoSurface } from "./VideoSurface";
@@ -119,6 +120,7 @@ export function PictureInPictureWindow({ target }: { target: PipTarget }) {
     : isShare ? `${tile.displayName}’s screen` : tile.isLocal ? `${tile.displayName} (you)` : tile.displayName;
   const paused = isShare && tile?.sharePaused ? sharePausedText(tile) : null;
   const playing = status === "live" && Boolean(tile?.streamUrl);
+  useKeepScreenAwake(playing && isShare);
   const message = status === "reconnecting" ? "Reconnecting…" : status === "live" && !playing ? "Waiting for video…" : null;
 
   return (

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ParticipantSummary } from "./api";
-import { callStateCatchUp, callStatesByUser, callStateSupported, participantCallState } from "./callState";
+import { callStateCatchUp, callStatesByUser, callStateSupported, participantCallState, sceneSetting, sceneSupported } from "./callState";
 
 const person = (userId: string, extra: Partial<ParticipantSummary> = {}): ParticipantSummary => ({
   userId,
@@ -103,5 +103,21 @@ describe("raised hands", () => {
 
   test("asks a rejoining server to raise the hand again", () => {
     expect(callStateCatchUp({ away: false, deafened: false, hand: false }, { away: false, deafened: false, hand: true })).toEqual({ hand: true });
+  });
+});
+
+describe("scenes", () => {
+  const room = { treeId: "t", type: "persistent" };
+  test("a server with scenes always sends the key, null when off", () => {
+    expect(sceneSupported({ scene: null })).toBe(true);
+    expect(sceneSupported({})).toBe(false);
+    expect(sceneSupported(null)).toBe(false);
+  });
+
+  test("only a tree's rooms on a server with scenes offer the setting", () => {
+    expect(sceneSetting({ ...room, scene: "bedroom" })).toBe("bedroom");
+    expect(sceneSetting({ ...room, scene: null })).toBe("");
+    expect(sceneSetting(room)).toBeUndefined();
+    expect(sceneSetting({ treeId: null, type: "temporary", scene: null })).toBeUndefined();
   });
 });

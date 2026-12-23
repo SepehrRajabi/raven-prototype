@@ -28,12 +28,13 @@ use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
 use livekit::webrtc::video_stream::native::NativeVideoStream;
 use livekit::{ConnectionState, DisconnectReason};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::runtime::{Handle, Runtime};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::audio::engine::{close_room_bounded, connect_room_bounded};
+use crate::audio::state::{follow_watched_shares, SharedAudioEngineState};
 use crate::video::capture::{VideoCaptureCounters, VideoFrameSink};
 use crate::video::convert::I420Frame;
 use crate::video::domain::{
@@ -174,6 +175,9 @@ struct ViewerConnection {
 /// that is unknown (a failed send, a reconnect), which forces the next sync to send.
 /// A new connection starts without attributes, which is the same as "".
 struct WatchingSync {
+    app: AppHandle,
+    /// What the audio engine was last told, so it receives the same shares' sound.
+    heard: Mutex<Vec<String>>,
     sent: tokio::sync::Mutex<Option<String>>,
     /// Set by the event loop when `sent` stopped being true (a reconnect) without waiting
     /// for the lock a send in flight holds; the next sync clears it and forces a send.
@@ -181,11 +185,33 @@ struct WatchingSync {
 }
 
 impl WatchingSync {
-    fn new() -> Arc<Self> {
+    fn new(app: AppHandle) -> Arc<Self> {
         Arc::new(Self {
+            app,
+            heard: Mutex::default(),
             sent: tokio::sync::Mutex::new(Some(String::new())),
             invalidated: AtomicBool::new(false),
         })
+    }
+
+    /// Have the audio engine receive the sound of these sharers' screens and no others'.
+    fn tell_audio(self: &Arc<Self>, handle: &Handle, owners: Vec<String>) {
+        {
+            let mut heard = self.heard.lock().unwrap();
+            if *heard == owners {
+                return;
+            }
+            *heard = owners;
+        }
+        let watching = Arc::clone(self);
+        handle.spawn(async move {
+            let audio = watching
+                .app
+                .state::<SharedAudioEngineState>()
+                .inner()
+                .clone();
+            follow_watched_shares(&audio, move || watching.heard.lock().unwrap().clone()).await;
+        });
     }
 }
 
@@ -216,7 +242,9 @@ fn resend_lost_subscriptions(handle: &Handle, room: &Room) {
 /// so the last one always reflects the room as it is then. Best effort: a failure just
 /// leaves others without the avatar until the next event.
 fn sync_watching(handle: &Handle, room: &Arc<Room>, watching: &Arc<WatchingSync>) {
-    let desired = encode_watching(&watched_share_owners(room));
+    let owners = watched_share_owners(room);
+    let desired = encode_watching(&owners);
+    watching.tell_audio(handle, owners);
     if !watching.invalidated.load(Ordering::Acquire) {
         if let Ok(sent) = watching.sent.try_lock() {
             if sent.as_deref() == Some(desired.as_str()) {
@@ -994,7 +1022,7 @@ impl VideoEngine {
         let readers = Arc::new(Mutex::new(HashMap::new()));
         let viewer_connected = Arc::clone(&self.link.viewer_connected);
         viewer_connected.store(true, Ordering::Release);
-        let watching = WatchingSync::new();
+        let watching = WatchingSync::new(app.clone());
         let viewer_event_loop = self.spawn_viewer_event_loop(
             app,
             shared,
@@ -1036,6 +1064,7 @@ impl VideoEngine {
         let handle = self.handle();
         if let Some(viewer) = self.viewer.take() {
             viewer.event_loop.abort();
+            viewer.watching.tell_audio(&handle, Vec::new());
             for (stream_id, reader) in viewer.readers.lock().unwrap().drain() {
                 reader.abort();
                 self.hub.remove_stream(&stream_id);
@@ -1410,6 +1439,7 @@ impl VideoEngine {
                             hub.remove_stream(&stream_id);
                         }
                         clear_viewer_state(&app, &shared_state);
+                        watching.tell_audio(&runtime, Vec::new());
                         if reason != DisconnectReason::ClientInitiated {
                             mark_session_lost(&app, &shared_state, reason);
                         }

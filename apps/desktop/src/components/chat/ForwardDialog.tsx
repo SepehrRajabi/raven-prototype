@@ -10,6 +10,7 @@ import { failureText } from "@/lib/chat/errors";
 import { forwardSections, sourceWouldShow, type ForwardDestination } from "@/lib/chat/forward";
 import type { ChatStore } from "@/lib/chat/store";
 import type { ChatKind, ChatMessage } from "@/lib/chat/types";
+import { copyWarning } from "@/lib/files/warnings";
 import { cn } from "@/lib/utils";
 import { NestGlyph } from "@/shells/ravenv1/atoms";
 import { useChatState } from "@/shells/ravenv1/useChat";
@@ -28,6 +29,7 @@ export function ForwardDialog({
   messageIds,
   messages,
   from,
+  me,
   onClose,
   onForwarded,
 }: {
@@ -38,6 +40,7 @@ export function ForwardDialog({
   messages: Array<ChatMessage | undefined>;
   /** The kind of conversation they are in. */
   from: ChatKind;
+  me: string;
   onClose: () => void;
   onForwarded: (conversationId: string, seq: number | undefined) => void;
 }) {
@@ -53,6 +56,7 @@ export function ForwardDialog({
   const conversations = useMemo(() => Object.values(state?.conversations ?? {}), [state?.conversations]);
   const sections = useMemo(() => forwardSections(conversations, trees, query), [conversations, trees, query]);
   const sourceShows = useMemo(() => sourceWouldShow(messages, from), [messages, from]);
+  const warning = useMemo(() => copyWarning(messages, me), [messages, me]);
   const count = messageIds.length;
 
   const send = () => {
@@ -114,6 +118,7 @@ export function ForwardDialog({
             <Switch checked={hideSource && sourceShows} disabled={!sourceShows} onCheckedChange={setHideSource} />
           </label>
         </div>
+        {warning ? <p className="text-caption text-muted-foreground">{warning}</p> : null}
         {error ? <p className="text-small text-destructive" role="alert">{error}</p> : null}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>

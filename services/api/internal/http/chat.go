@@ -55,6 +55,8 @@ const (
 	chatEditWindow            = 48 * time.Hour
 	chatMaxReactionsPerPerson = 3
 	chatMaxReactionKinds      = 20
+	// chatMaxPins is how many messages a text room can keep pinned.
+	chatMaxPins = 50
 
 	chatHistoryPageDefault = 50
 	chatHistoryPageMax     = 100
@@ -103,6 +105,8 @@ type ChatMember struct {
 // ("Photo") without loading descriptions.
 type ChatAttachmentSummary struct {
 	Kind string `json:"kind"`
+	// Name is a file's name. A picture's is not shown anywhere, so it is not sent.
+	Name string `json:"name,omitempty"`
 }
 
 // ChatReplyRef is the quoted line above a reply.
@@ -124,6 +128,14 @@ type ChatReaction struct {
 	Emoji   string   `json:"emoji"`
 	Count   int      `json:"count"`
 	UserIDs []string `json:"userIds"`
+}
+
+// ChatPin says who pinned a message in a text room and when. ByName is the name they go
+// by in the space.
+type ChatPin struct {
+	ByID   string `json:"byId"`
+	ByName string `json:"byName"`
+	At     string `json:"at"`
 }
 
 type ChatMessage struct {
@@ -148,6 +160,8 @@ type ChatMessage struct {
 	// Origin is set on a copy (saved or forwarded): where it came from, as this viewer
 	// may see it.
 	Origin *ChatOrigin `json:"origin,omitempty"`
+	// Pin is set while the message is pinned in its text room.
+	Pin *ChatPin `json:"pin,omitempty"`
 
 	// origin is the stored copy record; Origin is built from it for each viewer.
 	origin *chatOriginRow
@@ -182,6 +196,10 @@ type ChatConversation struct {
 	// PeerDeleted is set on a direct message whose other person deleted their account.
 	PeerDeleted bool `json:"peerDeleted,omitempty"`
 	CanManage   bool `json:"canManage"`
+	// MembersCanPin is a text room's setting: members who can write there may pin too.
+	MembersCanPin bool `json:"membersCanPin,omitempty"`
+	// CanPin is whether the viewer may pin messages here (text rooms only).
+	CanPin bool `json:"canPin,omitempty"`
 	// Access is the viewer's own access to a text room of a tree.
 	Access         *RoomAccess         `json:"access,omitempty"`
 	MemberCount    int64               `json:"memberCount"`
@@ -239,6 +257,11 @@ func (s *Server) registerChatRoutes(service fiber.Router) {
 	conversation.Post("/attachments", s.chatLimiter("attach", 60, time.Minute), s.chatRoute("create attachment", s.createChatAttachment))
 	conversation.Put("/attachments/:attachmentId/variants/:variant", s.chatLimiter("upload", 120, time.Minute), s.chatRoute("upload attachment", s.uploadChatAttachment))
 	conversation.Get("/attachments/:attachmentId/variants/:variant", s.chatRoute("fetch attachment", s.fetchChatAttachment))
+	conversation.Get("/attachments/:attachmentId/file", s.chatRoute("get file", s.getChatFile))
+	conversation.Post("/attachments/:attachmentId/file/stop", s.chatRoute("stop file", s.stopChatFileUpload))
+	conversation.Put("/attachments/:attachmentId/file/chunks/:chunk", s.chatRoute("upload chunk", s.putChatFileChunk))
+	conversation.Get("/attachments/:attachmentId/file/chunks/:chunk", s.chatRoute("fetch chunk", s.getChatFileChunk))
+	conversation.Get("/attachments/:attachmentId/file/content", s.chatRoute("fetch file", s.getChatFileContent))
 	conversation.Get("", s.chatRoute("get", s.getChatConversation))
 	conversation.Delete("", s.chatRoute("delete conversation", s.deleteChatConversation))
 	conversation.Post("/settings", s.chatLimiter("rename", 30, time.Hour), s.chatRoute("rename", s.updateChatConversation))
@@ -250,8 +273,10 @@ func (s *Server) registerChatRoutes(service fiber.Router) {
 	conversation.Post("/clear", s.chatRoute("clear", s.clearChatConversation))
 	conversation.Get("/messages", s.chatRoute("history", s.listChatMessages))
 	conversation.Get("/changes", s.chatRoute("changes", s.listChatChanges))
+	conversation.Get("/pins", s.chatRoute("pins", s.listChatPins))
 	conversation.Post("/messages", s.chatLimiter("send", 20, 10*time.Second), s.chatRoute("send", s.sendChatMessage))
 	conversation.Post("/messages/:messageId/reactions", s.chatLimiter("react", 60, time.Minute), s.chatRoute("react", s.reactToChatMessage))
+	conversation.Post("/messages/:messageId/pin", s.chatLimiter("pin", 30, time.Minute), s.chatRoute("pin", s.pinChatMessage))
 	conversation.Post("/messages/:messageId/poll/vote", s.chatLimiter("react", 60, time.Minute), s.chatRoute("vote", s.voteInChatPoll))
 	conversation.Post("/messages/:messageId/poll/close", s.chatLimiter("edit", 30, time.Minute), s.chatRoute("close poll", s.closeChatPoll))
 	conversation.Post("/messages/:messageId/poll/settings", s.chatLimiter("edit", 30, time.Minute), s.chatRoute("poll settings", s.setChatPollSettings))

@@ -12,9 +12,14 @@ export interface MessageSelection {
   anchor: string;
 }
 
-/** System lines and deleted messages cannot be chosen. */
-export function canSelect(message: Pick<ChatMessage, "kind" | "deletedAt">): boolean {
-  return message.kind === "text" && !message.deletedAt;
+/** Whether a message can be forwarded or saved: not deleted, and every file in it fully sent. */
+export function canCopy(message: Pick<ChatMessage, "deletedAt" | "attachments">): boolean {
+  return !message.deletedAt && !message.attachments?.some(({ kind, fileState }) => kind === "file" && (fileState === "uploading" || fileState === "stopped"));
+}
+
+/** System lines, deleted messages and files still on their way cannot be chosen. */
+export function canSelect(message: Pick<ChatMessage, "kind" | "deletedAt" | "attachments">): boolean {
+  return message.kind === "text" && canCopy(message);
 }
 
 export function startSelection(id: string): MessageSelection {
