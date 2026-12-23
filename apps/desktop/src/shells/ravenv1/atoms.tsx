@@ -2,10 +2,50 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Avatar } from "@/components/ui/avatar";
 import { Tooltip } from "@/components/ui/tooltip";
 import { accountCaption, type SavedAccount } from "@/lib/accounts";
-import { api } from "@/lib/api";
+import { api, type PersonStatus } from "@/lib/api";
+import { activityLine, statusCaption } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { Info } from "lucide-react";
 import { PRESENCE, type Presence } from "./state";
+
+/**
+ * Someone's shared status, for a place with room: the typed line and what they are using
+ * each get a line. Nothing renders when there is no status.
+ */
+export function StatusText({ status, className }: { status?: PersonStatus | null; className?: string }) {
+  if (!status) return null;
+  const typed = status.text?.trim() ?? "";
+  const activity = activityLine(status);
+  if (!typed && !status.emoji && !activity) return null;
+  return (
+    <div className={cn("min-w-0 space-y-0.5", className)}>
+      {typed || status.emoji ? (
+        <p className="break-words text-body">
+          {status.emoji ? <span className="mr-1.5">{status.emoji}</span> : null}
+          <bdi>{typed}</bdi>
+        </p>
+      ) : null}
+      {activity ? <p className="break-words text-small text-muted-foreground"><bdi>{activity}</bdi></p> : null}
+    </div>
+  );
+}
+
+/**
+ * How someone is right now, on one line: Raven's words (`words`), then the status they
+ * share. Each keeps its own direction and is cut at its own end, so a status in Persian
+ * neither changes the order of what is around it nor loses its beginning. Put nothing after it: a status is their own
+ * text and can be long enough to push that out of view, or be written to look like it.
+ */
+export function PresenceLine({ words, status }: { words?: string | null; status?: PersonStatus | null }) {
+  const shared = statusCaption(status);
+  return (
+    <span className="flex min-w-0">
+      {words ? <span dir="auto" className={cn("shrink-0 truncate", shared ? "max-w-[60%]" : "max-w-full")}>{words}</span> : null}
+      {words && shared ? <span className="shrink-0 whitespace-pre"> · </span> : null}
+      {shared ? <span dir="auto" className="min-w-0 truncate">{shared}</span> : null}
+    </span>
+  );
+}
 
 /** The raised content surface. The window canvas shows around it. */
 export function Island({ className, children, style }: { className?: string; children: ReactNode; style?: CSSProperties }) {

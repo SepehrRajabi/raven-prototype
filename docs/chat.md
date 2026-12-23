@@ -42,12 +42,22 @@ Defaults chosen during the build. Each is one constant or one check to change:
   the owner leaves, the longest-standing member becomes owner; the last person leaving
   deletes the group. A person added to a group sees messages **from when they were added**.
   Leaving or being removed ends access at once.
-- Text nests: every current member of the tree reads the whole history and can write.
+- Text nests: every current member of the tree reads the whole history and can write, unless
+  the tree's owner has set something else ([permissions.md](permissions.md#room-access)).
   Leaving the tree ends access at once. Deleting the tree deletes its text nests.
 - Reactions accept any emoji, up to 3 per person per message and 20 different emoji.
   Adding a fourth replaces your oldest. Anyone who can send can react to a visible text
   message, including their own. Reactions never notify, count as unread or move a
   conversation up the list.
+- Pins (since 2026-11-26) exist only in a space's text rooms. The people who run a room
+  (its owner and moderators with full access to it) pin and unpin messages; an author may
+  also unpin their own message while they can read the room. They can also let the
+  room's members pin ("Members can pin", off by default, set per room); members who can
+  write there may then pin and take off the pins they made. Turning it on or off adds a
+  line to the room naming who did it. A room holds up to 50 pins.
+  Everyone who can read the room sees the same list, newest pin first, with who pinned
+  each message and when. Pins never notify, add a note to the room, count as unread or
+  move a conversation up the list.
 - A new incoming message brings an archived conversation back.
 - Messages are up to 4096 characters. Formatting is `**bold**`, `*italic*`, `~~struck~~`,
   `` `code` `` and fenced code blocks. A fence that names a language (` ```go `) is
@@ -58,7 +68,7 @@ Defaults chosen during the build. Each is one constant or one check to change:
   is how people are tricked.
 
 Not in the desktop client yet: attachments (the server supports stored images).
-Not in this version: mentions, search, forwarding, pinning, end-to-end
+Not in this version: mentions, search, forwarding, end-to-end
 encryption, auto-delete timers, per-nest permissions, and "last seen".
 
 ### Link previews
@@ -164,8 +174,9 @@ Every handler in the chat files follows six rules. Each has a test.
 A message carries two numbers: `seq`, where it was created (the order and the paging key;
 timestamps are never used for order), and `changedSeq`, where it last changed.
 
-A reaction is a message change like an edit: it advances `changedSeq` and emits
-`message.updated`; an unchanged add or remove rolls back its sequence increment.
+A reaction, a pin and an unpin are message changes like an edit: each advances
+`changedSeq` and emits `message.updated`; an unchanged add or remove, a second pin or an
+unpin of a message that is not pinned rolls back its sequence increment.
 
 ### What the client does with them
 
@@ -259,6 +270,7 @@ The SQL runs on PostgreSQL (production) and SQLite (local use and the default te
 | `chat_object_purges` | Durable object keys queued inside the deletion transaction, with retry attempts. |
 | `chat_link_previews` | One card per message: address, title, description, site name, picture key, type and size. Migration `2026111001_chat_link_previews`. `removed_at` marks a card its sender removed; such a row keeps only the address. |
 | `chat_reactions` | Emoji, message, conversation, person and creation time; unique on `(message_id, user_id, emoji)`. Migration `2026103102_chat_reactions` runs on SQLite and PostgreSQL. Delete for everyone and group/tree deletion remove the rows; hiding and clearing retain them. |
+| `chat_pins` | One row per pinned message: message, conversation, who pinned it (`pinned_by`) and when (`pinned_at`, fixed-width UTC). Indexed on `(conversation_id, pinned_at)`. Migration `2026112601_chat_pins` runs on SQLite and PostgreSQL and also adds `chat_conversations.members_can_pin`. Delete for everyone (also when an account is deleted with its messages erased) and group/tree deletion remove the rows; hiding, clearing and deleting a text nest retain them. Pins a person made stay when they leave the space or delete their account. |
 | `chat_message_hides` | "Remove for me": person, message. |
 | `chat_user_settings` | `read_dm`, `read_group`, `read_private_space`, `read_public_space` (the four read-status switches; `share_read_status` is kept in step with `read_dm` for older clients). `chat_members.shared_read_at` is when `shared_read_seq` last moved. |
 | `tree_categories`, `tree_layout_items` | Categories of a tree and the category and position of each voice and text nest. An overlay: the `nests` table is unchanged. |
@@ -274,6 +286,22 @@ Every viewer receives the same user ids. History, changes, send/edit responses a
 message events carry reactions; deleted messages, previews and reply quotes do not.
 `properties.chat.reactions` advertises `{maxPerPerson: 3, maxKinds: 20}`; clients show
 reactions only when this capability is present.
+
+`ChatMessage.pin` is `{byId, byName, at}` while a message is pinned. `byName` is the name
+the pinner goes by in the space, worked out like a sender's name. Every reader receives the
+same pin. History, changes, single-message responses and message events carry it, loaded
+in one query per page; deleted messages, previews and reply quotes do not.
+`GET …/pins` lists a room's pinned messages that the reader may see, under the same floor
+and "remove for me" rules as history, so someone who removed a pinned message for
+themselves or cleared the room no longer finds it in their list while others still do.
+`properties.chat.pins` advertises `{max: 50}`; clients show pins only when this capability
+is present.
+
+`chat_conversations.members_can_pin` (added by the same migration, off by default) is a
+text room's "Members can pin" setting. A text room's summary carries `membersCanPin` and
+`canPin`, whether the reader may pin there: `canManage`, or `membersCanPin` with `canSend`.
+Changing it writes a `pinning_changed` system line (`{event, membersCanPin}`), which is
+also how other members' apps learn to fetch the room's summary again.
 
 ### Attachment routes and wire shape
 
@@ -344,7 +372,7 @@ Chat events arrive on `GET /v1/nest-events` as SSE event `chat` with a JSON body
 | `type` | Meaning | Sent to |
 |---|---|---|
 | `message.created` | A new message. | Everyone who may see it. |
-| `message.updated` | An edit, reaction or delete for everyone. | Everyone who may see it. |
+| `message.updated` | An edit, reaction, pin, unpin or delete for everyone. | Everyone who may see it. |
 | `conversation.bump` | The conversation changed at `seq`, without the content. | People who may not see that message. |
 | `message.hidden` | You removed a message for yourself. | Your own devices. |
 | `conversation.read` | A read position moved. | Your own devices (with the new unread count). Others get it only for the shared position, with `readAt`: the direct-message peer, or the other group or tree members, whose own switch for that kind of conversation is on. |
@@ -376,7 +404,7 @@ they include a reply or attachments. The composer has a searchable emoji picker 
 recents and a skin tone preference, plus `:shortcode` suggestions and completion. The
 picker offers emoji through Unicode 15.0, matching the bundled font.
 
-- `apps/desktop/src/lib/eventStream.ts`: one shared stream for the shell and chat.
+- `apps/desktop/src/lib/eventStream.ts`: one shared stream for the shell and chat, open while someone is signed in and opened again after each sign-in.
 - `apps/desktop/src/lib/chat/`: a store with no framework in it, read through
   `useSyncExternalStore`, built from pure functions (`reducer.ts` for state, `outbox.ts`
   for sending, `format.ts` for text, `layout.ts` for arranging). A new message re-renders
@@ -514,11 +542,32 @@ space limit; it is skipped there.
 - A message is at most 4096 characters and 16 KB. Invalid UTF-8, NUL and control
   characters are refused. ZWNJ and other joiners are kept. The same applies to a poll's
   question, answers and feedback.
-- A saved or forwarded quiz keeps its correct answers and feedback, but its asker stays
-  the original's sender, not the person who copied it. The copier sees the answers in
-  the copy only once they answer it there, or if they asked the original. Only the
-  original asker can end a copied quiz, so a copy in a conversation they are not in
-  stays open.
+- A saved or forwarded poll shows the original poll's results as they change. It is
+  voted on and ended only where it was asked (`409` on the copy); a copy of a copy shows
+  the same poll. Each vote in the original updates every copy: the copy takes its own
+  conversation's next sequence number and a `message.updated` event, so a vote costs one
+  small write per copy. The copy never names voters, even when the original does.
+  Someone who cannot read the original sees no counts until 5 people have voted
+  (`poll.mirror.hidden`), since in a smaller poll the counts alone can tell how each
+  person voted. Someone who can read it sees results in the copy only after voting there,
+  as in the original. When the original poll is removed, the copy keeps its question and
+  answers and says so (`poll.mirror.gone`). Copies made before 0.1.13 stay polls of
+  their own, with their own votes.
+- Whoever asks a poll chooses, under Privacy in "New poll", what leaves the conversation
+  (`forwardable`, `copyResults`, `copyVoters` in the poll; all allowed when left out, and
+  offered by servers that announce `copySettings` in `properties.chat.polls`). A poll
+  that can't be forwarded is refused with `403`, also when forwarded from a saved copy;
+  saving it to Saved messages still works. Without results, copies show only whether the
+  poll is open (`poll.mirror.status`), and how many have voted unless that is off too
+  (`poll.mirror.votersHidden`). The choices apply to every copy, saved ones included.
+  The asker can change them at any time from the poll's menu ("Poll privacy…",
+  `POST …/poll/settings` with any of the three fields), only where the poll was asked;
+  copies already made follow at once, through the same update as a vote. Turning
+  forwarding off keeps forwards already sent, but nobody can forward the poll further.
+  Anonymity can't be changed after sending: people voted believing it.
+- A saved or forwarded quiz keeps its asker: the original's sender, not the person who
+  copied it. Its correct answers and feedback show in the copy only to people who
+  answered the original or asked it, or once it ended.
 - `mentionCount` in the conversation list looks at the latest 1000 sequence numbers of
   a conversation only, so a busy conversation nobody opens costs every list a bounded
   scan. A mention further back than that is not counted (the unread count still is,

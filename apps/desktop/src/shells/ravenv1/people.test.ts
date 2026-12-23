@@ -57,6 +57,62 @@ describe("derivePeople", () => {
   });
 });
 
+describe("derivePeople statuses", () => {
+  test("come from the friends list, or from a space that sends them", () => {
+    const home = {
+      user: me,
+      friends: [{ ...friend, status: { text: "Mixing tonight", emoji: "🎧" } }],
+      activeNests: [],
+      pendingKnocks: [],
+      incomingFriendRequests: [],
+      outgoingFriendRequests: [],
+    } as unknown as HomeState;
+    const member = (userId: string, status?: object) =>
+      ({ treeId: "t", userId, username: userId, displayName: userId, role: "member", state: "joined", presenceState: "available", reachability: "around", status }) as never;
+    const tree = { tree: { id: "t" }, members: [member("fay", { text: "Mixing tonight", emoji: "🎧" }), member("gus", { activityKind: "playing", activityName: "Chess" }), member("hal")] } as never;
+    const byId = Object.fromEntries(derivePeople(home, { t: tree }).map((person) => [person.id, person]));
+    expect(byId.fay.status).toEqual({ text: "Mixing tonight", emoji: "🎧" });
+    expect(byId.gus.status).toEqual({ activityKind: "playing", activityName: "Chess" });
+    expect(byId.hal.status).toBeUndefined();
+  });
+
+  test("a friend who went offline shows nothing, whatever a space still says", () => {
+    const left = { ...friend, presenceState: "offline", status: undefined };
+    const details = {
+      t: {
+        tree: { id: "t" },
+        members: [{ treeId: "t", userId: friend.userId, username: "fay", displayName: "fay", role: "member", state: "joined", presenceState: "available", reachability: "around", status: { text: "Mixing tonight" } }],
+      },
+    } as never;
+    const home = { user: { id: "me" }, friends: [left], activeNests: [], temporaryNests: [], pendingKnocks: [], pendingInvites: [], pendingRequests: [], incomingFriendRequests: [], outgoingFriendRequests: [], trees: [] } as never;
+    const person = derivePeople(home, details).find((item) => item.id === friend.userId);
+    expect(person?.presence).toBe("offline");
+    expect(person?.status).toBeUndefined();
+  });
+});
+
+describe("derivePeople and someone the server says is offline", () => {
+  const member = (userId: string, presenceState: string) => ({ treeId: "t", userId, username: userId, displayName: userId, role: "member", state: "joined", presenceState, reachability: "unavailable" });
+  const base = { user: me, friends: [], activeNests: [], pendingKnocks: [], incomingFriendRequests: [], outgoingFriendRequests: [] };
+  const people = (home: object, members: object[]) =>
+    Object.fromEntries(derivePeople({ ...base, ...home } as unknown as HomeState, { t: { tree: { id: "t" }, members } as never }).map((person) => [person.id, person]));
+
+  test("they are not called open to talk for being in a nest: they may be Invisible", () => {
+    const { hal, zoe } = people({ activeNests: [{ id: "standup", currentParticipants: [{ userId: "hal", username: "hal" }, { userId: "zoe", username: "zoe" }] }] }, [member("hal", "offline")]);
+    expect(hal.presence).toBe("offline");
+    expect(hal.activeNestIds).toEqual(["standup"]);
+    // Nothing else is known about Zoe, so being in the nest is all there is to go by.
+    expect(zoe.presence).toBe("open");
+  });
+
+  test("nor for knocking", () => {
+    const knock = (fromUserId: string) => ({ id: fromUserId, fromUserId, fromUsername: fromUserId });
+    const { hal, zoe } = people({ pendingKnocks: [knock("hal"), knock("zoe")] }, [member("hal", "offline")]);
+    expect(hal.presence).toBe("offline");
+    expect(zoe.presence).toBe("open");
+  });
+});
+
 describe("personNestAction", () => {
   const nest = (id: string, lifecycleState: Nest["lifecycleState"] = "active") => ({ id, name: id, lifecycleState }) as Nest;
   const nests = new Map([["standup", nest("standup")], ["quiet", nest("quiet", "empty")]]);

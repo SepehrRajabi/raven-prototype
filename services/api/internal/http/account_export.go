@@ -11,8 +11,11 @@ import (
 	"log"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
+
+	"raven/services/api/internal/database"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -56,9 +59,10 @@ func (s *Server) writeAccountExport(ctx context.Context, w io.Writer, user User,
 
 	readme := fmt.Sprintf(`Your Raven data from %s, downloaded %s.
 
-account.json        Your profile and settings.
+account.json        Your profile, settings and current status.
 friends.json        Your friends and open friend requests.
-trees.json          The %s you belong to and your role in each.
+trees.json          The %s you belong to and your role in each, and whether its members see your status.
+room-access.json    Rooms where the owner set how much you may do, and until when.
 calls.json          When you joined and left calls. Calls are never recorded.
 conversations/      Every conversation you can read, as .txt and .json.
 files/              The files you sent.
@@ -78,9 +82,14 @@ This copy contains other people's messages. Keep it private.
 	if err != nil {
 		return err
 	}
+	status, err := s.ownStatus(user.ID)
+	if err != nil {
+		return err
+	}
 	if err := addJSON("account.json", fiber.Map{
 		"id": user.ID, "username": user.Username, "displayName": user.DisplayName, "role": user.Role,
 		"createdAt": user.CreatedAt, "preferences": user.Preferences, "chatSettings": chatSettings,
+		"status": status,
 	}); err != nil {
 		return err
 	}
@@ -95,7 +104,7 @@ This copy contains other people's messages. Keep it private.
 	}
 	// Presence is other people's business at the moment they were read, not part of a copy.
 	for i := range friends {
-		friends[i].PresenceState, friends[i].Reachability, friends[i].ActiveNestID = "", "", nil
+		friends[i].PresenceState, friends[i].Reachability, friends[i].ActiveNestID, friends[i].Status = "", "", nil, nil
 	}
 	if err := addJSON("friends.json", fiber.Map{"friends": friends, "incomingFriendRequests": incoming, "outgoingFriendRequests": outgoing}); err != nil {
 		return err
@@ -108,7 +117,14 @@ This copy contains other people's messages. Keep it private.
 	if err := addJSON("trees.json", fiber.Map{"trees": trees}); err != nil {
 		return err
 	}
-	calls, err := s.exportCalls(user.ID)
+	roomAccess, hiddenRooms, err := s.exportRoomAccess(user.ID, trees)
+	if err != nil {
+		return err
+	}
+	if err := addJSON("room-access.json", fiber.Map{"rooms": roomAccess}); err != nil {
+		return err
+	}
+	calls, err := s.exportCalls(user.ID, hiddenRooms)
 	if err != nil {
 		return err
 	}
@@ -192,11 +208,15 @@ type exportTree struct {
 	Name     string  `json:"name"`
 	Role     string  `json:"role"`
 	JoinedAt *string `json:"joinedAt"`
+	// ShareStatus says whether its members see your status line, and ShareActivity
+	// whether they see what you are using.
+	ShareStatus   bool `json:"shareStatus"`
+	ShareActivity bool `json:"shareActivity"`
 }
 
 func (s *Server) exportTrees(userID string) ([]exportTree, error) {
 	rows, err := s.db.Query(
-		`SELECT t.id, t.name, tm.role, tm.joined_at FROM tree_members tm JOIN trees t ON t.id = tm.tree_id
+		`SELECT t.id, t.name, tm.role, tm.joined_at, tm.share_status, tm.share_activity FROM tree_members tm JOIN trees t ON t.id = tm.tree_id
 		 WHERE tm.user_id = ? AND tm.state = 'joined' ORDER BY t.name, t.id`, userID)
 	if err != nil {
 		return nil, err
@@ -206,7 +226,7 @@ func (s *Server) exportTrees(userID string) ([]exportTree, error) {
 	for rows.Next() {
 		var tree exportTree
 		var joinedAt sql.NullString
-		if err := rows.Scan(&tree.ID, &tree.Name, &tree.Role, &joinedAt); err != nil {
+		if err := rows.Scan(&tree.ID, &tree.Name, &tree.Role, &joinedAt, &tree.ShareStatus, &tree.ShareActivity); err != nil {
 			return nil, err
 		}
 		tree.JoinedAt = nullStringPtr(joinedAt)
@@ -215,6 +235,76 @@ func (s *Server) exportTrees(userID string) ([]exportTree, error) {
 	return trees, rows.Err()
 }
 
+// exportRoom is what the owner set for this person in one room they can see.
+type exportRoom struct {
+	Tree  string `json:"tree"`
+	Room  string `json:"room"`
+	Kind  string `json:"kind"`
+	Level string `json:"level"`
+	// SetFor is "person" for them alone, and "everyone" for every member.
+	SetFor string  `json:"setFor"`
+	EndsAt *string `json:"endsAt"`
+}
+
+// exportRoomAccess lists the rooms in which a rule decides what this person may do. Rooms
+// hidden from them are not listed; it also returns those, for leaving their names out
+// elsewhere.
+func (s *Server) exportRoomAccess(userID string, trees []exportTree) ([]exportRoom, map[roomKey]struct{}, error) {
+	rooms, hidden := []exportRoom{}, map[roomKey]struct{}{}
+	for _, tree := range trees {
+		model, err := loadAccessModel(s.db, tree.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		model = model.at(database.Now())
+		names, err := s.roomNames(tree.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, room := range model.Rooms {
+			access := model.accessFor(userID, room)
+			if access.Level == roomLevelNone.String() {
+				hidden[room] = struct{}{}
+				continue
+			}
+			if access.Source != "" {
+				rooms = append(rooms, exportRoom{Tree: tree.Name, Room: names[room], Kind: room.Kind, Level: access.Level, SetFor: access.Source, EndsAt: access.ExpiresAt})
+			}
+		}
+	}
+	sort.SliceStable(rooms, func(a, b int) bool {
+		if rooms[a].Tree != rooms[b].Tree {
+			return rooms[a].Tree < rooms[b].Tree
+		}
+		return rooms[a].Room < rooms[b].Room
+	})
+	return rooms, hidden, nil
+}
+
+func (s *Server) roomNames(treeID string) (map[roomKey]string, error) {
+	rows, err := s.db.Query(
+		`SELECT 'voice', id, name FROM nests WHERE tree_id = ? AND status = 'active'
+		 UNION ALL
+		 SELECT 'text', id, name FROM chat_conversations WHERE tree_id = ? AND kind = 'nest' AND status = 'active'`, treeID, treeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names := map[roomKey]string{}
+	for rows.Next() {
+		var room roomKey
+		var name string
+		if err := rows.Scan(&room.Kind, &room.ID, &name); err != nil {
+			return nil, err
+		}
+		names[room] = name
+	}
+	return names, rows.Err()
+}
+
+// exportHiddenRoom stands in for the name of a room that is hidden from the person now.
+const exportHiddenRoom = "(a room you can’t see now)"
+
 type exportCall struct {
 	Nest     string  `json:"nest"`
 	Tree     string  `json:"tree,omitempty"`
@@ -222,9 +312,9 @@ type exportCall struct {
 	LeftAt   *string `json:"leftAt"`
 }
 
-func (s *Server) exportCalls(userID string) ([]exportCall, error) {
+func (s *Server) exportCalls(userID string, hidden map[roomKey]struct{}) ([]exportCall, error) {
 	rows, err := s.db.Query(
-		`SELECT n.name, COALESCE(t.name, ''), sp.joined_at, sp.left_at
+		`SELECT n.id, n.name, COALESCE(t.name, ''), sp.joined_at, sp.left_at
 		 FROM session_participants sp JOIN nests n ON n.id = sp.nest_id LEFT JOIN trees t ON t.id = n.tree_id
 		 WHERE sp.user_id = ? ORDER BY sp.joined_at, sp.id`, userID)
 	if err != nil {
@@ -234,9 +324,13 @@ func (s *Server) exportCalls(userID string) ([]exportCall, error) {
 	calls := []exportCall{}
 	for rows.Next() {
 		var call exportCall
+		var nestID string
 		var leftAt sql.NullString
-		if err := rows.Scan(&call.Nest, &call.Tree, &call.JoinedAt, &leftAt); err != nil {
+		if err := rows.Scan(&nestID, &call.Nest, &call.Tree, &call.JoinedAt, &leftAt); err != nil {
 			return nil, err
+		}
+		if _, ok := hidden[roomKey{layoutKindVoice, nestID}]; ok {
+			call.Nest = exportHiddenRoom
 		}
 		call.LeftAt = nullStringPtr(leftAt)
 		calls = append(calls, call)
@@ -346,6 +440,7 @@ func exportSystemText(m ChatMessage) string {
 		Type  string     `json:"type"`
 		Text  string     `json:"text"`
 		Name  string     `json:"name"`
+		On    bool       `json:"membersCanPin"`
 		User  *ChatUser  `json:"user"`
 		Users []ChatUser `json:"users"`
 	}
@@ -376,6 +471,11 @@ func exportSystemText(m ChatMessage) string {
 		return m.SenderName + " renamed this conversation to " + payload.Name
 	case "topic_changed":
 		return m.SenderName + " changed the topic"
+	case "pinning_changed":
+		if payload.On {
+			return m.SenderName + " let members pin messages"
+		}
+		return m.SenderName + " stopped members pinning messages"
 	}
 	return m.SenderName + ": " + payload.Event
 }

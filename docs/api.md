@@ -161,6 +161,8 @@ GET    /v1/admin/settings/capabilities
 POST   /v1/admin/settings/capabilities
 GET    /v1/admin/settings/accounts
 POST   /v1/admin/settings/accounts
+GET    /v1/admin/settings/server
+POST   /v1/admin/settings/server
 POST   /v1/admin/server/avatar
 
 GET    /v1/admin/users?q=&status=
@@ -193,6 +195,8 @@ DELETE /v1/admin/spaces/:id/rooms/:roomId
 Creating a user takes `{ "username", "displayName", "role" }` and answers with the
 account and a `temporaryPassword`, shown this once; the account must replace it at first
 sign-in. Passing a `password` of at least 10 characters skips the temporary one.
+
+The server's display name is `{ "name", "defaultName" }`. `POST` takes `{ "name" }`: spaces are collapsed, up to 64 characters, no control characters, and an empty name goes back to `defaultName` (`RAVEN_SERVER_NAME`, or "Raven"). `GET /v1/server/properties` returns the name in effect as `name`.
 
 A capability is set per account with
 `{ "capabilities": [{ "capability": "spaces.create", "mode": "inherit" | "allow" | "deny", "limit": 3 }] }`.
@@ -274,6 +278,10 @@ Heartbeat body (both fields optional):
 }
 ```
 
+A heartbeat keeps the caller's presence fresh and leaves the state they chose alone. It changes the state only to bring someone back online (`available`, `around`) or, with `"nestHeartbeat": false`, out of a Nest the app is no longer in, and only if the stored presence has not changed since the heartbeat read it. A choice made at the same moment, such as Invisible, is never overwritten.
+
+Only the caller is told that they are Invisible. Everyone else gets `"presenceState": "offline"`, `"reachability": "unavailable"` and no `activeNestId` for them, in `friends[]` and in a space's members alike, exactly as for someone who is offline; owners and moderators see no more. A Nest still lists everyone who is in it, so joining one while Invisible shows them there.
+
 A client that is in a Nest sends its `nestId`. The response then includes `nestActive`; `false` means the server timed the client out of the Nest (45 seconds without a heartbeat) and it should rejoin (`/join`, `/session/join`, `/presence/join`) to be listed again.
 
 `/presence/goodbye` marks the caller offline immediately when its app closes. The status the user chose is kept for their next session. Signing out does the same.
@@ -299,6 +307,46 @@ A client that is in a Nest sends its `nestId`. The response then includes `nestA
 ```
 
 `actorId` and `actorName` are present only on updates addressed to specific users (`nest.entering`, `nest.entering.cancelled`, delivered to the people inside that Nest); they are never broadcast. The stream sends a comment line every 15 seconds while idle, and sets `X-Accel-Buffering: no`; reverse proxies must not buffer it (see `infra/homelab/nginx/mimir.conf`). A background task on the server expires stale Nest activity and broadcasts `presence.changed` when a user goes offline by missing heartbeats.
+
+## Statuses
+
+```http
+POST   /v1/status
+DELETE /v1/status
+POST   /v1/status/activity
+DELETE /v1/status/activity
+POST   /v1/trees/:id/share-status
+```
+
+A status is a line a person chooses to share: up to 80 characters on one line, and one emoji, either of which may be empty. Marks that override or embed a text direction are dropped from the line and from an activity's name, so neither can rearrange what stands beside it. `POST /v1/status` sets both together, with an optional `clearsAt` (RFC 3339, in the coming year) after which the line is gone. An empty `text` and `emoji` clear it, as `DELETE /v1/status` does.
+
+```json
+{ "text": "Mixing tonight", "emoji": "🎧", "clearsAt": "2026-11-28T23:59:59Z" }
+```
+
+The activity is what the desktop app shows the person as using: `kind` is `playing`, `listening`, `watching` or `using`, and `name` is up to 64 characters. The app works it out on the device, from apps the person added that are open (on Linux, only apps with an entry in the app menu), and sends only that kind and name, and only while they have sharing on and are not Invisible. Setting or clearing the activity leaves the line as it is.
+
+An activity belongs to the sign-in that reported it. The app sends it again every minute with `"repeat": true`, and the server drops one it has not heard of for 150 seconds, whichever other devices are online, so a computer that sleeps or crashes leaves nothing behind. `/presence/goodbye`, signing out and revoking the sign-in clear it at once; the line stays. `DELETE /v1/status/activity` clears only what the calling device reported. With several devices the latest change is shown: a repeat is taken when nothing is shown, and never replaces what another device shows.
+
+The four `/v1/status` routes answer `{ "status": … }` with the caller's own status. `GET /v1/home` carries it as `status`, with `clearsAt`; a server without statuses sends no `status`, and the desktop app then offers no status to set and says so in Settings › Status.
+
+Setting a line, setting an activity and changing a space's choice are each limited to 60 a minute per person, answering `429` "You’re changing your status too quickly. Try again in a moment." Clearing is not limited.
+
+Others see a status as `status` on `friends[]` in `/v1/home` and `/v1/friends`, and on `members[]` in `GET /v1/trees/:id` (`text`, `emoji`, `activityKind`, `activityName`, each left out when empty, without `clearsAt`). It is sent only:
+
+- while the person is online and not Invisible;
+- to their friends, who see the line and the activity;
+- and to people who share a space with them where they turned it on, who see only what was turned on there.
+
+`POST /v1/trees/:id/share-status` sets what the members of one space the caller belongs to see: `shareStatus` for the line, `shareActivity` for the activity. Either may be left out, and then stays as it is; a body with neither gets `400`, and anyone not in the space gets `404`. It answers with both choices now in place:
+
+```json
+{ "shareStatus": true, "shareActivity": false }
+```
+
+Both start off in every space, and leaving a space turns both off. `GET /v1/trees/:id` tells the caller their own choices as `viewer.shareStatus` and `viewer.shareActivity`. Space owners and moderators see no more than other members.
+
+The server keeps only the current status, with no history. It is stored as plain text, so whoever runs the server can read it in the database. Maintenance empties a line once its time has passed. Every change sends `presence.changed`, which says nothing about whose status changed or what it says; a request that changes nothing sends no update. Account deletion removes the status, and the account export includes it (`account.json`) and each space's choices (`trees.json`).
 
 ## Call state
 
@@ -472,6 +520,12 @@ conversation is described as the caller sees it:
   be the caller's friends.
 - `POST …/settings` with `name` and/or `topic` renames a group (its owner) or a text Nest
   (Tree owner or moderator).
+- `POST …/settings` with `{ "membersCanPin": true }` (or `false`) lets the members of a
+  text Nest pin messages, or stops them. It takes the same right as renaming (`canManage`),
+  must be sent on its own (`400` with `name` or `topic`), and answers `400` for any other
+  kind of conversation. A change writes a `pinning_changed` system message
+  (`{event, membersCanPin}`); sending the current value changes nothing. A text Nest's
+  summary carries `membersCanPin` and `canPin`.
 - `POST …/members` with `{ "userIds": ["…"] }` adds the caller's friends to a group.
 - `DELETE …/members/:userId` removes someone (owner) or, with the caller's own id, leaves.
 - `DELETE /v1/chat/conversations/:id` deletes a group (owner) or a text Nest (Tree owner or
@@ -500,6 +554,8 @@ GET    /v1/chat/conversations/:id/messages?around=<seq>
 GET    /v1/chat/conversations/:id/changes?after=<seq>
 POST   /v1/chat/conversations/:id/messages
 POST   /v1/chat/conversations/:id/messages/:messageId/reactions
+POST   /v1/chat/conversations/:id/messages/:messageId/pin
+GET    /v1/chat/conversations/:id/pins
 POST   /v1/chat/conversations/:id/messages/:messageId/edit
 DELETE /v1/chat/conversations/:id/messages/:messageId?for=me|everyone
 DELETE /v1/chat/conversations/:id/messages/:messageId/link-preview
@@ -563,7 +619,7 @@ Without a cursor the newest page is returned. `limit` defaults to 50 and is at m
 `after=0` reads from the beginning. `asOfSeq` is how current the answer is guaranteed to
 be: it is read before the messages, so it can only understate.
 
-`changes?after=<seq>` returns every message that was created, edited, reacted to or deleted after that
+`changes?after=<seq>` returns every message that was created, edited, reacted to, pinned, unpinned or deleted after that
 sequence number, oldest change first, in the same envelope with `reset` in place of the
 paging flags. `reset: true` means more than 200 messages changed: reload the newest page
 instead.
@@ -578,6 +634,29 @@ instead.
   `changedSeq`, without unread, activity or notification changes. Deleted messages,
   previews and reply quotes omit reactions. `properties.chat.reactions` advertises
   `{maxPerPerson: 3, maxKinds: 20}`.
+- `POST …/pin` with `{ "pinned": true }` pins a message in a space's text room;
+  `"pinned": false` unpins it. Answers `{ "message": ChatMessage }`. A pinned message
+  carries `pin: {byId, byName, at}`: who pinned it, the name they go by in the space
+  (worked out as for a message's sender), and when, as a fixed-width UTC timestamp
+  (`2026-11-26T10:53:40.123456789Z`). Pinning needs the
+  right to run the room (`canManage`: full access to it and the moderator or owner role),
+  or, when the room lets members pin (`membersCanPin`), being able to write there
+  (`canPin` in the summary). Unpinning is allowed for those who run the room, for the
+  message's author while they can read the room, and for whoever made the pin while they
+  can write there. Only visible, undeleted text messages can be pinned (`409` otherwise); someone
+  else's message gives `403`; a missing, hidden or out-of-range message `404`; any
+  conversation that is not a space's text room `400` ("Messages can be pinned only in a
+  space’s rooms."). A room holds up to 50 pins; another gives `422`. Pinning a pinned
+  message or unpinning one that is not pinned changes nothing and answers with the
+  message. A change advances `changedSeq` and emits `message.updated`, without unread,
+  activity or notification changes and without a system message. History, changes,
+  single-message responses and message events carry `pin`; deleted messages, previews
+  and reply quotes do not. `properties.chat.pins` advertises `{max: 50}`.
+- `GET …/pins` answers `{ "pins": [ChatMessage, …] }`: the room's pinned messages that the
+  caller may read, newest pin first, each as complete as in a history page. Messages
+  before the caller's history floor or removed for themselves are left out. Someone
+  without access to the room gets the same `404` as for its history; any other kind of
+  conversation answers `{ "pins": [] }`.
 - `POST …/edit` with `{ "body": "…" }`: the sender, within 48 hours.
 - Link previews, when the server announces `properties.chat.linkPreviews` (`{version: 1}`;
   only with `RAVEN_LINK_PREVIEWS=on`). After a text message without attachments is sent,
@@ -596,7 +675,7 @@ instead.
 - `POST …/typing` has no body and stores nothing.
 
 Rate limits are per account and answer `429` with `Retry-After`: send and typing 20 per 10
-seconds, edit 30 per minute, react 60 per minute, delete 60 per minute.
+seconds, edit 30 per minute, react 60 per minute, pin 30 per minute, delete 60 per minute.
 
 ### Chat events
 
@@ -647,6 +726,62 @@ arrangement in one transaction with `{ "categories": ["<id>", …], "items": [{ 
 keep their place at the end). `POST …/categories` and `POST …/text-nests` take
 `{ "name": "…" }`; a text Nest may also name a `categoryId`. A text Nest is a chat
 conversation of kind `nest`, used through the routes above.
+
+`labels` in the layout lists the Tree's labels, and each item carries `labelIds` and
+`access`. A Nest the caller has no access to is not listed. Only the owner sees labels that
+are not `visible`.
+
+### Room access and labels
+
+The owner's rules about who may use which Nest. [permissions.md](permissions.md#room-access)
+explains what they mean.
+
+```http
+GET    /v1/trees/:id/access
+POST   /v1/trees/:id/access
+GET    /v1/trees/:id/access/members/:userId
+POST   /v1/trees/:id/labels
+POST   /v1/trees/:id/labels/:labelId
+DELETE /v1/trees/:id/labels/:labelId
+POST   /v1/trees/:id/room-labels
+```
+
+All are for the owner, except that anyone may ask for their own `…/access/members/:userId`.
+Changes are limited to 60 a minute per account.
+
+`POST …/access` sets the rule for every person and every target, or changes nothing:
+
+```json
+{
+  "userIds": ["…"],
+  "everyone": false,
+  "targets": [
+    { "scope": "all", "kind": "text" },
+    { "scope": "label", "targetId": "…" },
+    { "scope": "room", "kind": "voice", "targetId": "…" }
+  ],
+  "level": "view",
+  "ttlSeconds": 86400
+}
+```
+
+`level` is `none`, `view`, `full`, or `clear` to remove the rules. `expiresAt` (RFC 3339) can
+take the place of `ttlSeconds`; with neither the rule has no end. The answer, like that of
+`GET …/access` and `POST …/room-labels`, is `{ labels, rules, roomLabels }`.
+
+`POST …/room-labels` takes `{ rooms: [{ kind, id }], add: [labelId], remove: [labelId] }`.
+A label is `{ name, visible }`; a name already used in the Tree answers `409`.
+
+Nests and text conversations made for one caller carry their own `access`:
+
+```json
+{ "level": "view", "expiresAt": "2026-12-01T12:00:00Z", "source": "person", "limited": true }
+```
+
+`source` is `person` or `everyone` when a rule decided. `limited` means ordinary members have
+less than full access. A participant in a call has `listenOnly` while they may not send
+anything. The people whose access changed, and the owner, receive `tree.access_changed` on
+the event stream.
 
 ### Metrics
 

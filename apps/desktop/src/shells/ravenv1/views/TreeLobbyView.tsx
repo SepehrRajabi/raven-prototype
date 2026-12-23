@@ -5,10 +5,11 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { api, type TreeDetails, type TreeMember, type TreeSearchResult } from "@/lib/api";
 import type { ChatStore } from "@/lib/chat/store";
+import { RoomMeta } from "@/components/RoomLabels";
 import { treeCan } from "@/lib/permissions";
 import { RoomDialog } from "./RoomDoor";
 import { cn } from "@/lib/utils";
-import { AvatarStack, EmptyState, GroupedList, LiveDot, NestGlyph, PersonAvatar, SectionLabel } from "../atoms";
+import { AvatarStack, EmptyState, GroupedList, LiveDot, NestGlyph, PersonAvatar, PresenceLine, SectionLabel } from "../atoms";
 import { displayNameFor, lifecycleLabel, PRESENCE, presenceFromApi, type RavenShellData, type RavenView } from "../state";
 import type { RavenMediaAdapterState } from "../useRavenMediaAdapter";
 import { useTreeChatSummaries } from "../useChat";
@@ -25,6 +26,7 @@ import { pinnedEvents, upcomingEvents } from "@/lib/events";
 import { useNow } from "../useNow";
 import { TreeNestsSection } from "./TreeNestsSection";
 import { usePendingActions } from "../usePendingActions";
+import { hasStatus } from "@/lib/status";
 
 /** A tree's lobby answers: what is alive in this group right now? */
 export function TreeLobbyView({
@@ -198,7 +200,7 @@ export function TreeLobbyView({
               {summaryNest && summary.kind === "here" ? (
                 <Button size="sm" variant="secondary" onClick={() => onNavigate(nestView(summaryNest))}>Return</Button>
               ) : summaryNest && summary.kind === "live" ? (
-                <Button size="sm" disabled={!canJoin} onClick={() => onNavigate(nestView(summaryNest))}>Join {summaryNest.name}…</Button>
+                <Button size="sm" disabled={!canJoin} aria-label={`Join ${summaryNest.name}…`} onClick={() => onNavigate(nestView(summaryNest))}>Join…</Button>
               ) : null}
             </div>
             {tree.description ? <p className="max-w-prose text-small text-muted-foreground">{tree.description}</p> : null}
@@ -229,7 +231,7 @@ export function TreeLobbyView({
             {liveNests.length && !chat ? (
               <section>
                 <SectionLabel className="mb-1">Live now</SectionLabel>
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {liveNests.map((nest) => (
                     <LiveNestCard
                       key={nest.id}
@@ -272,7 +274,10 @@ export function TreeLobbyView({
                         className="group flex h-11 w-full items-center gap-3 px-3.5 text-left transition-colors hover:bg-secondary"
                       >
                         <NestGlyph kind="voice" className="text-subtle" />
-                        <span className="min-w-0 flex-1 truncate text-body">{nest.name}</span>
+                        <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
+                          <span className="min-w-0 truncate text-body">{nest.name}</span>
+                          <RoomMeta access={nest.access} kind="voice" labels={[]} className="shrink-0" />
+                        </span>
                         {state !== "Empty" && state !== "Created" ? <span className="shrink-0 text-caption text-muted-foreground">{state}</span> : null}
                       </button>
                     );
@@ -330,7 +335,7 @@ export function TreeLobbyView({
         open={createNestOpen}
         onOpenChange={setCreateNestOpen}
         title={`New ${nestSingular}`}
-        description={`Everyone in ${tree.name} will be able to see it and join.`}
+        description={`Everyone in ${tree.name} can see it and join, unless the owner’s access rules say otherwise.`}
         placeholder="Lounge"
         submitLabel={`Create ${nestSingular}`}
         onSubmit={async (name, door) => {
@@ -345,7 +350,7 @@ export function TreeLobbyView({
             open={createTextNestOpen}
             onOpenChange={setCreateTextNestOpen}
             title={`New text ${nestSingular}`}
-            description={`A place to write. Everyone in ${tree.name} can read it and write in it.`}
+            description={`A place to write. Everyone in ${tree.name} can read it and write in it, unless the owner’s access rules say otherwise.`}
             label="Name"
             placeholder="general"
             submitLabel={`Create text ${nestSingular}`}
@@ -445,6 +450,10 @@ function MemberRow({
   const presence = presenceFromApi({ state: member.presenceState, reachability: member.reachability });
   const away = presence === "offline" || presence === "invisible";
   const status = away ? null : nestName ? `In ${nestName}` : presence === "around" ? null : PRESENCE[presence].label;
+  // Sent only when they share it with you, and never while they are away.
+  const shared = away ? null : member.status;
+  // Beside the name, not after the status: that is their own text, and could pass for a
+  // role or push one out of view.
   const tags = isSelf
     ? `You · ${TREE_ROLE_LABEL[member.role]}`
     : member.role !== "member" ? TREE_ROLE_LABEL[member.role] : "";
@@ -457,8 +466,13 @@ function MemberRow({
       <PersonAvatar id={member.userId} name={displayNameFor(member)} presence={presence} className={cn("h-7 w-7", away && "opacity-60")} />
       <span className="min-w-0 flex-1">
         <span className={cn("block truncate text-small", away ? "text-muted-foreground" : "text-foreground")}>{displayNameFor(member)}</span>
-        {status || tags ? <span className="block truncate text-caption text-muted-foreground">{[status, tags].filter(Boolean).join(" · ")}</span> : null}
+        {status || hasStatus(shared) ? (
+          <span className="block truncate text-caption text-muted-foreground">
+            <PresenceLine words={status} status={shared} />
+          </span>
+        ) : null}
       </span>
+      {tags ? <span className="shrink-0 text-caption text-muted-foreground">{tags}</span> : null}
     </button>
   );
 }

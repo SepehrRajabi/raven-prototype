@@ -345,10 +345,10 @@
       "description": "Permission identifier",
       "oneOf": [
         {
-          "description": "Raven's main window: every Raven command.\n#### This permission set includes:\n\n- `allow-secret-get`\n- `allow-secret-set`\n- `allow-secret-delete`\n- `allow-attachment-prepare`\n- `allow-attachment-read`\n- `allow-attachment-discard`\n- `allow-attachment-sweep`\n- `allow-attachment-save`\n- `allow-library-stage`\n- `allow-library-read`\n- `allow-library-discard`\n- `allow-library-pick-pack`\n- `allow-read-ravenpack`\n- `allow-save-export-file`\n- `allow-audio-get-state`\n- `allow-audio-get-capabilities`\n- `allow-audio-get-network-totals`\n- `allow-audio-get-channel-health`\n- `allow-audio-list-input-devices`\n- `allow-audio-list-output-devices`\n- `allow-audio-get-selected-output-device`\n- `allow-audio-set-output-device`\n- `allow-audio-set-output-muted`\n- `allow-audio-set-output-volume`\n- `allow-audio-play-ui-sound`\n- `allow-audio-play-sound-cue`\n- `allow-audio-preview-sound-cue`\n- `allow-audio-set-sound-cue-settings`\n- `allow-audio-test-output-device`\n- `allow-audio-set-remote-audio-receiving`\n- `allow-audio-list-app-audio-sources`\n- `allow-audio-list-presets`\n- `allow-audio-apply-preset-to-local-channel`\n- `allow-audio-apply-preset-to-remote-track`\n- `allow-audio-save-local-channel-as-preset`\n- `allow-audio-save-remote-track-as-preset`\n- `allow-audio-delete-user-preset`\n- `allow-audio-rename-user-preset`\n- `allow-audio-reset-local-channel-processor-chain`\n- `allow-audio-reset-remote-track-processor-chain`\n- `allow-audio-reset-local-channel-to-safe-defaults`\n- `allow-audio-reset-remote-track-to-safe-defaults`\n- `allow-audio-set-local-safety-limiter-ceiling`\n- `allow-audio-set-remote-safety-limiter-ceiling`\n- `allow-audio-add-local-source`\n- `allow-audio-remove-local-source`\n- `allow-audio-rename-local-source`\n- `allow-audio-set-local-source-enabled`\n- `allow-audio-set-local-source-capture-device`\n- `allow-audio-set-local-channel-gain`\n- `allow-audio-set-local-channel-mute`\n- `allow-audio-set-local-webrtc-processing`\n- `allow-audio-publish-audio-source`\n- `allow-audio-unpublish-audio-source`\n- `allow-audio-connect-room`\n- `allow-audio-disconnect-room`\n- `allow-audio-set-call-active`\n- `allow-audio-set-monitoring`\n- `allow-audio-publish-local-source-metadata`\n- `allow-audio-unpublish-local-source-metadata`\n- `allow-audio-update-published-track-metadata`\n- `allow-audio-add-or-update-remote-track`\n- `allow-audio-remove-remote-track`\n- `allow-audio-set-remote-track-gain`\n- `allow-audio-set-auto-level`\n- `allow-audio-resume-auto-level`\n- `allow-audio-set-remote-track-mute`\n- `allow-audio-set-remote-noise-cleanup`\n- `allow-audio-add-processor-to-remote-track`\n- `allow-audio-set-remote-processor-enabled`\n- `allow-audio-remove-processor-from-remote-track`\n- `allow-audio-update-remote-processor-parameter`\n- `allow-audio-reorder-remote-processors`\n- `allow-audio-set-processor-enabled`\n- `allow-audio-set-processor-parameter`\n- `allow-audio-add-processor-to-local-channel`\n- `allow-audio-remove-processor-from-local-channel`\n- `allow-audio-update-processor-parameter`\n- `allow-audio-reorder-processors`\n- `allow-video-get-state`\n- `allow-video-get-capabilities`\n- `allow-video-get-network-totals`\n- `allow-video-get-quality-report`\n- `allow-video-get-stream-stats`\n- `allow-video-get-stream-endpoint`\n- `allow-video-set-local-preview-enabled`\n- `allow-video-set-self-preview-mode`\n- `allow-video-set-presentation-profile`\n- `allow-video-set-remote-video-receiving`\n- `allow-video-list-cameras`\n- `allow-video-list-displays`\n- `allow-video-list-windows`\n- `allow-video-connect-room`\n- `allow-video-disconnect-room`\n- `allow-video-start-camera`\n- `allow-video-start-display-share`\n- `allow-video-start-window-share`\n- `allow-video-set-source-profile`\n- `allow-video-stop-source`\n- `allow-overlay-is-supported`\n- `allow-overlay-get-settings`\n- `allow-overlay-update-settings`\n- `allow-overlay-toggle`\n- `allow-overlay-show`\n- `allow-overlay-hide`\n- `allow-overlay-set-content-size`\n- `allow-overlay-drag`\n- `allow-overlay-drag-release`\n- `allow-overlay-reset-position`\n- `allow-overlay-get-layout`\n- `allow-overlay-get-snapshot`\n- `allow-overlay-update-snapshot`\n- `allow-overlay-action`\n- `allow-media-hotkeys-get-settings`\n- `allow-media-hotkeys-update-settings`\n- `allow-push-to-talk-get-settings`\n- `allow-push-to-talk-update-settings`\n- `allow-thumbnail-toolbar-update`\n- `allow-notifications-supported`\n- `allow-notify-knock`\n- `allow-notify-message`\n- `allow-tray-update`\n- `allow-window-show-main`\n- `allow-window-lock-aspect`\n- `allow-tray-set-unread`\n- `allow-tray-get-settings`\n- `allow-tray-update-settings`\n- `allow-updater-get-state`\n- `allow-updater-check`\n- `allow-updater-download`\n- `allow-updater-install`\n- `allow-updater-set-busy`\n- `allow-diagnostics-log-ui-error`\n- `allow-workshop-publish`\n- `allow-workshop-stop`\n- `allow-workshop-connect`\n- `allow-workshop-disconnect`\n- `allow-workshop-stop-all`",
+          "description": "Raven's main window: every Raven command.\n#### This permission set includes:\n\n- `allow-mobile-native-get-state`\n- `allow-mobile-native-begin-call`\n- `allow-mobile-native-end-call`\n- `allow-mobile-native-request-permission`\n- `allow-mobile-native-open-settings`\n- `allow-secret-get`\n- `allow-secret-set`\n- `allow-secret-delete`\n- `allow-attachment-prepare`\n- `allow-attachment-read`\n- `allow-attachment-discard`\n- `allow-attachment-sweep`\n- `allow-attachment-save`\n- `allow-library-stage`\n- `allow-library-read`\n- `allow-library-discard`\n- `allow-library-pick-pack`\n- `allow-read-ravenpack`\n- `allow-save-export-file`\n- `allow-open-theme-file`\n- `allow-save-theme-file`\n- `allow-audio-get-state`\n- `allow-audio-get-capabilities`\n- `allow-audio-get-network-totals`\n- `allow-audio-get-channel-health`\n- `allow-audio-list-input-devices`\n- `allow-audio-list-output-devices`\n- `allow-audio-get-selected-output-device`\n- `allow-audio-set-output-device`\n- `allow-audio-set-output-muted`\n- `allow-audio-set-output-volume`\n- `allow-audio-play-ui-sound`\n- `allow-audio-play-sound-cue`\n- `allow-audio-preview-sound-cue`\n- `allow-audio-set-sound-cue-settings`\n- `allow-audio-test-output-device`\n- `allow-audio-set-remote-audio-receiving`\n- `allow-audio-set-deafen-keeps-satellites`\n- `allow-audio-set-headset-call-mode`\n- `allow-audio-list-app-audio-sources`\n- `allow-audio-list-presets`\n- `allow-audio-apply-preset-to-local-channel`\n- `allow-audio-apply-preset-to-remote-track`\n- `allow-audio-save-local-channel-as-preset`\n- `allow-audio-save-remote-track-as-preset`\n- `allow-audio-delete-user-preset`\n- `allow-audio-rename-user-preset`\n- `allow-audio-reset-local-channel-processor-chain`\n- `allow-audio-reset-remote-track-processor-chain`\n- `allow-audio-reset-local-channel-to-safe-defaults`\n- `allow-audio-reset-remote-track-to-safe-defaults`\n- `allow-audio-set-local-safety-limiter-ceiling`\n- `allow-audio-set-remote-safety-limiter-ceiling`\n- `allow-audio-add-local-source`\n- `allow-audio-remove-local-source`\n- `allow-audio-rename-local-source`\n- `allow-audio-set-local-source-enabled`\n- `allow-audio-set-local-source-capture-device`\n- `allow-audio-set-local-channel-gain`\n- `allow-audio-set-local-channel-mute`\n- `allow-audio-set-local-webrtc-processing`\n- `allow-audio-publish-audio-source`\n- `allow-audio-unpublish-audio-source`\n- `allow-audio-connect-room`\n- `allow-audio-disconnect-room`\n- `allow-audio-set-call-active`\n- `allow-audio-set-monitoring`\n- `allow-audio-publish-local-source-metadata`\n- `allow-audio-unpublish-local-source-metadata`\n- `allow-audio-update-published-track-metadata`\n- `allow-audio-add-or-update-remote-track`\n- `allow-audio-remove-remote-track`\n- `allow-audio-set-remote-track-gain`\n- `allow-audio-set-auto-level`\n- `allow-audio-resume-auto-level`\n- `allow-audio-set-remote-track-mute`\n- `allow-audio-set-remote-noise-cleanup`\n- `allow-audio-add-processor-to-remote-track`\n- `allow-audio-set-remote-processor-enabled`\n- `allow-audio-remove-processor-from-remote-track`\n- `allow-audio-update-remote-processor-parameter`\n- `allow-audio-reorder-remote-processors`\n- `allow-audio-set-processor-enabled`\n- `allow-audio-set-processor-parameter`\n- `allow-audio-add-processor-to-local-channel`\n- `allow-audio-remove-processor-from-local-channel`\n- `allow-audio-update-processor-parameter`\n- `allow-audio-reorder-processors`\n- `allow-video-get-state`\n- `allow-video-get-capabilities`\n- `allow-video-get-network-totals`\n- `allow-video-get-quality-report`\n- `allow-video-get-stream-stats`\n- `allow-video-get-stream-endpoint`\n- `allow-video-set-local-preview-enabled`\n- `allow-video-set-self-preview-mode`\n- `allow-video-set-presentation-profile`\n- `allow-video-set-remote-video-receiving`\n- `allow-video-list-cameras`\n- `allow-video-list-displays`\n- `allow-video-list-windows`\n- `allow-video-connect-room`\n- `allow-video-disconnect-room`\n- `allow-video-start-camera`\n- `allow-video-start-display-share`\n- `allow-video-start-window-share`\n- `allow-video-set-source-profile`\n- `allow-video-stop-source`\n- `allow-overlay-is-supported`\n- `allow-overlay-get-settings`\n- `allow-overlay-update-settings`\n- `allow-overlay-toggle`\n- `allow-overlay-show`\n- `allow-overlay-hide`\n- `allow-overlay-set-content-size`\n- `allow-overlay-drag`\n- `allow-overlay-drag-release`\n- `allow-overlay-reset-position`\n- `allow-overlay-get-layout`\n- `allow-overlay-get-snapshot`\n- `allow-overlay-update-snapshot`\n- `allow-overlay-action`\n- `allow-media-hotkeys-get-settings`\n- `allow-media-hotkeys-update-settings`\n- `allow-push-to-talk-get-settings`\n- `allow-push-to-talk-update-settings`\n- `allow-thumbnail-toolbar-update`\n- `allow-notifications-supported`\n- `allow-notify-knock`\n- `allow-notify-message`\n- `allow-tray-update`\n- `allow-window-show-main`\n- `allow-window-lock-aspect`\n- `allow-tray-set-unread`\n- `allow-tray-get-settings`\n- `allow-tray-update-settings`\n- `allow-updater-get-state`\n- `allow-updater-check`\n- `allow-updater-download`\n- `allow-updater-install`\n- `allow-updater-set-busy`\n- `allow-diagnostics-log-ui-error`\n- `allow-workshop-publish`\n- `allow-workshop-stop`\n- `allow-workshop-connect`\n- `allow-workshop-disconnect`\n- `allow-workshop-stop-all`",
           "type": "string",
           "const": "main-window",
-          "markdownDescription": "Raven's main window: every Raven command.\n#### This permission set includes:\n\n- `allow-secret-get`\n- `allow-secret-set`\n- `allow-secret-delete`\n- `allow-attachment-prepare`\n- `allow-attachment-read`\n- `allow-attachment-discard`\n- `allow-attachment-sweep`\n- `allow-attachment-save`\n- `allow-library-stage`\n- `allow-library-read`\n- `allow-library-discard`\n- `allow-library-pick-pack`\n- `allow-read-ravenpack`\n- `allow-save-export-file`\n- `allow-audio-get-state`\n- `allow-audio-get-capabilities`\n- `allow-audio-get-network-totals`\n- `allow-audio-get-channel-health`\n- `allow-audio-list-input-devices`\n- `allow-audio-list-output-devices`\n- `allow-audio-get-selected-output-device`\n- `allow-audio-set-output-device`\n- `allow-audio-set-output-muted`\n- `allow-audio-set-output-volume`\n- `allow-audio-play-ui-sound`\n- `allow-audio-play-sound-cue`\n- `allow-audio-preview-sound-cue`\n- `allow-audio-set-sound-cue-settings`\n- `allow-audio-test-output-device`\n- `allow-audio-set-remote-audio-receiving`\n- `allow-audio-list-app-audio-sources`\n- `allow-audio-list-presets`\n- `allow-audio-apply-preset-to-local-channel`\n- `allow-audio-apply-preset-to-remote-track`\n- `allow-audio-save-local-channel-as-preset`\n- `allow-audio-save-remote-track-as-preset`\n- `allow-audio-delete-user-preset`\n- `allow-audio-rename-user-preset`\n- `allow-audio-reset-local-channel-processor-chain`\n- `allow-audio-reset-remote-track-processor-chain`\n- `allow-audio-reset-local-channel-to-safe-defaults`\n- `allow-audio-reset-remote-track-to-safe-defaults`\n- `allow-audio-set-local-safety-limiter-ceiling`\n- `allow-audio-set-remote-safety-limiter-ceiling`\n- `allow-audio-add-local-source`\n- `allow-audio-remove-local-source`\n- `allow-audio-rename-local-source`\n- `allow-audio-set-local-source-enabled`\n- `allow-audio-set-local-source-capture-device`\n- `allow-audio-set-local-channel-gain`\n- `allow-audio-set-local-channel-mute`\n- `allow-audio-set-local-webrtc-processing`\n- `allow-audio-publish-audio-source`\n- `allow-audio-unpublish-audio-source`\n- `allow-audio-connect-room`\n- `allow-audio-disconnect-room`\n- `allow-audio-set-call-active`\n- `allow-audio-set-monitoring`\n- `allow-audio-publish-local-source-metadata`\n- `allow-audio-unpublish-local-source-metadata`\n- `allow-audio-update-published-track-metadata`\n- `allow-audio-add-or-update-remote-track`\n- `allow-audio-remove-remote-track`\n- `allow-audio-set-remote-track-gain`\n- `allow-audio-set-auto-level`\n- `allow-audio-resume-auto-level`\n- `allow-audio-set-remote-track-mute`\n- `allow-audio-set-remote-noise-cleanup`\n- `allow-audio-add-processor-to-remote-track`\n- `allow-audio-set-remote-processor-enabled`\n- `allow-audio-remove-processor-from-remote-track`\n- `allow-audio-update-remote-processor-parameter`\n- `allow-audio-reorder-remote-processors`\n- `allow-audio-set-processor-enabled`\n- `allow-audio-set-processor-parameter`\n- `allow-audio-add-processor-to-local-channel`\n- `allow-audio-remove-processor-from-local-channel`\n- `allow-audio-update-processor-parameter`\n- `allow-audio-reorder-processors`\n- `allow-video-get-state`\n- `allow-video-get-capabilities`\n- `allow-video-get-network-totals`\n- `allow-video-get-quality-report`\n- `allow-video-get-stream-stats`\n- `allow-video-get-stream-endpoint`\n- `allow-video-set-local-preview-enabled`\n- `allow-video-set-self-preview-mode`\n- `allow-video-set-presentation-profile`\n- `allow-video-set-remote-video-receiving`\n- `allow-video-list-cameras`\n- `allow-video-list-displays`\n- `allow-video-list-windows`\n- `allow-video-connect-room`\n- `allow-video-disconnect-room`\n- `allow-video-start-camera`\n- `allow-video-start-display-share`\n- `allow-video-start-window-share`\n- `allow-video-set-source-profile`\n- `allow-video-stop-source`\n- `allow-overlay-is-supported`\n- `allow-overlay-get-settings`\n- `allow-overlay-update-settings`\n- `allow-overlay-toggle`\n- `allow-overlay-show`\n- `allow-overlay-hide`\n- `allow-overlay-set-content-size`\n- `allow-overlay-drag`\n- `allow-overlay-drag-release`\n- `allow-overlay-reset-position`\n- `allow-overlay-get-layout`\n- `allow-overlay-get-snapshot`\n- `allow-overlay-update-snapshot`\n- `allow-overlay-action`\n- `allow-media-hotkeys-get-settings`\n- `allow-media-hotkeys-update-settings`\n- `allow-push-to-talk-get-settings`\n- `allow-push-to-talk-update-settings`\n- `allow-thumbnail-toolbar-update`\n- `allow-notifications-supported`\n- `allow-notify-knock`\n- `allow-notify-message`\n- `allow-tray-update`\n- `allow-window-show-main`\n- `allow-window-lock-aspect`\n- `allow-tray-set-unread`\n- `allow-tray-get-settings`\n- `allow-tray-update-settings`\n- `allow-updater-get-state`\n- `allow-updater-check`\n- `allow-updater-download`\n- `allow-updater-install`\n- `allow-updater-set-busy`\n- `allow-diagnostics-log-ui-error`\n- `allow-workshop-publish`\n- `allow-workshop-stop`\n- `allow-workshop-connect`\n- `allow-workshop-disconnect`\n- `allow-workshop-stop-all`"
+          "markdownDescription": "Raven's main window: every Raven command.\n#### This permission set includes:\n\n- `allow-mobile-native-get-state`\n- `allow-mobile-native-begin-call`\n- `allow-mobile-native-end-call`\n- `allow-mobile-native-request-permission`\n- `allow-mobile-native-open-settings`\n- `allow-secret-get`\n- `allow-secret-set`\n- `allow-secret-delete`\n- `allow-attachment-prepare`\n- `allow-attachment-read`\n- `allow-attachment-discard`\n- `allow-attachment-sweep`\n- `allow-attachment-save`\n- `allow-library-stage`\n- `allow-library-read`\n- `allow-library-discard`\n- `allow-library-pick-pack`\n- `allow-read-ravenpack`\n- `allow-save-export-file`\n- `allow-open-theme-file`\n- `allow-save-theme-file`\n- `allow-audio-get-state`\n- `allow-audio-get-capabilities`\n- `allow-audio-get-network-totals`\n- `allow-audio-get-channel-health`\n- `allow-audio-list-input-devices`\n- `allow-audio-list-output-devices`\n- `allow-audio-get-selected-output-device`\n- `allow-audio-set-output-device`\n- `allow-audio-set-output-muted`\n- `allow-audio-set-output-volume`\n- `allow-audio-play-ui-sound`\n- `allow-audio-play-sound-cue`\n- `allow-audio-preview-sound-cue`\n- `allow-audio-set-sound-cue-settings`\n- `allow-audio-test-output-device`\n- `allow-audio-set-remote-audio-receiving`\n- `allow-audio-set-deafen-keeps-satellites`\n- `allow-audio-set-headset-call-mode`\n- `allow-audio-list-app-audio-sources`\n- `allow-audio-list-presets`\n- `allow-audio-apply-preset-to-local-channel`\n- `allow-audio-apply-preset-to-remote-track`\n- `allow-audio-save-local-channel-as-preset`\n- `allow-audio-save-remote-track-as-preset`\n- `allow-audio-delete-user-preset`\n- `allow-audio-rename-user-preset`\n- `allow-audio-reset-local-channel-processor-chain`\n- `allow-audio-reset-remote-track-processor-chain`\n- `allow-audio-reset-local-channel-to-safe-defaults`\n- `allow-audio-reset-remote-track-to-safe-defaults`\n- `allow-audio-set-local-safety-limiter-ceiling`\n- `allow-audio-set-remote-safety-limiter-ceiling`\n- `allow-audio-add-local-source`\n- `allow-audio-remove-local-source`\n- `allow-audio-rename-local-source`\n- `allow-audio-set-local-source-enabled`\n- `allow-audio-set-local-source-capture-device`\n- `allow-audio-set-local-channel-gain`\n- `allow-audio-set-local-channel-mute`\n- `allow-audio-set-local-webrtc-processing`\n- `allow-audio-publish-audio-source`\n- `allow-audio-unpublish-audio-source`\n- `allow-audio-connect-room`\n- `allow-audio-disconnect-room`\n- `allow-audio-set-call-active`\n- `allow-audio-set-monitoring`\n- `allow-audio-publish-local-source-metadata`\n- `allow-audio-unpublish-local-source-metadata`\n- `allow-audio-update-published-track-metadata`\n- `allow-audio-add-or-update-remote-track`\n- `allow-audio-remove-remote-track`\n- `allow-audio-set-remote-track-gain`\n- `allow-audio-set-auto-level`\n- `allow-audio-resume-auto-level`\n- `allow-audio-set-remote-track-mute`\n- `allow-audio-set-remote-noise-cleanup`\n- `allow-audio-add-processor-to-remote-track`\n- `allow-audio-set-remote-processor-enabled`\n- `allow-audio-remove-processor-from-remote-track`\n- `allow-audio-update-remote-processor-parameter`\n- `allow-audio-reorder-remote-processors`\n- `allow-audio-set-processor-enabled`\n- `allow-audio-set-processor-parameter`\n- `allow-audio-add-processor-to-local-channel`\n- `allow-audio-remove-processor-from-local-channel`\n- `allow-audio-update-processor-parameter`\n- `allow-audio-reorder-processors`\n- `allow-video-get-state`\n- `allow-video-get-capabilities`\n- `allow-video-get-network-totals`\n- `allow-video-get-quality-report`\n- `allow-video-get-stream-stats`\n- `allow-video-get-stream-endpoint`\n- `allow-video-set-local-preview-enabled`\n- `allow-video-set-self-preview-mode`\n- `allow-video-set-presentation-profile`\n- `allow-video-set-remote-video-receiving`\n- `allow-video-list-cameras`\n- `allow-video-list-displays`\n- `allow-video-list-windows`\n- `allow-video-connect-room`\n- `allow-video-disconnect-room`\n- `allow-video-start-camera`\n- `allow-video-start-display-share`\n- `allow-video-start-window-share`\n- `allow-video-set-source-profile`\n- `allow-video-stop-source`\n- `allow-overlay-is-supported`\n- `allow-overlay-get-settings`\n- `allow-overlay-update-settings`\n- `allow-overlay-toggle`\n- `allow-overlay-show`\n- `allow-overlay-hide`\n- `allow-overlay-set-content-size`\n- `allow-overlay-drag`\n- `allow-overlay-drag-release`\n- `allow-overlay-reset-position`\n- `allow-overlay-get-layout`\n- `allow-overlay-get-snapshot`\n- `allow-overlay-update-snapshot`\n- `allow-overlay-action`\n- `allow-media-hotkeys-get-settings`\n- `allow-media-hotkeys-update-settings`\n- `allow-push-to-talk-get-settings`\n- `allow-push-to-talk-update-settings`\n- `allow-thumbnail-toolbar-update`\n- `allow-notifications-supported`\n- `allow-notify-knock`\n- `allow-notify-message`\n- `allow-tray-update`\n- `allow-window-show-main`\n- `allow-window-lock-aspect`\n- `allow-tray-set-unread`\n- `allow-tray-get-settings`\n- `allow-tray-update-settings`\n- `allow-updater-get-state`\n- `allow-updater-check`\n- `allow-updater-download`\n- `allow-updater-install`\n- `allow-updater-set-busy`\n- `allow-diagnostics-log-ui-error`\n- `allow-workshop-publish`\n- `allow-workshop-stop`\n- `allow-workshop-connect`\n- `allow-workshop-disconnect`\n- `allow-workshop-stop-all`"
         },
         {
           "description": "Picture-in-picture windows: read the video state and the loopback frame endpoint, keep their aspect, and raise the main window.\n#### This permission set includes:\n\n- `allow-video-get-state`\n- `allow-video-get-stream-endpoint`\n- `allow-window-lock-aspect`\n- `allow-window-show-main`\n- `allow-diagnostics-log-ui-error`",
@@ -639,6 +639,18 @@
           "markdownDescription": "Enables the audio_set_call_active command without any pre-configured scope."
         },
         {
+          "description": "Enables the audio_set_deafen_keeps_satellites command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-audio-set-deafen-keeps-satellites",
+          "markdownDescription": "Enables the audio_set_deafen_keeps_satellites command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the audio_set_headset_call_mode command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-audio-set-headset-call-mode",
+          "markdownDescription": "Enables the audio_set_headset_call_mode command without any pre-configured scope."
+        },
+        {
           "description": "Enables the audio_set_local_channel_gain command without any pre-configured scope.",
           "type": "string",
           "const": "allow-audio-set-local-channel-gain",
@@ -831,6 +843,36 @@
           "markdownDescription": "Enables the media_hotkeys_update_settings command without any pre-configured scope."
         },
         {
+          "description": "Enables the mobile_native_begin_call command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-mobile-native-begin-call",
+          "markdownDescription": "Enables the mobile_native_begin_call command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the mobile_native_end_call command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-mobile-native-end-call",
+          "markdownDescription": "Enables the mobile_native_end_call command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the mobile_native_get_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-mobile-native-get-state",
+          "markdownDescription": "Enables the mobile_native_get_state command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the mobile_native_open_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-mobile-native-open-settings",
+          "markdownDescription": "Enables the mobile_native_open_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the mobile_native_request_permission command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-mobile-native-request-permission",
+          "markdownDescription": "Enables the mobile_native_request_permission command without any pre-configured scope."
+        },
+        {
           "description": "Enables the notifications_supported command without any pre-configured scope.",
           "type": "string",
           "const": "allow-notifications-supported",
@@ -847,6 +889,12 @@
           "type": "string",
           "const": "allow-notify-message",
           "markdownDescription": "Enables the notify_message command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_theme_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-theme-file",
+          "markdownDescription": "Enables the open_theme_file command without any pre-configured scope."
         },
         {
           "description": "Enables the overlay_action command without any pre-configured scope.",
@@ -955,6 +1003,12 @@
           "type": "string",
           "const": "allow-save-export-file",
           "markdownDescription": "Enables the save_export_file command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the save_theme_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-save-theme-file",
+          "markdownDescription": "Enables the save_theme_file command without any pre-configured scope."
         },
         {
           "description": "Enables the secret_delete command without any pre-configured scope.",
@@ -1467,6 +1521,18 @@
           "markdownDescription": "Denies the audio_set_call_active command without any pre-configured scope."
         },
         {
+          "description": "Denies the audio_set_deafen_keeps_satellites command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-audio-set-deafen-keeps-satellites",
+          "markdownDescription": "Denies the audio_set_deafen_keeps_satellites command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the audio_set_headset_call_mode command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-audio-set-headset-call-mode",
+          "markdownDescription": "Denies the audio_set_headset_call_mode command without any pre-configured scope."
+        },
+        {
           "description": "Denies the audio_set_local_channel_gain command without any pre-configured scope.",
           "type": "string",
           "const": "deny-audio-set-local-channel-gain",
@@ -1659,6 +1725,36 @@
           "markdownDescription": "Denies the media_hotkeys_update_settings command without any pre-configured scope."
         },
         {
+          "description": "Denies the mobile_native_begin_call command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-mobile-native-begin-call",
+          "markdownDescription": "Denies the mobile_native_begin_call command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the mobile_native_end_call command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-mobile-native-end-call",
+          "markdownDescription": "Denies the mobile_native_end_call command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the mobile_native_get_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-mobile-native-get-state",
+          "markdownDescription": "Denies the mobile_native_get_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the mobile_native_open_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-mobile-native-open-settings",
+          "markdownDescription": "Denies the mobile_native_open_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the mobile_native_request_permission command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-mobile-native-request-permission",
+          "markdownDescription": "Denies the mobile_native_request_permission command without any pre-configured scope."
+        },
+        {
           "description": "Denies the notifications_supported command without any pre-configured scope.",
           "type": "string",
           "const": "deny-notifications-supported",
@@ -1675,6 +1771,12 @@
           "type": "string",
           "const": "deny-notify-message",
           "markdownDescription": "Denies the notify_message command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_theme_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-theme-file",
+          "markdownDescription": "Denies the open_theme_file command without any pre-configured scope."
         },
         {
           "description": "Denies the overlay_action command without any pre-configured scope.",
@@ -1783,6 +1885,12 @@
           "type": "string",
           "const": "deny-save-export-file",
           "markdownDescription": "Denies the save_export_file command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the save_theme_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-save-theme-file",
+          "markdownDescription": "Denies the save_theme_file command without any pre-configured scope."
         },
         {
           "description": "Denies the secret_delete command without any pre-configured scope.",
@@ -2115,6 +2223,12 @@
           "markdownDescription": "Enables the fetch_data_store_identifiers command without any pre-configured scope."
         },
         {
+          "description": "Enables the fetch_profile_identifiers command without any pre-configured scope.",
+          "type": "string",
+          "const": "core:app:allow-fetch-profile-identifiers",
+          "markdownDescription": "Enables the fetch_profile_identifiers command without any pre-configured scope."
+        },
+        {
           "description": "Enables the identifier command without any pre-configured scope.",
           "type": "string",
           "const": "core:app:allow-identifier",
@@ -2143,6 +2257,12 @@
           "type": "string",
           "const": "core:app:allow-remove-listener",
           "markdownDescription": "Enables the remove_listener command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the remove_profile command without any pre-configured scope.",
+          "type": "string",
+          "const": "core:app:allow-remove-profile",
+          "markdownDescription": "Enables the remove_profile command without any pre-configured scope."
         },
         {
           "description": "Enables the set_app_theme command without any pre-configured scope.",
@@ -2211,6 +2331,12 @@
           "markdownDescription": "Denies the fetch_data_store_identifiers command without any pre-configured scope."
         },
         {
+          "description": "Denies the fetch_profile_identifiers command without any pre-configured scope.",
+          "type": "string",
+          "const": "core:app:deny-fetch-profile-identifiers",
+          "markdownDescription": "Denies the fetch_profile_identifiers command without any pre-configured scope."
+        },
+        {
           "description": "Denies the identifier command without any pre-configured scope.",
           "type": "string",
           "const": "core:app:deny-identifier",
@@ -2239,6 +2365,12 @@
           "type": "string",
           "const": "core:app:deny-remove-listener",
           "markdownDescription": "Denies the remove_listener command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the remove_profile command without any pre-configured scope.",
+          "type": "string",
+          "const": "core:app:deny-remove-profile",
+          "markdownDescription": "Denies the remove_profile command without any pre-configured scope."
         },
         {
           "description": "Denies the set_app_theme command without any pre-configured scope.",
@@ -2661,10 +2793,10 @@
           "markdownDescription": "Denies the text command without any pre-configured scope."
         },
         {
-          "description": "Default permissions for the plugin, which enables all commands.\n#### This default permission set includes:\n\n- `allow-resolve-directory`\n- `allow-resolve`\n- `allow-normalize`\n- `allow-join`\n- `allow-dirname`\n- `allow-extname`\n- `allow-basename`\n- `allow-is-absolute`",
+          "description": "Default permissions for the plugin, which enables all commands.\n#### This default permission set includes:\n\n- `allow-resolve-directory`\n- `allow-resolve-external-bin`\n- `allow-resolve`\n- `allow-normalize`\n- `allow-join`\n- `allow-dirname`\n- `allow-extname`\n- `allow-basename`\n- `allow-is-absolute`",
           "type": "string",
           "const": "core:path:default",
-          "markdownDescription": "Default permissions for the plugin, which enables all commands.\n#### This default permission set includes:\n\n- `allow-resolve-directory`\n- `allow-resolve`\n- `allow-normalize`\n- `allow-join`\n- `allow-dirname`\n- `allow-extname`\n- `allow-basename`\n- `allow-is-absolute`"
+          "markdownDescription": "Default permissions for the plugin, which enables all commands.\n#### This default permission set includes:\n\n- `allow-resolve-directory`\n- `allow-resolve-external-bin`\n- `allow-resolve`\n- `allow-normalize`\n- `allow-join`\n- `allow-dirname`\n- `allow-extname`\n- `allow-basename`\n- `allow-is-absolute`"
         },
         {
           "description": "Enables the basename command without any pre-configured scope.",
@@ -2715,6 +2847,12 @@
           "markdownDescription": "Enables the resolve_directory command without any pre-configured scope."
         },
         {
+          "description": "Enables the resolve_external_bin command without any pre-configured scope.",
+          "type": "string",
+          "const": "core:path:allow-resolve-external-bin",
+          "markdownDescription": "Enables the resolve_external_bin command without any pre-configured scope."
+        },
+        {
           "description": "Denies the basename command without any pre-configured scope.",
           "type": "string",
           "const": "core:path:deny-basename",
@@ -2763,6 +2901,12 @@
           "markdownDescription": "Denies the resolve_directory command without any pre-configured scope."
         },
         {
+          "description": "Denies the resolve_external_bin command without any pre-configured scope.",
+          "type": "string",
+          "const": "core:path:deny-resolve-external-bin",
+          "markdownDescription": "Denies the resolve_external_bin command without any pre-configured scope."
+        },
+        {
           "description": "Default permissions for the plugin, which enables all commands.\n#### This default permission set includes:\n\n- `allow-close`",
           "type": "string",
           "const": "core:resources:default",
@@ -2781,10 +2925,10 @@
           "markdownDescription": "Denies the close command without any pre-configured scope."
         },
         {
-          "description": "Default permissions for the plugin, which enables all commands.\n#### This default permission set includes:\n\n- `allow-new`\n- `allow-get-by-id`\n- `allow-remove-by-id`\n- `allow-set-icon`\n- `allow-set-menu`\n- `allow-set-tooltip`\n- `allow-set-title`\n- `allow-set-visible`\n- `allow-set-temp-dir-path`\n- `allow-set-icon-as-template`\n- `allow-set-icon-with-as-template`\n- `allow-set-show-menu-on-left-click`",
+          "description": "Default permissions for the plugin, which enables all commands.\n#### This default permission set includes:\n\n- `allow-new`\n- `allow-get-by-id`\n- `allow-remove-by-id`\n- `allow-set-icon`\n- `allow-set-menu`\n- `allow-set-tooltip`\n- `allow-set-title`\n- `allow-set-visible`\n- `allow-set-temp-dir-path`\n- `allow-set-icon-templated`\n- `allow-set-native-icon`\n- `allow-set-show-menu-on-left-click`\n- `allow-set-show-menu-on-right-click`\n- `allow-show-menu`\n- `allow-set-icon-as-template`\n- `allow-set-icon-with-as-template`",
           "type": "string",
           "const": "core:tray:default",
-          "markdownDescription": "Default permissions for the plugin, which enables all commands.\n#### This default permission set includes:\n\n- `allow-new`\n- `allow-get-by-id`\n- `allow-remove-by-id`\n- `allow-set-icon`\n- `allow-set-menu`\n- `allow-set-tooltip`\n- `allow-set-title`\n- `allow-set-visible`\n- `allow-set-temp-dir-path`\n- `allow-set-icon-as-template`\n- `allow-set-icon-with-as-template`\n- `allow-set-show-menu-on-left-click`"
+          "markdownDescription": "Default permissions for the plugin, which enables all commands.\n#### This default permission set includes:\n\n- `allow-new`\n- `allow-get-by-id`\n- `allow-remove-by-id`\n- `allow-set-icon`\n- `allow-set-menu`\n- `allow-set-tooltip`\n- `allow-set-title`\n- `allow-set-visible`\n- `allow-set-temp-dir-path`\n- `allow-set-icon-templated`\n- `allow-set-native-icon`\n- `allow-set-show-menu-on-left-click`\n- `allow-set-show-menu-on-right-click`\n- `allow-show-menu`\n- `allow-set-icon-as-template`\n- `allow-set-icon-with-as-template`"
         },
         {
           "description": "Enables the get_by_id command without any pre-configured scope.",
@@ -2817,6 +2961,12 @@
           "markdownDescription": "Enables the set_icon_as_template command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_icon_templated command without any pre-configured scope.",
+          "type": "string",
+          "const": "core:tray:allow-set-icon-templated",
+          "markdownDescription": "Enables the set_icon_templated command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_icon_with_as_template command without any pre-configured scope.",
           "type": "string",
           "const": "core:tray:allow-set-icon-with-as-template",
@@ -2829,10 +2979,22 @@
           "markdownDescription": "Enables the set_menu command without any pre-configured scope."
         },
         {
+          "description": "Enables the set_native_icon command without any pre-configured scope.",
+          "type": "string",
+          "const": "core:tray:allow-set-native-icon",
+          "markdownDescription": "Enables the set_native_icon command without any pre-configured scope."
+        },
+        {
           "description": "Enables the set_show_menu_on_left_click command without any pre-configured scope.",
           "type": "string",
           "const": "core:tray:allow-set-show-menu-on-left-click",
           "markdownDescription": "Enables the set_show_menu_on_left_click command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_show_menu_on_right_click command without any pre-configured scope.",
+          "type": "string",
+          "const": "core:tray:allow-set-show-menu-on-right-click",
+          "markdownDescription": "Enables the set_show_menu_on_right_click command without any pre-configured scope."
         },
         {
           "description": "Enables the set_temp_dir_path command without any pre-configured scope.",
@@ -2857,6 +3019,12 @@
           "type": "string",
           "const": "core:tray:allow-set-visible",
           "markdownDescription": "Enables the set_visible command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the show_menu command without any pre-configured scope.",
+          "type": "string",
+          "const": "core:tray:allow-show-menu",
+          "markdownDescription": "Enables the show_menu command without any pre-configured scope."
         },
         {
           "description": "Denies the get_by_id command without any pre-configured scope.",
@@ -2889,6 +3057,12 @@
           "markdownDescription": "Denies the set_icon_as_template command without any pre-configured scope."
         },
         {
+          "description": "Denies the set_icon_templated command without any pre-configured scope.",
+          "type": "string",
+          "const": "core:tray:deny-set-icon-templated",
+          "markdownDescription": "Denies the set_icon_templated command without any pre-configured scope."
+        },
+        {
           "description": "Denies the set_icon_with_as_template command without any pre-configured scope.",
           "type": "string",
           "const": "core:tray:deny-set-icon-with-as-template",
@@ -2901,10 +3075,22 @@
           "markdownDescription": "Denies the set_menu command without any pre-configured scope."
         },
         {
+          "description": "Denies the set_native_icon command without any pre-configured scope.",
+          "type": "string",
+          "const": "core:tray:deny-set-native-icon",
+          "markdownDescription": "Denies the set_native_icon command without any pre-configured scope."
+        },
+        {
           "description": "Denies the set_show_menu_on_left_click command without any pre-configured scope.",
           "type": "string",
           "const": "core:tray:deny-set-show-menu-on-left-click",
           "markdownDescription": "Denies the set_show_menu_on_left_click command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_show_menu_on_right_click command without any pre-configured scope.",
+          "type": "string",
+          "const": "core:tray:deny-set-show-menu-on-right-click",
+          "markdownDescription": "Denies the set_show_menu_on_right_click command without any pre-configured scope."
         },
         {
           "description": "Denies the set_temp_dir_path command without any pre-configured scope.",
@@ -2929,6 +3115,12 @@
           "type": "string",
           "const": "core:tray:deny-set-visible",
           "markdownDescription": "Denies the set_visible command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the show_menu command without any pre-configured scope.",
+          "type": "string",
+          "const": "core:tray:deny-show-menu",
+          "markdownDescription": "Denies the show_menu command without any pre-configured scope."
         },
         {
           "description": "Default permissions for the plugin.\n#### This default permission set includes:\n\n- `allow-get-all-webviews`\n- `allow-webview-position`\n- `allow-webview-size`\n- `allow-internal-toggle-devtools`",

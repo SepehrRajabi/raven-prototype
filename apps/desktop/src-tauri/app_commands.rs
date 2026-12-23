@@ -14,6 +14,12 @@
 
 /// Every command `lib.rs` registers.
 pub const APP_COMMANDS: &[&str] = &[
+    // Android only (MobileNative); registered under #[cfg(mobile)].
+    "mobile_native_get_state",
+    "mobile_native_begin_call",
+    "mobile_native_end_call",
+    "mobile_native_request_permission",
+    "mobile_native_open_settings",
     "secret_get",
     "secret_set",
     "secret_delete",
@@ -28,6 +34,9 @@ pub const APP_COMMANDS: &[&str] = &[
     "library_pick_pack",
     "read_ravenpack",
     "save_export_file",
+    "activity_running_apps",
+    "open_theme_file",
+    "save_theme_file",
     "audio_get_state",
     "audio_get_capabilities",
     "audio_get_network_totals",
@@ -45,6 +54,7 @@ pub const APP_COMMANDS: &[&str] = &[
     "audio_test_output_device",
     "audio_set_remote_audio_receiving",
     "audio_set_deafen_keeps_satellites",
+    "audio_set_headset_call_mode",
     "audio_list_app_audio_sources",
     "audio_list_presets",
     "audio_apply_preset_to_local_channel",
@@ -155,10 +165,12 @@ pub const APP_COMMANDS: &[&str] = &[
     "workshop_stop_all",
 ];
 
-/// Commands that start capture or a screen share, list what is on screen, join a call,
-/// open a Workshop path or read a file the page names. Refused natively from every window
-/// but `main`, whatever the capability files say.
+/// Commands that start capture or a screen share, list what is on screen or which apps are
+/// open, join a call, open a Workshop path or read a file the page names. Refused natively
+/// from every window but `main`, whatever the capability files say.
 pub const MAIN_ONLY: &[&str] = &[
+    "mobile_native_begin_call",
+    "mobile_native_request_permission",
     "secret_get",
     "secret_set",
     "secret_delete",
@@ -168,9 +180,13 @@ pub const MAIN_ONLY: &[&str] = &[
     "library_pick_pack",
     "read_ravenpack",
     "save_export_file",
+    "activity_running_apps",
+    "open_theme_file",
+    "save_theme_file",
     "audio_add_local_source",
     "audio_set_local_source_enabled",
     "audio_set_local_source_capture_device",
+    "audio_set_headset_call_mode",
     "audio_publish_audio_source",
     "audio_connect_room",
     "audio_set_call_active",

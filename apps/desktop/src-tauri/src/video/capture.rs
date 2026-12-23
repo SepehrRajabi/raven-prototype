@@ -8,6 +8,7 @@
 //!
 //! Platform backends:
 //! - **Camera** — `nokhwa` (MSMF / AVFoundation / V4L2), cross-platform.
+//!   MobileNative uses CameraX through the raven-mobile-native plugin (`mobile_native/camera.rs`).
 //! - **Display / Window** — Windows.Graphics.Capture via `windows-capture` on Windows;
 //!   ScreenCaptureKit on macOS; xdg-desktop-portal + PipeWire on Linux.
 
@@ -240,8 +241,8 @@ impl CaptureEvents {
         Self(Arc::new(handler))
     }
 
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-    fn notify(&self, source_id: VideoSourceId, event: CaptureEvent) {
+    #[cfg_attr(not(any(target_os = "windows", mobile)), allow(dead_code))]
+    pub(crate) fn notify(&self, source_id: VideoSourceId, event: CaptureEvent) {
         (self.0)(source_id, event);
     }
 }
@@ -443,6 +444,9 @@ pub struct VideoCaptureManager {
     counters: HashMap<VideoSourceId, Arc<VideoCaptureCounters>>,
     /// Where running captures report pauses and closed targets.
     events: Option<CaptureEvents>,
+    /// The app whose raven-mobile-native plugin owns CameraX. Held per manager, never globally.
+    #[cfg(mobile)]
+    mobile_native_app: Option<tauri::AppHandle>,
 }
 
 /// A capture-side sink whose destination can be replaced while the capture runs.
@@ -506,6 +510,7 @@ fn errored_runtime_state(message: String) -> VideoSourceRuntimeState {
     }
 }
 
+#[cfg(not(mobile))]
 fn running_runtime_state(profile: &VideoQualityProfile) -> VideoSourceRuntimeState {
     VideoSourceRuntimeState {
         status: VideoSourceRuntimeStatus::Running,
@@ -529,6 +534,11 @@ impl VideoCaptureManager {
     /// Set once; captures started afterwards report to it.
     pub fn set_event_handler(&mut self, events: CaptureEvents) {
         self.events = Some(events);
+    }
+
+    #[cfg(mobile)]
+    pub fn set_mobile_native_app(&mut self, app: tauri::AppHandle) {
+        self.mobile_native_app = Some(app);
     }
 
     pub fn reconcile(
@@ -606,6 +616,8 @@ impl VideoCaptureManager {
                 sink,
                 Arc::clone(&counters),
                 self.events.clone(),
+                #[cfg(mobile)]
+                self.mobile_native_app.clone(),
             ) {
                 Ok(runtime) => {
                     source.runtime = runtime.runtime_state();
@@ -632,6 +644,7 @@ fn start_capture(
     sink: Option<Arc<dyn VideoFrameSink>>,
     counters: Arc<VideoCaptureCounters>,
     events: Option<CaptureEvents>,
+    #[cfg(mobile)] mobile_native_app: Option<tauri::AppHandle>,
 ) -> Result<Box<dyn VideoSourceRuntime>, VideoCaptureError> {
     let Some(sink) = sink else {
         return Err(VideoCaptureError::StreamFailed {
@@ -645,7 +658,15 @@ fn start_capture(
         profiled.letterboxed()
     };
     match source.kind {
+        #[cfg(not(mobile))]
         VideoSourceKind::Camera => camera::start(source, signature, Arc::new(profiled)),
+        #[cfg(mobile)]
+        VideoSourceKind::Camera => {
+            let app = mobile_native_app.ok_or_else(|| VideoCaptureError::StreamFailed {
+                message: "Android camera is not attached to this app instance".to_string(),
+            })?;
+            crate::mobile_native::camera::start(source, signature, Arc::new(profiled), app, events)
+        }
         VideoSourceKind::Display => screen::start(
             source,
             signature,
@@ -698,8 +719,15 @@ pub fn window_share_size(target_id: &str) -> Option<(u32, u32)> {
 // Enumeration (for the picker dialogs)
 // ---------------------------------------------------------------------------
 
-pub fn list_cameras() -> Result<Vec<CameraDevice>, VideoCaptureError> {
+#[cfg(not(mobile))]
+pub fn list_cameras(_app: &tauri::AppHandle) -> Result<Vec<CameraDevice>, VideoCaptureError> {
     camera::list()
+}
+
+#[cfg(mobile)]
+pub fn list_cameras(app: &tauri::AppHandle) -> Result<Vec<CameraDevice>, VideoCaptureError> {
+    crate::mobile_native::camera::list_cameras(app)
+        .map_err(|message| VideoCaptureError::StreamFailed { message })
 }
 
 pub fn list_displays() -> Result<Vec<DisplayTarget>, VideoCaptureError> {
@@ -725,6 +753,7 @@ pub fn screen_capture_runtime_readiness() -> Result<(), String> {
 // Camera backend (nokhwa, cross-platform)
 // ---------------------------------------------------------------------------
 
+#[cfg(not(mobile))]
 mod camera {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::sync_channel;
@@ -898,6 +927,27 @@ mod camera {
         match Camera::new(index.clone(), closest) {
             Ok(camera) => Ok(camera),
             Err(primary_error) => {
+                // nokhwa's `Closest` only considers formats with exactly the requested pixel
+                // format, and takes frame rates only at exactly the requested size. Mac
+                // cameras offer no MJPEG at all, and its list of compatible formats comes
+                // back empty on AVFoundation, so the fallback below never finds one there.
+                // Asking for each decodable format at a few common sizes finds what the
+                // camera has.
+                if let Some(camera) =
+                    alternative_formats(requested)
+                        .into_iter()
+                        .find_map(|format| {
+                            Camera::new(
+                                index.clone(),
+                                RequestedFormat::new::<RgbFormat>(RequestedFormatType::Closest(
+                                    format,
+                                )),
+                            )
+                            .ok()
+                        })
+                {
+                    return Ok(camera);
+                }
                 let mut camera = Camera::new(
                     index,
                     RequestedFormat::new::<RgbFormat>(RequestedFormatType::None),
@@ -916,6 +966,35 @@ mod camera {
                 }
             }
         }
+    }
+
+    /// Formats to ask for when the camera has no MJPEG at the requested size: every format
+    /// the RGB decoder reads, first at the requested size, then at common camera sizes.
+    fn alternative_formats(requested: CameraFormat) -> Vec<CameraFormat> {
+        let sizes = [
+            (requested.width(), requested.height()),
+            (1280, 720),
+            (1920, 1080),
+            (640, 480),
+        ];
+        let mut formats = Vec::new();
+        for (index, (width, height)) in sizes.into_iter().enumerate() {
+            if index > 0 && (width, height) == (requested.width(), requested.height()) {
+                continue;
+            }
+            for &format in RgbFormat::FORMATS {
+                if index == 0 && format == requested.format() {
+                    continue;
+                }
+                formats.push(CameraFormat::new_from(
+                    width,
+                    height,
+                    format,
+                    requested.frame_rate(),
+                ));
+            }
+        }
+        formats
     }
 
     fn select_camera_format(
@@ -941,6 +1020,48 @@ mod camera {
             })
     }
 
+    /// How long `start` waits for an answer to the macOS camera prompt. Longer answers are
+    /// still recorded by macOS; the user then turns the camera on again.
+    #[cfg(target_os = "macos")]
+    const PERMISSION_TIMEOUT: Duration = Duration::from_secs(8);
+
+    /// Makes sure macOS lets Raven use the camera, asking the first time.
+    ///
+    /// nokhwa locks the device for configuration before it starts a capture session, and
+    /// that lock fails without permission before macOS has shown its prompt. So the prompt
+    /// never appeared and Raven never showed up under Privacy & Security → Camera. Asking
+    /// here, before nokhwa touches the device, is what makes macOS show it.
+    #[cfg(target_os = "macos")]
+    fn camera_access() -> Result<(), VideoCaptureError> {
+        use nokhwa_bindings_macos::{
+            current_authorization_status, request_permission_with_callback, AVAuthorizationStatus,
+        };
+
+        let refused = || VideoCaptureError::DeviceUnavailable {
+            message: "Raven is not allowed to use the camera. Turn on Raven under System \
+                      Settings → Privacy & Security → Camera, then turn your camera on again."
+                .to_string(),
+        };
+        match current_authorization_status() {
+            AVAuthorizationStatus::Authorized => Ok(()),
+            AVAuthorizationStatus::NotDetermined => {
+                let (sender, receiver) = sync_channel::<bool>(1);
+                request_permission_with_callback(move |granted| {
+                    let _ = sender.try_send(granted);
+                });
+                match receiver.recv_timeout(PERMISSION_TIMEOUT) {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err(refused()),
+                    Err(_) => Err(VideoCaptureError::DeviceUnavailable {
+                        message: "Answer the macOS camera prompt, then turn your camera on again."
+                            .to_string(),
+                    }),
+                }
+            }
+            AVAuthorizationStatus::Denied | AVAuthorizationStatus::Restricted => Err(refused()),
+        }
+    }
+
     /// How long an opened camera may go without a usable frame before it is reported as
     /// failed.
     const FIRST_FRAME_TIMEOUT: Duration = Duration::from_millis(4000);
@@ -958,6 +1079,9 @@ mod camera {
         let runtime_state = super::running_runtime_state(&profile);
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
+        #[cfg(target_os = "macos")]
+        camera_access()?;
+
         let (startup_sender, startup_receiver) = sync_channel::<Result<(), String>>(1);
 
         let handle = thread::spawn(move || {
@@ -2446,26 +2570,45 @@ mod screen {
     pub(super) fn list_displays() -> Result<Vec<DisplayTarget>, VideoCaptureError> {
         let displays = shareable_content()?.displays();
         let primary_id = displays.first().map(SCDisplay::display_id);
+        let thumbnails = thumbnails(&displays, |display| {
+            let filter = SCContentFilter::create()
+                .with_display(display)
+                .with_excluding_windows(&[])
+                .build();
+            thumbnail(&filter, display.width(), display.height())
+        });
         Ok(displays
-            .into_iter()
+            .iter()
+            .zip(thumbnails)
             .enumerate()
-            .map(|(index, display)| DisplayTarget {
+            .map(|(index, (display, thumbnail_data_url))| DisplayTarget {
                 id: display.display_id().to_string(),
                 name: format!("Display {}", index + 1),
                 width: display.width(),
                 height: display.height(),
                 is_primary: primary_id == Some(display.display_id()),
-                thumbnail_data_url: None,
+                thumbnail_data_url,
             })
             .collect())
     }
 
     pub(super) fn list_windows() -> Result<Vec<WindowTarget>, VideoCaptureError> {
-        let mut windows: Vec<WindowTarget> = shareable_content()?
+        let listed: Vec<(SCWindow, WindowTarget)> = shareable_content()?
             .windows()
             .into_iter()
-            .filter(|window| window.is_on_screen())
-            .filter_map(window_target)
+            .filter_map(|window| window_target(&window).map(|target| (window, target)))
+            .collect();
+        let thumbnails = thumbnails(&listed, |(window, target)| {
+            let filter = SCContentFilter::create().with_window(window).build();
+            thumbnail(&filter, target.width, target.height)
+        });
+        let mut windows: Vec<WindowTarget> = listed
+            .into_iter()
+            .zip(thumbnails)
+            .map(|((_, target), thumbnail_data_url)| WindowTarget {
+                thumbnail_data_url,
+                ..target
+            })
             .collect();
         windows.sort_by(|a, b| {
             a.app_name
@@ -2537,13 +2680,105 @@ mod screen {
             .find(|window| window.window_id() == window_id))
     }
 
-    fn window_target(window: SCWindow) -> Option<WindowTarget> {
+    /// Widest picker thumbnail, as on Windows.
+    const MAX_THUMB_WIDTH: u32 = 320;
+    /// How many thumbnails are captured at once. Each is one ScreenCaptureKit screenshot.
+    const THUMB_WORKERS: usize = 6;
+
+    /// One thumbnail per item, in order, captured a few at a time: the picker waits for
+    /// the whole list, and a screenshot each one after the other added up with many
+    /// windows open.
+    fn thumbnails<T: Sync>(
+        items: &[T],
+        capture: impl Fn(&T) -> Option<String> + Sync,
+    ) -> Vec<Option<String>> {
+        let mut out = vec![None; items.len()];
+        std::thread::scope(|scope| {
+            for (chunk, slots) in items
+                .chunks(THUMB_WORKERS.max(1))
+                .zip(out.chunks_mut(THUMB_WORKERS.max(1)))
+            {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|item| scope.spawn(|| capture(item)))
+                    .collect();
+                for (slot, handle) in slots.iter_mut().zip(handles) {
+                    *slot = handle.join().ok().flatten();
+                }
+            }
+        });
+        out
+    }
+
+    /// A PNG data URL of what the filter shows, at most `MAX_THUMB_WIDTH` wide, for the
+    /// share picker. It is drawn here and never leaves the device.
+    ///
+    /// ScreenCaptureKit's screenshot call needs macOS 14; on macOS 13 it fails and the
+    /// picker shows the name without a picture, as it did before.
+    fn thumbnail(filter: &SCContentFilter, width: u32, height: u32) -> Option<String> {
+        use base64::Engine as _;
+        use screencapturekit::screenshot_manager::{CGImageExt, SCScreenshotManager};
+
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let scale = (MAX_THUMB_WIDTH as f64 / width as f64).min(1.0);
+        let thumb_width = ((width as f64 * scale).round() as u32).max(1);
+        let thumb_height = ((height as f64 * scale).round() as u32).max(1);
+        let config = SCStreamConfiguration::new()
+            .with_width(thumb_width)
+            .with_height(thumb_height)
+            .with_shows_cursor(false)
+            .with_scales_to_fit(true);
+        let image = SCScreenshotManager::capture_image(filter, &config).ok()?;
+        let (image_width, image_height) = (image.width() as u32, image.height() as u32);
+        let rgba = image.rgba_data().ok()?;
+        if image_width == 0
+            || image_height == 0
+            || rgba.len() < (image_width as usize) * (image_height as usize) * 4
+        {
+            return None;
+        }
+        let mut png_bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png_bytes, image_width, image_height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().ok()?;
+            writer
+                .write_image_data(&rgba[..(image_width as usize) * (image_height as usize) * 4])
+                .ok()?;
+        }
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+        Some(format!("data:image/png;base64,{encoded}"))
+    }
+
+    /// Smallest window worth offering. System helpers that pass the other checks (status
+    /// dots, hidden utility panels) are smaller than this.
+    const MIN_WINDOW_SIDE: f64 = 64.0;
+
+    /// A window someone would pick to share, or None. ScreenCaptureKit also reports the
+    /// system's own windows (the menu bar, the orange microphone dot, Control Center
+    /// panels), which sit above the normal layer and often belong to no app.
+    fn window_target(window: &SCWindow) -> Option<WindowTarget> {
+        if window.window_layer() != 0 {
+            return None;
+        }
         let title = window.title()?;
         if title.trim().is_empty() {
             return None;
         }
         let frame = window.frame();
+        if frame.size.width < MIN_WINDOW_SIDE || frame.size.height < MIN_WINDOW_SIDE {
+            return None;
+        }
         let application = window.owning_application();
+        if application
+            .as_ref()
+            .is_none_or(|app| app.bundle_identifier().trim().is_empty())
+        {
+            return None;
+        }
         let app_name = application
             .as_ref()
             .map(SCRunningApplication::application_name)
@@ -2566,10 +2801,14 @@ mod screen {
         })
     }
 
+    /// Every window, not only those on screen: a window on another desktop (Space), in
+    /// a hidden app or minimized is not on screen, and people share those too. Sharing
+    /// one works because the stream filter follows the window, not the screen.
+    /// `window_target` keeps out the system's own windows.
     fn shareable_content() -> Result<SCShareableContent, VideoCaptureError> {
         SCShareableContent::create()
             .with_exclude_desktop_windows(true)
-            .with_on_screen_windows_only(true)
+            .with_on_screen_windows_only(false)
             .get()
             .map_err(|error| VideoCaptureError::DeviceUnavailable {
                 message: format!(

@@ -13,9 +13,10 @@ import { stopAllSessions } from "@/lib/workshop";
 import { knockAge, loadNotificationSettings, newProfileKnocks, notificationCommands, type SeenKnocks } from "@/lib/notifications";
 import type { NestEntryNotice, PendingItem, RavenShellData, SelectablePresence, ShellPerson, UILabelCopy } from "./state";
 import { defaultPreferences, displayNameFor, labelsForPreference, presenceFromApi } from "./state";
-import { ApiError, type KnockReply, type NestDoor, type ProfileKnockState } from "@/lib/api";
+import { ApiError, type KnockReply, type NestDoor, type ProfileKnockState, type TreeStatusSharing } from "@/lib/api";
 import { toast } from "@/components/ui/toast";
 import { answerToast, answerUntil, knockAnswers, newKnockAnswers } from "./knockReplies";
+import { useActivitySharing } from "./useActivitySharing";
 
 /**
  * How long an entry notice is kept if it is neither cancelled nor replaced. The toast
@@ -460,6 +461,7 @@ export function useRavenShellData(): RavenShellData {
     let running = false;
     let broadRefreshQueued = false;
     let presenceRefreshQueued = false;
+    let accessChanged = false;
     const nestUpdates = new Map<string, NestLiveUpdate>();
 
     const schedule = () => {
@@ -475,9 +477,14 @@ export function useRavenShellData(): RavenShellData {
       const runPresenceRefresh = presenceRefreshQueued;
       broadRefreshQueued = false;
       presenceRefreshQueued = false;
+      const afterAccessChange = accessChanged;
+      accessChanged = false;
       const updates = [...nestUpdates.values()];
       nestUpdates.clear();
       try {
+        // A refresh already on its way may have asked before the change. What may be shown
+        // has to come from one that asked after it.
+        if (afterAccessChange) await refreshPromiseRef.current?.catch(() => undefined);
         if (runBroadRefresh) await refresh();
         else {
           if (runPresenceRefresh) await refreshPresence();
@@ -506,6 +513,13 @@ export function useRavenShellData(): RavenShellData {
       if (update.type === "profile.avatar") {
         // Only the picture changed. Its new version swaps it wherever it is shown.
         if (update.actorId && update.at) noteAvatarVersion(update.actorId, update.at);
+        return;
+      }
+      if (update.type === "tree.access_changed") {
+        // Which rooms are there at all may have changed: home, the trees and their rooms.
+        accessChanged = true;
+        broadRefreshQueued = true;
+        schedule();
         return;
       }
       if (update.nestId) nestUpdates.set(update.nestId, update);
@@ -912,6 +926,40 @@ export function useRavenShellData(): RavenShellData {
       }),
     [home?.presence.activeNestId, runMutation],
   );
+  const setStatus = useCallback(
+    (status: { text: string; emoji: string; clearsAt: string | null }) =>
+      runMutation(async () => {
+        await api.setStatus(status);
+      }),
+    [runMutation],
+  );
+  const clearStatus = useCallback(
+    () =>
+      runMutation(async () => {
+        await api.clearStatus();
+      }),
+    [runMutation],
+  );
+  const setTreeShareStatus = useCallback(
+    (treeId: string, choice: TreeStatusSharing) =>
+      runMutation(async () => {
+        await api.setTreeShareStatus(treeId, choice);
+      }),
+    [runMutation],
+  );
+  const statusSupported = Boolean(home?.status);
+  useActivitySharing(statusSupported ? home?.user.id ?? null : null, home?.presence.state !== "invisible");
+
+  // Your own line clears at its time: fetch again then, so it goes from your dock too.
+  const statusClearsAt = home?.status?.clearsAt;
+  useEffect(() => {
+    if (!statusClearsAt) return;
+    const delay = Date.parse(statusClearsAt) - Date.now() + 1000;
+    if (!Number.isFinite(delay) || delay > 24 * 60 * 60_000) return;
+    const timer = window.setTimeout(() => void refresh().catch(() => undefined), Math.max(delay, 0));
+    return () => window.clearTimeout(timer);
+  }, [refresh, statusClearsAt]);
+
   const updatePreferences = useCallback(
     (patch: Parameters<typeof api.updatePreferences>[0]) =>
       runMutation(async () => {
@@ -943,6 +991,8 @@ export function useRavenShellData(): RavenShellData {
     savedAccounts,
     home,
     presence: home?.presence ?? null,
+    status: home?.status ?? null,
+    statusSupported,
     trees,
     treeDetails,
     nestDetails,
@@ -1006,6 +1056,9 @@ export function useRavenShellData(): RavenShellData {
     cancelFriendRequest,
     removeFriend,
     setPresence,
+    setStatus,
+    clearStatus,
+    setTreeShareStatus,
     joinNest,
     knockUser,
     dismissKnock,
@@ -1041,12 +1094,17 @@ export function derivePeople(home: HomeState | null, treeDetails: Record<string,
   // Friends, tree members and people in a nest come with where they are. Someone known
   // only through a friend request does not.
   const located = new Set<string>();
+  // Friends and tree members come with the presence the server gave. "Offline" there may be
+  // someone Invisible, so being in a nest or knocking does not make them open to talk.
+  const told = new Set<string>();
 
   for (const friend of home.friends) {
     const person = ensure(friend.userId, displayNameFor(friend), friend.username);
     person.relationship = "friend";
     located.add(person.id);
+    told.add(person.id);
     person.presence = presenceFromApi({ state: friend.presenceState, reachability: friend.reachability });
+    if (friend.status) person.status = friend.status;
     if (friend.activeNestId && !person.activeNestIds.includes(friend.activeNestId)) person.activeNestIds.push(friend.activeNestId);
   }
 
@@ -1056,8 +1114,12 @@ export function derivePeople(home: HomeState | null, treeDetails: Record<string,
       // A space nickname stays in its space: people everywhere else go by their usual name.
       const person = ensure(member.userId, member.usualName || displayNameFor(member), member.username);
       located.add(person.id);
+      told.add(person.id);
       if (person.relationship !== "friend") {
         person.presence = presenceFromApi({ state: member.presenceState, reachability: member.reachability });
+        // The server sends the same status in every space it sends it in at all. A friend's
+        // comes with the friends list, which is newer than a space's details.
+        if (!person.status && member.status) person.status = member.status;
       }
       if (!person.treeIds.includes(details.tree.id)) person.treeIds.push(details.tree.id);
     }
@@ -1068,7 +1130,7 @@ export function derivePeople(home: HomeState | null, treeDetails: Record<string,
       if (participant.userId === home.user.id) continue;
       const person = ensure(participant.userId, displayNameFor(participant), participant.username);
       located.add(person.id);
-      if (person.relationship !== "friend" && person.presence === "offline") person.presence = "open";
+      if (!told.has(person.id)) person.presence = "open";
       if (!person.activeNestIds.includes(nest.id)) person.activeNestIds.push(nest.id);
     }
   }
@@ -1077,7 +1139,7 @@ export function derivePeople(home: HomeState | null, treeDetails: Record<string,
     if (knock.fromUserId === home.user.id) continue;
     const person = ensure(knock.fromUserId, knock.fromDisplayName || knock.fromUsername, knock.fromUsername);
     located.add(person.id);
-    if (person.relationship !== "friend" && person.presence === "offline") person.presence = "open";
+    if (!told.has(person.id)) person.presence = "open";
   }
 
   for (const request of [...home.incomingFriendRequests, ...home.outgoingFriendRequests]) {

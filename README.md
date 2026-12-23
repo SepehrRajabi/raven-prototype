@@ -6,6 +6,7 @@ This repository is a monorepo:
 
 ```text
 apps/desktop   Tauri v2 + React + TypeScript desktop app
+apps/desktop/web Browser client, with an optional Capacitor Android wrapper
 apps/admin     Web dashboard for the server's administrator (docs/permissions.md)
 services/api   Go 1.26.3 + Fiber API with PostgreSQL or SQLite
 docs           architecture and development notes
@@ -183,6 +184,11 @@ $env:VITE_RAVEN_API_URL="http://127.0.0.1:6977"
 - Admitted Nest participants can connect camera, microphone, and display sharing through the configured RTC server.
 
 ## Build Commands
+
+The MobileNative (native Android) app builds from this same app and Rust crate:
+`bun run mobile-native:init`, then `bun run mobile-native:build --debug --apk` from
+`apps/desktop`. Toolchain inputs, endpoint configuration and known limits
+are in [docs/development.md](docs/development.md#android-mobilenative).
 
 ```powershell
 cd apps/desktop

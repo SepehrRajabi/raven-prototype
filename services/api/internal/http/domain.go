@@ -44,6 +44,8 @@ type TreeMember struct {
 	PresenceState string  `json:"presenceState"`
 	Reachability  string  `json:"reachability"`
 	ActiveNestID  *string `json:"activeNestId,omitempty"`
+	// Status is the line they share, when they share it with whoever asked.
+	Status *PersonStatus `json:"status,omitempty"`
 }
 
 type UserPresence struct {
@@ -93,6 +95,8 @@ type Friend struct {
 	PresenceState string  `json:"presenceState"`
 	Reachability  string  `json:"reachability"`
 	ActiveNestID  *string `json:"activeNestId,omitempty"`
+	// Status is the line they share. Friends always see it while they are online.
+	Status *PersonStatus `json:"status,omitempty"`
 }
 
 type FriendRequest struct {
@@ -146,6 +150,8 @@ type TreeDetails struct {
 type HomeState struct {
 	User                   User                `json:"user"`
 	Presence               UserPresence        `json:"presence"`
+	// Status is the caller's own status, with when its line clears.
+	Status                 OwnStatus           `json:"status"`
 	Trees                  []Tree              `json:"trees"`
 	ActiveNests            []LauncherNest      `json:"activeNests"`
 	TemporaryNests         []LauncherNest      `json:"temporaryNests"`
@@ -170,6 +176,10 @@ func (s *Server) home(c *fiber.Ctx) error {
 		return err
 	}
 	presence, err := s.presenceForUser(user)
+	if err != nil {
+		return err
+	}
+	status, err := s.ownStatus(user.ID)
 	if err != nil {
 		return err
 	}
@@ -218,6 +228,7 @@ func (s *Server) home(c *fiber.Ctx) error {
 	return c.JSON(HomeState{
 		User:                   user,
 		Presence:               presence,
+		Status:                 status,
 		Trees:                  trees,
 		ActiveNests:            active,
 		TemporaryNests:         temporary,
@@ -342,12 +353,18 @@ func (s *Server) getTree(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	members, err := s.treeMembers(treeID)
+	members, err := s.treeMembers(treeID, user.ID)
 	if err != nil {
 		return err
 	}
-	nests, err := s.queryNests(`WHERE n.tree_id = ? AND n.status = 'active' ORDER BY n.last_activity_at DESC`, treeID)
+	nests, err := s.queryNests(
+		`WHERE n.tree_id = ? AND n.status = 'active' AND `+nestVisibleSQL("n")+` ORDER BY n.last_activity_at DESC`,
+		append([]any{treeID}, nestVisibleArgs(user.ID)...)...,
+	)
 	if err != nil {
+		return err
+	}
+	if err := s.showNestListAccess(user.ID, nests); err != nil {
 		return err
 	}
 	active, inactive := []Nest{}, []Nest{}
@@ -369,11 +386,11 @@ func (s *Server) getTree(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	notes, err := s.treeNotes(s.db, treeID, time.Now().UTC())
+	notes, err := s.treeNotesFor(s.db, treeID, user.ID, time.Now().UTC())
 	if err != nil {
 		return err
 	}
-	events, err := s.treeEvents(s.db, treeID, time.Now().UTC(), treeRoleAllows(role, treeActionManageBoard))
+	events, err := s.treeEvents(s.db, treeID, user.ID, time.Now().UTC(), treeRoleAllows(role, treeActionManageBoard))
 	if err != nil {
 		return err
 	}
@@ -381,7 +398,11 @@ func (s *Server) getTree(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.JSON(TreeDetails{Tree: tree, Members: members, ActiveNests: active, InactiveNests: inactive, JoinRequests: requests, Rules: rules, Notes: notes, Events: events, Library: library, Viewer: treeViewerFor(role)})
+	viewer := treeViewerFor(role)
+	if viewer.ShareStatus, viewer.ShareActivity, err = s.sharesStatusIn(treeID, user.ID); err != nil {
+		return err
+	}
+	return c.JSON(TreeDetails{Tree: tree, Members: members, ActiveNests: active, InactiveNests: inactive, JoinRequests: requests, Rules: rules, Notes: notes, Events: events, Library: library, Viewer: viewer})
 }
 
 func (s *Server) searchTrees(c *fiber.Ctx) error {
@@ -965,6 +986,9 @@ func (s *Server) addTreeMember(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if member, err = s.memberSeenBy(member, actor.ID); err != nil {
+		return err
+	}
 	status := fiber.StatusOK
 	if added {
 		status = fiber.StatusCreated
@@ -991,6 +1015,9 @@ func (s *Server) updateTreeMemberRole(c *fiber.Ctx) error {
 	}
 	member, err := s.setTreeMemberRoleCore(treeID, targetUserID, role)
 	if err != nil {
+		return err
+	}
+	if member, err = s.memberSeenBy(member, actor.ID); err != nil {
 		return err
 	}
 	return c.JSON(fiber.Map{"member": member})
@@ -1063,6 +1090,9 @@ func (s *Server) transferTreeOwnership(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if member, err = s.memberSeenBy(member, actor.ID); err != nil {
+		return err
+	}
 	return c.JSON(fiber.Map{"member": member})
 }
 
@@ -1071,6 +1101,13 @@ func (s *Server) createTreeNest(c *fiber.Ctx) error {
 	treeID := c.Params("id")
 	if _, err := s.authorizeTree(s.db, user.ID, treeID, treeActionManageRooms); err != nil {
 		return err
+	}
+	// A moderator whom a rule keeps from running voice nests could not run this one either.
+	// A nest without an id is covered by the rules that would cover a new one.
+	if level, err := s.roomLevelOf(s.db, treeID, roomKey{Kind: layoutKindVoice}, user.ID); err != nil {
+		return err
+	} else if level < roomLevelFull {
+		return errTreeForbidden
 	}
 	c.Locals("treeId", treeID)
 	return s.createNestWithType(c, "persistent")
@@ -1129,15 +1166,10 @@ func (s *Server) presenceHeartbeat(c *fiber.Ctx) error {
 		return err
 	}
 	wasOffline := effectiveUserPresence(presence, time.Now().UTC()).State == "offline"
-	if presence.State == "offline" {
-		presence, err = s.upsertPresence(user, "available", "around", nil)
-	} else if presence.State == "in_nest" && !nestHeartbeat && !wasOffline {
+	if presence.State == "in_nest" && !nestHeartbeat && !wasOffline {
 		return c.JSON(fiber.Map{"presence": effectiveUserPresence(presence, time.Now().UTC())})
-	} else if presence.State == "in_nest" && !nestHeartbeat {
-		presence, err = s.upsertPresence(user, "available", presence.Reachability, nil)
-	} else {
-		presence, err = s.upsertPresence(user, presence.State, presence.Reachability, presence.ActiveNestID)
 	}
+	presence, err = s.applyPresenceHeartbeat(user, presence, nestHeartbeat)
 	if err != nil {
 		return err
 	}
@@ -1393,6 +1425,12 @@ func (s *Server) resolveKnock(c *fiber.Ctx, status, reply string, replyUntil tim
 		return fiber.NewError(fiber.StatusConflict, "knock is not pending")
 	}
 	if status == "accepted" && knock.NestID != nil {
+		// A room hidden from the knocker since they knocked is not opened by an answer.
+		if hidden, err := nestHiddenFrom(tx, *knock.NestID, knock.FromUserID); err != nil {
+			return err
+		} else if hidden {
+			return fiber.NewError(fiber.StatusConflict, "knock is not pending")
+		}
 		if _, err := tx.Exec(
 			`INSERT INTO nest_members (nest_id, user_id, role, state, joined_at, created_at, updated_at)
 			 VALUES (?, ?, 'participant', 'joined', ?, ?, ?)
@@ -1410,6 +1448,15 @@ func (s *Server) resolveKnock(c *fiber.Ctx, status, reply string, replyUntil tim
 		return err
 	}
 	s.publishKnockUpdate(updated, status, reply != "")
+	if withdrawing {
+		hidden, err := nestHiddenFrom(s.db, *knock.NestID, actor.ID)
+		if err != nil {
+			return err
+		}
+		if hidden {
+			updated.NestName = nil
+		}
+	}
 	return c.JSON(fiber.Map{"knock": updated})
 }
 
@@ -1547,17 +1594,21 @@ func (s *Server) findTree(treeID string) (Tree, error) {
 	return tree, err
 }
 
-func (s *Server) treeMembers(treeID string) ([]TreeMember, error) {
+// treeMembers lists a tree's members as viewerID may see them: where someone is right now
+// is left out when that is a room hidden from the viewer, and anyone else who is Invisible
+// is offline.
+func (s *Server) treeMembers(treeID, viewerID string) ([]TreeMember, error) {
 	rows, err := s.db.Query(
 		`SELECT tm.tree_id, u.id, u.username, `+spaceNameSQL("tm", "pref", "u")+`, tm.display_name, COALESCE(NULLIF(TRIM(pref.display_name), ''), u.username), tm.role, tm.state, tm.joined_at, tm.left_at,
-		 COALESCE(pres.state, 'offline'), COALESCE(pres.reachability, 'unavailable'), pres.active_nest_id, pres.updated_at
+		 COALESCE(pres.state, 'offline'), COALESCE(pres.reachability, 'unavailable'),
+		 CASE WHEN `+nestHiddenSQL("pres.active_nest_id", "?")+` THEN NULL ELSE pres.active_nest_id END, pres.updated_at
 		 FROM tree_members tm
 		 JOIN users u ON u.id = tm.user_id
 		 LEFT JOIN user_preferences pref ON pref.user_id = u.id
 		 LEFT JOIN user_presence pres ON pres.user_id = u.id
 		 WHERE tm.tree_id = ? AND tm.state = 'joined'
 		 ORDER BY CASE tm.role WHEN 'owner' THEN 0 WHEN 'moderator' THEN 1 ELSE 2 END, u.username`,
-		treeID,
+		viewerID, database.Now(), treeID,
 	)
 	if err != nil {
 		return nil, err
@@ -1571,9 +1622,23 @@ func (s *Server) treeMembers(treeID string) ([]TreeMember, error) {
 			return nil, err
 		}
 		applyEffectiveTreeMemberPresence(&member, presenceUpdatedAt.String)
+		if member.UserID != viewerID {
+			member.PresenceState, member.Reachability, member.ActiveNestID = presenceSeenByOthers(member.PresenceState, member.Reachability, member.ActiveNestID)
+		}
 		members = append(members, member)
 	}
-	return members, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	statuses, err := s.statusesSeenBy(viewerID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range members {
+		members[i].Status = statusWhenPresent(statuses, members[i].UserID, members[i].PresenceState)
+	}
+	return members, nil
 }
 
 func (s *Server) findTreeMember(treeID, userID string) (TreeMember, error) {
@@ -1591,6 +1656,21 @@ func (s *Server) findTreeMember(treeID, userID string) (TreeMember, error) {
 	).Scan(&member.TreeID, &member.UserID, &member.Username, &member.DisplayName, &member.Nickname, &member.UsualName, &member.Role, &member.State, &member.JoinedAt, &member.LeftAt, &member.PresenceState, &member.Reachability, &member.ActiveNestID, &presenceUpdatedAt)
 	if err == nil {
 		applyEffectiveTreeMemberPresence(&member, presenceUpdatedAt.String)
+	}
+	return member, err
+}
+
+// memberSeenBy is a member as viewerID may see them.
+func (s *Server) memberSeenBy(member TreeMember, viewerID string) (TreeMember, error) {
+	if member.UserID != viewerID {
+		member.PresenceState, member.Reachability, member.ActiveNestID = presenceSeenByOthers(member.PresenceState, member.Reachability, member.ActiveNestID)
+	}
+	if member.ActiveNestID == nil {
+		return member, nil
+	}
+	hidden, err := nestHiddenFrom(s.db, *member.ActiveNestID, viewerID)
+	if hidden {
+		member.ActiveNestID = nil
 	}
 	return member, err
 }
@@ -1665,14 +1745,15 @@ func (s *Server) treeJoinRequests(treeID string) ([]TreeJoinRequest, error) {
 func (s *Server) friendsForUser(userID string) ([]Friend, error) {
 	rows, err := s.db.Query(
 		`SELECT f.friend_user_id, u.username, COALESCE(NULLIF(TRIM(up.display_name), ''), u.username), f.created_at,
-		 COALESCE(pres.state, 'offline'), COALESCE(pres.reachability, 'unavailable'), pres.active_nest_id, pres.updated_at
+		 COALESCE(pres.state, 'offline'), COALESCE(pres.reachability, 'unavailable'),
+		 CASE WHEN `+nestHiddenSQL("pres.active_nest_id", "f.user_id")+` THEN NULL ELSE pres.active_nest_id END, pres.updated_at
 		 FROM friendships f
 		 JOIN users u ON u.id = f.friend_user_id
 		 LEFT JOIN user_preferences up ON up.user_id = u.id
 		 LEFT JOIN user_presence pres ON pres.user_id = u.id
 		 WHERE f.user_id = ?
 		 ORDER BY u.username`,
-		userID,
+		database.Now(), userID,
 	)
 	if err != nil {
 		return nil, err
@@ -1691,12 +1772,21 @@ func (s *Server) friendsForUser(userID string) ([]Friend, error) {
 			ActiveNestID: friend.ActiveNestID,
 			UpdatedAt:    presenceUpdatedAt.String,
 		}, time.Now().UTC())
-		friend.PresenceState = effective.State
-		friend.Reachability = effective.Reachability
-		friend.ActiveNestID = effective.ActiveNestID
+		friend.PresenceState, friend.Reachability, friend.ActiveNestID = presenceSeenByOthers(effective.State, effective.Reachability, effective.ActiveNestID)
 		friends = append(friends, friend)
 	}
-	return friends, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	statuses, err := s.friendStatusesSeenBy(userID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range friends {
+		friends[i].Status = statusWhenPresent(statuses, friends[i].UserID, friends[i].PresenceState)
+	}
+	return friends, nil
 }
 
 func (s *Server) friendRequestsForUser(userID string, pendingOnly bool) ([]FriendRequest, []FriendRequest, error) {
@@ -1820,6 +1910,16 @@ func effectiveUserPresence(presence UserPresence, now time.Time) UserPresence {
 	return presence
 }
 
+// presenceSeenByOthers is someone's effective presence as anyone but themselves is told it.
+// Invisible is sent as offline, with nothing left that tells the two apart: a person who
+// hides must not be shown to be hiding.
+func presenceSeenByOthers(state, reachability string, activeNestID *string) (string, string, *string) {
+	if state == "invisible" {
+		return "offline", "unavailable", nil
+	}
+	return state, reachability, activeNestID
+}
+
 func applyEffectiveTreeMemberPresence(member *TreeMember, updatedAt string) {
 	effective := effectiveUserPresence(UserPresence{
 		State:        member.PresenceState,
@@ -1830,6 +1930,48 @@ func applyEffectiveTreeMemberPresence(member *TreeMember, updatedAt string) {
 	member.PresenceState = effective.State
 	member.Reachability = effective.Reachability
 	member.ActiveNestID = effective.ActiveNestID
+}
+
+// applyPresenceHeartbeat marks the user as still here. `read` is the presence the heartbeat
+// read a moment before. A heartbeat changes the state only to bring someone back online,
+// or out of a call the app says it is no longer in, and only while the row still holds
+// what it read. A choice made in between, such as Invisible, is never written over: the
+// heartbeat then only keeps it fresh.
+func (s *Server) applyPresenceHeartbeat(user User, read UserPresence, nestHeartbeat bool) (UserPresence, error) {
+	state, reachability := "", ""
+	switch {
+	case read.State == "offline":
+		state, reachability = "available", "around"
+	case read.State == "in_nest" && !nestHeartbeat:
+		state, reachability = "available", read.Reachability
+	}
+	now := database.Now()
+	if state != "" {
+		readNestID := ""
+		if read.ActiveNestID != nil {
+			readNestID = *read.ActiveNestID
+		}
+		// Someone with no row yet gets one; an existing row changes only if it is unchanged.
+		result, err := s.db.Exec(
+			`INSERT INTO user_presence (user_id, state, reachability, active_nest_id, updated_at)
+			 VALUES (?, ?, ?, NULL, ?)
+			 ON CONFLICT(user_id) DO UPDATE SET state = excluded.state, reachability = excluded.reachability, active_nest_id = NULL, updated_at = excluded.updated_at
+			 WHERE user_presence.state = ? AND user_presence.reachability = ? AND COALESCE(user_presence.active_nest_id, '') = ?`,
+			user.ID, state, reachability, now, read.State, read.Reachability, readNestID,
+		)
+		if err != nil {
+			return UserPresence{}, err
+		}
+		if changed, err := result.RowsAffected(); err != nil {
+			return UserPresence{}, err
+		} else if changed > 0 {
+			return s.presenceForUser(user)
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE user_presence SET updated_at = ? WHERE user_id = ?`, now, user.ID); err != nil {
+		return UserPresence{}, err
+	}
+	return s.presenceForUser(user)
 }
 
 func (s *Server) upsertPresence(user User, state, reachability string, activeNestID *string) (UserPresence, error) {
@@ -1886,7 +2028,9 @@ func (s *Server) knocksForUser(userID string, pendingOnly bool) ([]Knock, error)
 		// Home is an incoming inbox; the history endpoint also includes sent knocks.
 		statusClause = " AND k.status = 'pending' AND k.from_user_id <> ?"
 	}
-	args := []any{userID, userID, userID, userID, userID}
+	args := []any{userID, userID}
+	args = append(args, nestModeratorArgs(userID)...)
+	args = append(args, userID, userID, database.Now(), database.Now())
 	if pendingOnly {
 		args = append(args, userID)
 	}
@@ -1901,7 +2045,9 @@ func (s *Server) knocksForUser(userID string, pendingOnly bool) ([]Knock, error)
 		 	OR (k.status = 'pending' AND EXISTS (
 		 		SELECT 1 FROM session_participants inside
 		 		WHERE inside.nest_id = k.nest_id AND inside.user_id = ? AND inside.left_at IS NULL
-		 	)))`+statusClause+`
+		 	)))
+		 	AND NOT `+nestHiddenSQL("k.nest_id", "?")+`
+		 	AND (k.status <> 'pending' OR NOT `+nestHiddenSQL("k.nest_id", "k.from_user_id")+`)`+statusClause+`
 		 ORDER BY k.created_at DESC`,
 		args...,
 	)
@@ -1921,8 +2067,9 @@ func (s *Server) pendingInvitesForUser(userID string) ([]Invitation, error) {
 		 JOIN nests n ON n.id = ni.nest_id
 		 LEFT JOIN nest_members nm ON nm.nest_id = ni.nest_id AND nm.user_id = ni.invited_user_id
 		 WHERE ni.invited_user_id = ? AND n.status = 'active' AND COALESCE(nm.state, 'invited') = 'invited'
+		   AND NOT `+nestHiddenSQL("ni.nest_id", "ni.invited_user_id")+`
 		 ORDER BY ni.created_at DESC`,
-		userID,
+		userID, database.Now(),
 	)
 	if err != nil {
 		return nil, err
@@ -1997,6 +2144,9 @@ func (s *Server) canResolveKnock(userID string, knock Knock) (bool, error) {
 	}
 	if !nestBelongsToTree(nest) {
 		return false, nil
+	}
+	if hidden, err := nestHiddenFrom(s.db, nest.ID, userID); err != nil || hidden {
+		return false, err
 	}
 	var inside int
 	err = s.db.QueryRow(

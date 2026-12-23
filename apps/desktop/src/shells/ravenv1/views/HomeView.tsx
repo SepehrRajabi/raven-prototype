@@ -6,10 +6,11 @@ import { toast } from "@/components/ui/toast";
 import { ConversationRow, UnreadDot } from "@/components/chat/ConversationRow";
 import type { ChatStore } from "@/lib/chat/store";
 import { useProfileKnock } from "../useProfileKnock";
-import { EmptyState, GroupedList, NestGlyph, PersonAvatar, SectionLabel } from "../atoms";
+import { EmptyState, GroupedList, NestGlyph, PersonAvatar, PresenceLine, SectionLabel } from "../atoms";
 import { PendingList } from "../Inbox";
 import { unreadConversations } from "../home";
 import { readLastVisited } from "../lastVisited";
+import { mentionNames } from "../mentionNames";
 import { personStatus, reachRank } from "../people";
 import { PRESENCE, type RavenShellData, type RavenView, type ShellPerson } from "../state";
 import { focusGlobalSearch } from "../searchFocus";
@@ -54,6 +55,7 @@ export function HomeView({
 
   const chatState = useChatState(chat);
   const unread = useMemo(() => unreadConversations(chatState ? Object.values(chatState.conversations).map(({ summary }) => summary) : []), [chatState]);
+  const mentions = useMemo(() => mentionNames(data, chatState), [data, chatState]);
   const lastVisited = useMemo(() => (data.user ? readLastVisited(data.apiServerUrl, data.user.id) : {}), [data.apiServerUrl, data.user]);
 
   // The last nest looked at, when it is quiet: a live one is already a card above.
@@ -97,7 +99,7 @@ export function HomeView({
           {liveNests.length > 0 ? (
             <section>
               <SectionLabel className="mb-1">Live now</SectionLabel>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {liveNests.map((nest) => (
                   <LiveNestCard
                     key={nest.id}
@@ -128,7 +130,7 @@ export function HomeView({
               <SectionLabel className="mb-1">Unread</SectionLabel>
               <GroupedList>
                 {unread.map((conversation) => (
-                  <ConversationRow key={conversation.id} conversation={conversation} me={data.user!.id} onOpen={(id) => onNavigate({ kind: "chat", id })} />
+                  <ConversationRow key={conversation.id} conversation={conversation} me={data.user!.id} resolve={mentions} onOpen={(id) => onNavigate({ kind: "chat", id })} />
                 ))}
               </GroupedList>
             </section>
@@ -255,7 +257,9 @@ export function ReachableRow({ person, data, onNavigate }: { person: ShellPerson
         <PersonAvatar id={person.id} name={person.name} presence={person.presence} className="h-8 w-8" />
         <span className="min-w-0">
           <span className="block truncate text-small font-medium">{person.name}</span>
-          <span className="block truncate text-caption text-muted-foreground">{personStatus(person, data) ?? PRESENCE[person.presence].label}</span>
+          <span className="block truncate text-caption text-muted-foreground">
+            <PresenceLine words={personStatus(person, data) ?? PRESENCE[person.presence].label} status={person.status} />
+          </span>
         </span>
       </button>
       <Button variant="secondary" size="sm" disabled={profileKnock.disabled} onClick={profileKnock.knock} title={profileKnock.description}>

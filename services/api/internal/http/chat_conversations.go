@@ -15,8 +15,10 @@ import (
 )
 
 // chatSummarySQL reads conversations as one person sees them: their own read position,
-// the unread count, and the newest message they may see. Its first placeholder is that
-// person. With one=true a second placeholder picks a single conversation.
+// the unread count, and the newest message they may see. Its placeholders are the current
+// time and that person. With one=true a third picks a single conversation. Text nests the
+// person has no access to are in it: chatSummaries leaves them out. A nest's people are
+// looked at one by one only where a rule could hide that nest from someone.
 func chatSummarySQL(one bool) string {
 	filter := ""
 	if one {
@@ -25,7 +27,7 @@ func chatSummarySQL(one bool) string {
 	return fmt.Sprintf(`SELECT b.id, b.kind, b.name, b.topic, b.tree_id, b.last_seq, b.last_activity_ms, b.created_at,
 		b.notify, b.member_role, b.visible_from_seq, b.read_seq, b.hide_rev, b.archived, b.listed, b.tree_role,
 		b.peer_id, b.peer_username, b.peer_name, b.peer_read_seq, b.peer_read_at, b.peer_is_friend, b.peer_deleted, b.shares_read,
-		b.member_count, b.preview_seq, b.unread_count, b.mention_count,
+		b.member_count, b.preview_seq, b.unread_count, b.mention_count, b.members_can_pin,
 		COALESCE(pm.id, ''), COALESCE(pm.sender_id, ''), COALESCE(`+spaceNameSQL("pmt", "pmp", "pmu")+`, ''),
 		COALESCE(pm.kind, ''), COALESCE(pm.body, ''), pm.system_json, COALESCE(pm.created_at, ''),
 		CASE WHEN pm.deleted_at IS NULL THEN 0 ELSE 1 END
@@ -36,6 +38,7 @@ func chatSummarySQL(one bool) string {
 			cm.role AS member_role, cm.visible_from_seq AS visible_from_seq, cm.read_seq AS read_seq, cm.hide_rev AS hide_rev,
 			CASE WHEN cm.archived_at IS NULL THEN 0 ELSE 1 END AS archived,
 			CASE WHEN cm.listed THEN 1 ELSE 0 END AS listed,
+			CASE WHEN c.members_can_pin THEN 1 ELSE 0 END AS members_can_pin,
 			COALESCE(tm.role, '') AS tree_role,
 			COALESCE(peer.user_id, '') AS peer_id,
 			COALESCE(pu.username, '') AS peer_username,
@@ -47,9 +50,18 @@ func chatSummarySQL(one bool) string {
 			) THEN 1 ELSE 0 END AS peer_is_friend,
 			CASE WHEN pu.deleted_at IS NULL THEN 0 ELSE 1 END AS peer_deleted,
 				CASE WHEN COALESCE(ms.read_dm, TRUE) AND COALESCE(ps.read_dm, TRUE) THEN 1 ELSE 0 END AS shares_read,
-			CASE WHEN c.kind = 'nest'
-				THEN (SELECT COUNT(*) FROM tree_members x WHERE x.tree_id = c.tree_id AND x.state = 'joined')
-				ELSE (SELECT COUNT(*) FROM chat_members x WHERE x.conversation_id = c.id AND x.state = 'joined')
+			CASE WHEN c.kind <> 'nest'
+				THEN (SELECT COUNT(*) FROM chat_members x WHERE x.conversation_id = c.id AND x.state = 'joined')
+				WHEN EXISTS (
+					SELECT 1 FROM tree_access_rules hides
+					WHERE hides.tree_id = c.tree_id AND hides.level = 0 AND (
+						(hides.kind = 'text' AND hides.target_id IN ('', c.id))
+						OR (hides.scope = 'label' AND EXISTS (
+							SELECT 1 FROM tree_room_labels hl
+							WHERE hl.tree_id = c.tree_id AND hl.label_id = hides.target_id AND hl.kind = 'text' AND hl.room_id = c.id))))
+				THEN (SELECT COUNT(*) FROM tree_members x WHERE x.tree_id = c.tree_id AND x.state = 'joined'
+				      AND `+roomLevelSQL(layoutKindText, "x.tree_id", "c.id", "x.user_id", "x.role")+` > 0)
+				ELSE (SELECT COUNT(*) FROM tree_members x WHERE x.tree_id = c.tree_id AND x.state = 'joined')
 			END AS member_count,
 			COALESCE((
 				SELECT m.seq FROM chat_messages m
@@ -102,7 +114,7 @@ func (s *Server) chatSummaries(q chatQuerier, userID, onlyID string) ([]ChatConv
 	if !capabilities.ReadMessages {
 		return []ChatConversation{}, nil
 	}
-	args := []any{userID}
+	args := []any{database.Now(), userID}
 	if onlyID != "" {
 		args = append(args, onlyID)
 	}
@@ -115,7 +127,7 @@ func (s *Server) chatSummaries(q chatQuerier, userID, onlyID string) ([]ChatConv
 	for rows.Next() {
 		var item ChatConversation
 		var memberRole, treeRole, peerID, peerUsername, peerName string
-		var archived, listed, peerIsFriend, peerDeleted, sharesRead int
+		var archived, listed, peerIsFriend, peerDeleted, sharesRead, membersCanPin int
 		var peerReadSeq, previewSeq int64
 		var peerReadAt sql.NullString
 		var preview ChatMessagePreview
@@ -126,7 +138,7 @@ func (s *Server) chatSummaries(q chatQuerier, userID, onlyID string) ([]ChatConv
 			&item.ID, &item.Kind, &item.Name, &item.Topic, &item.TreeID, &item.LastSeq, &item.LastActivityMs, &item.CreatedAt,
 			&item.Notify, &memberRole, &item.VisibleFromSeq, &item.ReadSeq, &item.HideRev, &archived, &listed, &treeRole,
 			&peerID, &peerUsername, &peerName, &peerReadSeq, &peerReadAt, &peerIsFriend, &peerDeleted, &sharesRead,
-			&item.MemberCount, &previewSeq, &item.UnreadCount, &item.MentionCount,
+			&item.MemberCount, &previewSeq, &item.UnreadCount, &item.MentionCount, &membersCanPin,
 			&preview.ID, &preview.SenderID, &preview.SenderName, &preview.Kind, &previewBody, &previewSystem, &preview.CreatedAt,
 			&previewDeleted,
 		); err != nil {
@@ -157,9 +169,9 @@ func (s *Server) chatSummaries(q chatQuerier, userID, onlyID string) ([]ChatConv
 			item.CanSend = true
 			item.CanManage = memberRole == "owner"
 		case chatKindNest:
+			// What they may do there is filled in below, with their access.
 			item.Role = treeRole
-			item.CanSend = true
-			item.CanManage = treeRoleAllows(treeRole, treeActionManageRooms)
+			item.MembersCanPin = membersCanPin != 0
 		case chatKindSaved:
 			item.Role = memberRole
 			item.Name = "Saved messages"
@@ -167,9 +179,6 @@ func (s *Server) chatSummaries(q chatQuerier, userID, onlyID string) ([]ChatConv
 		case chatKindRaven:
 			item.Role = memberRole
 			item.Name = "Raven"
-		}
-		if !capabilities.SendMessages {
-			item.CanSend = false
 		}
 		if preview.ID != "" {
 			preview.Seq = previewSeq
@@ -189,6 +198,14 @@ func (s *Server) chatSummaries(q chatQuerier, userID, onlyID string) ([]ChatConv
 		return nil, err
 	}
 	rows.Close()
+	if conversations, err = chatWithNestAccess(q, userID, conversations); err != nil {
+		return nil, err
+	}
+	if !capabilities.SendMessages {
+		for i := range conversations {
+			conversations[i].CanSend = false
+		}
+	}
 	ids := []any{}
 	for _, c := range conversations {
 		if p := c.LastMessage; p != nil && !p.Deleted {
@@ -230,8 +247,9 @@ func (s *Server) ensureNestChatRows(userID string) error {
 		 JOIN tree_members tm ON tm.tree_id = c.tree_id AND tm.user_id = ? AND tm.state = 'joined'
 		 WHERE c.kind = 'nest' AND c.status = 'active'
 		   AND NOT EXISTS (SELECT 1 FROM chat_members x WHERE x.conversation_id = c.id AND x.user_id = ?)
+		   AND `+roomLevelSQL(layoutKindText, "tm.tree_id", "c.id", "tm.user_id", "tm.role")+` > 0
 		 ON CONFLICT (conversation_id, user_id) DO NOTHING`,
-		userID, now, now, now, userID, userID,
+		userID, now, now, now, userID, userID, now,
 	)
 	return err
 }
@@ -783,8 +801,14 @@ func (s *Server) updateChatConversation(c *fiber.Ctx) error {
 	var input struct {
 		Name  *string `json:"name"`
 		Topic *string `json:"topic"`
+		// MembersCanPin is a text room's setting. It is changed on its own, not with the
+		// name or the description, so each change gets its own line in the room.
+		MembersCanPin *bool `json:"membersCanPin"`
 	}
 	if err := c.BodyParser(&input); err != nil {
+		return errChatInvalidBody
+	}
+	if input.MembersCanPin != nil && (input.Name != nil || input.Topic != nil) {
 		return errChatInvalidBody
 	}
 
@@ -807,6 +831,9 @@ func (s *Server) updateChatConversation(c *fiber.Ctx) error {
 	}
 	if access.Kind == chatKindDM || !access.CanManage {
 		return errChatNotAllowed
+	}
+	if input.MembersCanPin != nil {
+		return s.setChatMembersCanPin(c, tx, access, user, *input.MembersCanPin, seq, now)
 	}
 	name, topic := access.Name, access.Topic
 	if input.Name != nil {
@@ -846,6 +873,37 @@ func (s *Server) updateChatConversation(c *fiber.Ctx) error {
 	return s.chatConversationResponse(c, fiber.StatusOK, user.ID, access)
 }
 
+// setChatMembersCanPin turns a text room's "members can pin" setting on or off, inside
+// updateChatConversation's transaction (the lock is held and seq is taken). The change is
+// written into the room as a line everyone can read, so who changed it is not hidden.
+// Pins that members made stay when it is turned off.
+func (s *Server) setChatMembersCanPin(c *fiber.Ctx, tx *database.Tx, access chatAccess, user User, on bool, seq int64, now string) error {
+	if access.Kind != chatKindNest {
+		return errChatPinsNestOnly
+	}
+	if on == access.MembersCanPin {
+		_ = tx.Rollback()
+		return s.chatConversationResponse(c, fiber.StatusOK, user.ID, access)
+	}
+	if _, err := tx.Exec(`UPDATE chat_conversations SET members_can_pin = ? WHERE id = ?`, on, access.ConversationID); err != nil {
+		return err
+	}
+	message, err := chatInsertSystemMessage(tx, access.ConversationID, user, seq, now, fiber.Map{"event": "pinning_changed", "membersCanPin": on})
+	if err != nil {
+		return err
+	}
+	recipients, err := s.chatAudience(tx, access, "")
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.publishChatMessage("message.created", message, seq, nil, recipients, time.Now())
+	access.MembersCanPin = on
+	return s.chatConversationResponse(c, fiber.StatusOK, user.ID, access)
+}
+
 // chatDeleteConversationTx removes a conversation and everything in it. Marking it
 // deleted comes first: it takes the row lock, so a send racing with the delete waits and
 // then finds the conversation gone instead of writing into rows that are being removed.
@@ -864,6 +922,7 @@ func chatDeleteConversationTx(tx *database.Tx, conversationID string) error {
 	}
 	for _, statement := range []string{
 		`DELETE FROM chat_reactions WHERE conversation_id = ?`,
+		`DELETE FROM chat_pins WHERE conversation_id = ?`,
 		`DELETE FROM chat_message_hides WHERE conversation_id = ?`,
 		`DELETE FROM chat_messages WHERE conversation_id = ?`,
 		`DELETE FROM chat_members WHERE conversation_id = ?`,
@@ -879,14 +938,17 @@ func chatDeleteConversationTx(tx *database.Tx, conversationID string) error {
 
 // chatHideTextNestTx deletes a text nest for everyone without destroying what was
 // written in it: the conversation is marked deleted, which every read and write already
-// treats as gone, and it leaves the tree's layout. Its messages and read positions stay
-// in the database, and go with the tree if the tree is ever deleted.
+// treats as gone, and it leaves the tree's layout, labels and access rules. Its messages
+// and read positions stay in the database, and go with the tree if the tree is ever
+// deleted.
 func chatHideTextNestTx(tx *database.Tx, conversationID string) error {
 	if _, err := tx.Exec(`UPDATE chat_conversations SET status = 'deleted', updated_at = ? WHERE id = ?`, database.Now(), conversationID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`DELETE FROM tree_layout_items WHERE kind = 'text' AND item_id = ?`, conversationID)
-	return err
+	if _, err := tx.Exec(`DELETE FROM tree_layout_items WHERE kind = 'text' AND item_id = ?`, conversationID); err != nil {
+		return err
+	}
+	return deleteRoomAccessTx(tx, layoutKindText, conversationID)
 }
 
 // deleteChatForTreeTx removes a tree's text nests, categories and layout along with the
@@ -907,6 +969,7 @@ func deleteChatForTreeTx(tx *database.Tx, treeID string) error {
 	}
 	for _, statement := range []string{
 		`DELETE FROM chat_reactions WHERE conversation_id IN ` + nests,
+		`DELETE FROM chat_pins WHERE conversation_id IN ` + nests,
 		`DELETE FROM chat_message_hides WHERE conversation_id IN ` + nests,
 		`DELETE FROM chat_messages WHERE conversation_id IN ` + nests,
 		`DELETE FROM chat_members WHERE conversation_id IN ` + nests,
@@ -1177,10 +1240,12 @@ func (s *Server) chatReadAudience(q chatQuerier, access chatAccess, category, re
 	switchOn := chatReadSwitchSQL(category, "s")
 	if access.Kind == chatKindNest {
 		return stringColumnTx(q,
-			`SELECT tm.user_id FROM tree_members tm
+			`SELECT tm.user_id FROM chat_conversations c
+			 JOIN tree_members tm ON tm.tree_id = c.tree_id AND tm.state = 'joined'
 			 LEFT JOIN chat_user_settings s ON s.user_id = tm.user_id
-			 WHERE tm.tree_id = ? AND tm.state = 'joined' AND tm.user_id <> ? AND `+switchOn,
-			access.TreeID, readerID)
+			 WHERE c.id = ? AND tm.user_id <> ? AND `+switchOn+`
+			   AND `+roomLevelSQL(layoutKindText, "tm.tree_id", "c.id", "tm.user_id", "tm.role")+` > 0`,
+			access.ConversationID, readerID, database.Now())
 	}
 	return stringColumnTx(q,
 		`SELECT cm.user_id FROM chat_members cm
@@ -1236,8 +1301,9 @@ func (s *Server) getChatSeen(c *fiber.Ctx) error {
 	membership := `cm.state = 'joined'`
 	args := []any{}
 	if access.Kind == chatKindNest {
-		membership = `EXISTS (SELECT 1 FROM tree_members tm WHERE tm.tree_id = ? AND tm.user_id = cm.user_id AND tm.state = 'joined')`
-		args = append(args, access.TreeID)
+		membership = `EXISTS (SELECT 1 FROM tree_members tm WHERE tm.tree_id = ? AND tm.user_id = cm.user_id AND tm.state = 'joined'
+			AND ` + roomLevelSQL(layoutKindText, "tm.tree_id", "cm.conversation_id", "tm.user_id", "tm.role") + ` > 0)`
+		args = append(args, access.TreeID, database.Now())
 	}
 	furthestArgs := append(append([]any{}, args...), access.ConversationID, user.ID)
 	if err := s.db.QueryRow(
@@ -1430,7 +1496,7 @@ func (s *Server) notifyReadSwitch(userID, category string) error {
 			 JOIN chat_members o ON o.conversation_id = c.id AND o.state = 'joined'
 			 WHERE me.user_id = ? AND me.state = 'joined'`, kind, userID)
 	default:
-		visibility := "private"
+		visibility, now := "private", database.Now()
 		if category == chatReadPublicSpace {
 			visibility = "public"
 		}
@@ -1440,7 +1506,10 @@ func (s *Server) notifyReadSwitch(userID, category string) error {
 			 JOIN trees t ON t.id = me.tree_id AND t.visibility = ?
 			 JOIN chat_conversations c ON c.tree_id = t.id AND c.kind = 'nest' AND c.status = 'active'
 			 JOIN tree_members o ON o.tree_id = t.id AND o.state = 'joined'
-			 WHERE me.user_id = ? AND me.state = 'joined'`, visibility, userID)
+			 WHERE me.user_id = ? AND me.state = 'joined'
+			   AND `+roomLevelSQL(layoutKindText, "me.tree_id", "c.id", "me.user_id", "me.role")+` > 0
+			   AND `+roomLevelSQL(layoutKindText, "o.tree_id", "c.id", "o.user_id", "o.role")+` > 0`,
+			visibility, userID, now, now)
 	}
 	if err != nil {
 		return err

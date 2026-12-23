@@ -9,22 +9,29 @@ import { ImageViewer } from "@/components/chat/ImageViewer";
 import { Composer } from "@/components/chat/Composer";
 import { ConversationAvatar, SystemBadge } from "@/components/chat/ConversationRow";
 import { MessageList, type MessageListHandle } from "@/components/chat/MessageList";
+import { PinnedMessagesButton } from "@/components/chat/PinnedMessages";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
 import { failureText } from "@/lib/chat/errors";
 import { notifies } from "@/lib/chat/notify";
+import { pinLimits } from "@/lib/chat/pins";
 import { canSelect, clickSelection, selectionAfterKey, startSelection, type MessageSelection } from "@/lib/chat/selection";
 import { canShow, isLibraryMessage, pollLimits, reactionLimits, summaryOf } from "@/lib/chat/attachments";
 import { addToTray } from "@/lib/chat/composerTray";
 import { dropsClaimed } from "@/lib/library/dropTarget";
 import { libraryCapabilities, type LibraryItem } from "@/lib/library/types";
+import { RoomMeta } from "@/components/RoomLabels";
+import { useShowRoomLabels } from "@/lib/roomLabelPreference";
+import { RoomAccessNote } from "@/components/RoomAccessNote";
+import { accessOfRoom, accessUntil, boundaryLine, labelsOfRoom } from "@/lib/roomAccessView";
+import { useNow } from "../useNow";
 import { excerptOf, textNestsOfTree } from "@/lib/chat/reducer";
 import type { MentionCandidate, MentionResolver, MentionTarget } from "@/lib/chat/mentions";
 import type { ChatStore } from "@/lib/chat/store";
 import type { ChatAttachment, ChatMember, ChatMessage, ChatPollDraft, ConversationState, PreparedAttachment } from "@/lib/chat/types";
-import { EmptyState, PersonAvatar } from "../atoms";
+import { EmptyState, PersonAvatar, PresenceLine } from "../atoms";
 import { personNestAction, personStatus } from "../people";
 import { displayNameFor, PRESENCE, type RavenShellData, type RavenView, type ShellPerson } from "../state";
 import type { NestEntryController } from "../useNestEntry";
@@ -195,6 +202,17 @@ function OpenConversation({
   // this conversation's own tree only; anything else reads as unknown.
   const chatState = useChatState(chat);
   const treeDetails = summary.treeId ? data.getTreeDetails(summary.treeId) : undefined;
+  // The labels and your access come with the tree's layout, fetched the first time it is needed.
+  const treeId = summary.treeId ?? "";
+  const layout = treeId ? chatState?.layouts[treeId] : undefined;
+  const hasLayout = Boolean(layout);
+  useEffect(() => {
+    if (treeId && !hasLayout) void chat.loadLayout(treeId).catch(() => undefined);
+  }, [chat, hasLayout, treeId]);
+  const now = useNow();
+  const access = summary.kind === "nest" ? accessOfRoom(layout, "text", id, summary.access) : undefined;
+  const showLabels = useShowRoomLabels();
+  const labels = summary.kind === "nest" && showLabels ? labelsOfRoom(layout, "text", id) : [];
   const people = useMemo(() => {
     if (summary.kind === "nest") {
       return (treeDetails?.members ?? []).filter((member) => member.state === "joined").map((member) => ({ id: member.userId, username: member.username, name: displayNameFor(member) }));
@@ -280,6 +298,12 @@ function OpenConversation({
   const openPerson = useCallback((userId: string) => onNavigate({ kind: "user", id: userId }), [onNavigate]);
   const openSpace = useCallback((treeId: string) => onNavigate({ kind: "tree", id: treeId }), [onNavigate]);
   const limitsForReactions = useMemo(() => reactionLimits(data.serverProperties.properties), [data.serverProperties.properties]);
+  // Pins live only in a space's text rooms, and only on a server that has them.
+  const pinsHere = summary.kind === "nest" && pinLimits(data.serverProperties.properties) !== null;
+  const loadPins = useCallback(() => void chat.loadPins(id), [chat, id]);
+  const goToPinned = useCallback((message: ChatMessage) => list.current?.goTo(message.seq), []);
+  const unpin = useCallback((message: ChatMessage) => chat.setPinned(id, message.id, false), [chat, id]);
+  const membersCanPin = useCallback((on: boolean) => chat.setMembersCanPin(id, on), [chat, id]);
   const startSelecting = useCallback((message: ChatMessage) => {
     setReplyingTo(null);
     setEditing(null);
@@ -379,7 +403,9 @@ function OpenConversation({
 
   // Their presence and status, as in the sidebar. "Around" needs no words there, but here
   // the line would otherwise be empty, so it is said.
-  const status = peer && !peer.presenceUnknown ? personStatus(peer, data) ?? PRESENCE[peer.presence].label : null;
+  const status = peer && !peer.presenceUnknown
+    ? <PresenceLine words={personStatus(peer, data) ?? PRESENCE[peer.presence].label} status={peer.status} />
+    : null;
   const subtitle: ReactNode = connection === "offline"
     ? <span className="text-warning">Reconnecting… Messages you send will go when Raven is back online.</span>
     : summary.kind === "dm"
@@ -388,7 +414,7 @@ function OpenConversation({
         ? undefined
         : summary.kind === "group"
         ? `${summary.memberCount} ${summary.memberCount === 1 ? "person" : "people"}`
-        : [tree?.name, summary.topic].filter(Boolean).join(" · ") || undefined;
+        : [tree?.name, boundaryLine(access), access?.level === "full" ? accessUntil(access, now) : "", summary.topic].filter(Boolean).join(" · ") || undefined;
 
   const intro = summary.kind === "dm"
     ? `Messages here are between you and ${name}.${summary.peerReadSeq !== undefined && sharesReadStatus && !summary.peerDeleted ?" You can each see when the other has read them; Settings › Messages turns that off." : ""}`
@@ -398,6 +424,10 @@ function OpenConversation({
       ? "Only you can see this. Keep notes here, or add messages from any conversation."
       : summary.kind === "group"
       ? "Only people in this group can read it. Anyone added later sees messages from then on."
+      : access?.limited
+      ? `The owner of ${tree?.name ?? "this place"} chooses who can read and write here.`
+      : access?.level === "view"
+      ? `Members of ${tree?.name ?? "this place"} can write here. You can read.`
       : `Everyone in ${tree?.name ?? "this place"} can read and write here.`;
 
   const confirmation = confirming ? describeConfirmation(confirming, name, summary.kind) : null;
@@ -413,7 +443,13 @@ function OpenConversation({
           )
         }
         title={name}
-        badge={summary.kind === "raven" ? <SystemBadge /> : undefined}
+        badge={
+          summary.kind === "raven" ? (
+            <SystemBadge />
+          ) : access?.level === "view" || labels.length ? (
+            <RoomMeta access={access} kind="text" labels={labels} focusable className="max-w-[50%] shrink-0" />
+          ) : undefined
+        }
         subtitle={subtitle}
         titleLink={summary.kind === "dm" && summary.peer ? { label: `Open ${name}’s profile`, onOpen: () => onNavigate({ kind: "user", id: summary.peer!.id }) } : undefined}
         actions={
@@ -426,6 +462,22 @@ function OpenConversation({
                 people={(summary.treeId ? data.getTreeDetails(summary.treeId)?.members ?? [] : [])
                   .filter((member) => member.userId !== data.user?.id && member.state === "joined")
                   .map((member) => ({ id: member.userId, name: displayNameFor(member) }))}
+              />
+            ) : null}
+            {pinsHere ? (
+              <PinnedMessagesButton
+                pins={conversation.pins}
+                me={me}
+                canPin={Boolean(summary.canPin)}
+                canManage={summary.canManage}
+                canWrite={summary.canSend}
+                membersCanPin={Boolean(summary.membersCanPin)}
+                onMembersCanPin={summary.canManage ? membersCanPin : undefined}
+                nest={data.labels.nestSingular.toLowerCase()}
+                resolve={mentionResolver}
+                onLoad={loadPins}
+                onGo={goToPinned}
+                onUnpin={unpin}
               />
             ) : null}
             {peer ? <PersonActions person={peer} data={data} media={media} entry={entry} onNavigate={onNavigate} /> : null}
@@ -506,6 +558,7 @@ function OpenConversation({
           selection={selection}
           onToggleSelected={toggleSelected}
           mentions={mentions}
+          pins={pinsHere}
         />
 
         {selection ? (
@@ -546,6 +599,8 @@ function OpenConversation({
             mentionResolver={mentionResolver}
             nestHeading={data.labels.nestPlural}
           />
+        ) : summary.kind === "nest" ? (
+          <RoomAccessNote access={{ ...access, level: "view" }} kind="text" now={now} className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-5 text-center" />
         ) : (
           <p className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-5 text-center text-small text-muted-foreground">
             {summary.peerDeleted
@@ -562,7 +617,7 @@ function OpenConversation({
       </div>
 
       {polls ? (
-        <PollDialog open={writingPoll} onOpenChange={setWritingPoll} limits={polls} allowAnonymous={summary.kind !== "dm"} replyingTo={replyingTo?.senderName} onSend={sendPoll} />
+        <PollDialog open={writingPoll && summary.canSend} onOpenChange={setWritingPoll} limits={polls} allowAnonymous={summary.kind !== "dm"} replyingTo={replyingTo?.senderName} onSend={sendPoll} />
       ) : null}
 
       {forwarding ? (

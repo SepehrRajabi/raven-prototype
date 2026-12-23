@@ -2,7 +2,10 @@ use std::{
     collections::HashMap,
     fs,
     path::Path,
-    sync::{atomic::AtomicBool, Arc, RwLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, RwLock,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -42,6 +45,7 @@ use crate::audio::safety::{
     chain_cpu_estimate, chain_latency_samples, clamp_channel_gain, clamp_output_volume_db,
     clamp_safety_limiter_ceiling, health_from_meter,
 };
+use crate::media_eligibility;
 use tokio::sync::Mutex as AsyncMutex;
 
 pub const AUDIO_STATE_CHANGED_EVENT: &str = "audio-state-changed";
@@ -64,6 +68,7 @@ pub struct NativeAudioCapabilityReport {
     pub issues: Vec<String>,
     pub supported_source_types: Vec<AudioSourceType>,
     pub supports_microphone: bool,
+    pub supports_monitoring: bool,
     pub supports_system_audio: bool,
     pub supports_app_audio: bool,
     pub supports_screen_audio: bool,
@@ -85,6 +90,9 @@ pub struct AudioRuntime {
     /// Push to talk's gate: true silences microphones. Shared with capture so a key press
     /// reaches the audio thread without a lock.
     talk_gate: Arc<AtomicBool>,
+    /// "Headset call mode" turned off. Shared with capture, whose supervisor reopens the
+    /// microphone when it changes.
+    avoid_headset_call_mode: Arc<AtomicBool>,
 }
 
 pub struct AudioOps {
@@ -99,13 +107,18 @@ impl Default for AudioRuntime {
         let engine = AudioEngine::default();
         let output = engine.output_mixer();
         let talk_gate = Arc::new(AtomicBool::new(false));
+        let avoid_headset_call_mode = Arc::new(AtomicBool::new(false));
         Self {
             ops: AsyncMutex::new(AudioOps {
                 engine,
-                capture: CaptureRuntimeManager::with_talk_gate(Arc::clone(&talk_gate)),
+                capture: CaptureRuntimeManager::new(
+                    Arc::clone(&talk_gate),
+                    Arc::clone(&avoid_headset_call_mode),
+                ),
             }),
             output,
             talk_gate,
+            avoid_headset_call_mode,
         }
     }
 }
@@ -1894,6 +1907,7 @@ pub fn audio_get_capabilities() -> NativeAudioCapabilityReport {
         issues,
         supported_source_types,
         supports_microphone: true,
+        supports_monitoring: cfg!(not(mobile)),
         supports_system_audio: system_audio_available,
         supports_app_audio: cfg!(any(target_os = "windows", target_os = "macos")),
         supports_screen_audio: false,
@@ -1953,6 +1967,20 @@ pub fn audio_set_output_muted(
     let snapshot = update_session(&state, |session| session.output_muted = muted)?;
     emit_audio_state_changed(&app, &snapshot)?;
     Ok(snapshot)
+}
+
+/// Whether Raven may use a Bluetooth headset's microphone, which puts the headset in call
+/// mode. When not, another microphone is captured in its place (see `headset`). A running
+/// microphone moves within a supervision tick; the chosen device is kept.
+#[tauri::command]
+pub fn audio_set_headset_call_mode(
+    state: State<'_, SharedAudioEngineState>,
+    allowed: bool,
+) -> Result<(), AudioStateError> {
+    audio_runtime(&state)?
+        .avoid_headset_call_mode
+        .store(!allowed, Ordering::Relaxed);
+    Ok(())
 }
 
 /// While deafened, keep hearing others' shared system and app audio (satellites). Voices stay
@@ -2650,6 +2678,8 @@ pub async fn audio_connect_room(
     url: String,
     token: String,
 ) -> Result<AudioMixerState, AudioStateError> {
+    media_eligibility::require_call(&app)
+        .map_err(|message| AudioStateError::MediaPublisherFailed { message })?;
     let shared = Arc::clone(state.inner());
     let runtime = audio_runtime(&shared)?;
     let mut ops = runtime.ops.lock().await;
@@ -2736,7 +2766,12 @@ pub async fn audio_set_call_active(
     state: State<'_, SharedAudioEngineState>,
     active: bool,
 ) -> Result<AudioMixerState, AudioStateError> {
+    if active {
+        media_eligibility::require_call(&app)
+            .map_err(|message| AudioStateError::MediaPublisherFailed { message })?;
+    }
     // Before capture can start: a push to talk user's first samples are already gated.
+    #[cfg(not(mobile))]
     crate::push_to_talk::set_call_active(&app, active);
     mutate_audio_state(&app, &state, |engine| {
         engine.capture_demand.call_active = active;
@@ -3155,10 +3190,26 @@ async fn reconcile_media(
     state: &SharedAudioEngineState,
     ops: &mut AudioOps,
 ) -> Result<Option<String>, AudioStateError> {
-    let (sources, demand) = {
+    let (mut sources, mut demand) = {
         let guard = state.read().map_err(|_| AudioStateError::StatePoisoned)?;
         (guard.mixer.local_sources.clone(), guard.capture_demand)
     };
+    if !media_eligibility::audio_allowed(app) {
+        demand.call_active = false;
+        demand.monitoring = false;
+        tokio::task::block_in_place(|| ops.engine.output_mixer().stop());
+    }
+    // A denied microphone never prevents receiving or publishing other eligible
+    // sources, and checking the permission never opens an OS prompt.
+    let microphone_denied = !media_eligibility::microphone_permitted(app);
+    if microphone_denied {
+        for source in &mut sources {
+            if source.source_type == AudioSourceType::Microphone {
+                source.enabled = false;
+                source.publishing = false;
+            }
+        }
+    }
     // Reconcile published LiveKit tracks first so the capture manager can attach the
     // matching publish sinks to the (possibly already running) capture threads.
     // LiveKit refuses a limited connection's audio, and leaves the attempt hanging.
@@ -3181,7 +3232,7 @@ async fn reconcile_media(
             render_reference,
         )
     });
-    if !outcome.runtime_updates.is_empty() {
+    if !outcome.runtime_updates.is_empty() || microphone_denied {
         let mut guard = state.write().map_err(|_| AudioStateError::StatePoisoned)?;
         for (source_id, runtime) in outcome.runtime_updates {
             if let Some(source) = guard
@@ -3196,8 +3247,37 @@ async fn reconcile_media(
                 source.runtime = runtime;
             }
         }
+        // The user's desired `enabled` stays; only the reported runtime says it is blocked.
+        if microphone_denied {
+            for source in &mut guard.mixer.local_sources {
+                if source.source_type == AudioSourceType::Microphone && source.enabled {
+                    source.runtime.status = AudioSourceRuntimeStatus::Error;
+                    source.runtime.error =
+                        Some("Raven does not have microphone permission.".to_string());
+                }
+            }
+        }
     }
     Ok(publication_error.or(outcome.first_error))
+}
+
+/// Re-apply eligibility after a MobileNative lifecycle, focus or permission change.
+#[cfg(mobile)]
+pub(crate) async fn resync_audio_eligibility(app: &AppHandle) {
+    let shared = app.state::<SharedAudioEngineState>().inner().clone();
+    let Ok(runtime) = audio_runtime(&shared) else {
+        return;
+    };
+    let mut ops = runtime.ops.lock().await;
+    if let Err(error) = reconcile_media(app, &shared, &mut ops).await {
+        eprintln!("[mobile-native] audio interruption reconcile failed: {error}");
+    }
+    if media_eligibility::audio_allowed(app)
+        && ops.engine.is_connected()
+        && !runtime.output.is_running()
+    {
+        runtime.output.start(app, &shared);
+    }
 }
 
 async fn mutate_audio_state<F>(

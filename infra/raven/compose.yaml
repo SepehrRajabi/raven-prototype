@@ -115,6 +115,8 @@ services:
       # "on" lets the server read the pages people link to in chat, for link previews.
       RAVEN_LINK_PREVIEWS: ${RAVEN_LINK_PREVIEWS:-off}
       RAVEN_TRUSTED_PROXIES: ${RAVEN_TRUSTED_PROXIES:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}
+      # The web app is served from the updates host (/app/); desktop's origins are allowed already.
+      RAVEN_CORS_ALLOWED_ORIGINS: ${RAVEN_CORS_ALLOWED_ORIGINS:-https://updates.rvn.bluehour.cloud}
     volumes:
       - /srv/raven/media:/var/lib/raven/media
     depends_on:

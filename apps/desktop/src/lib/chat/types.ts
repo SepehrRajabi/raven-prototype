@@ -1,6 +1,8 @@
 // What the server sends for text chat, and what the client keeps about it.
 // The wire shapes mirror services/api/internal/http/chat.go.
 
+import type { RoomAccess } from "@/lib/roomAccess";
+
 export type ChatKind = "dm" | "group" | "nest" | "saved" | "raven";
 
 export interface ChatUser {
@@ -66,8 +68,10 @@ export interface ChatSystemPayload {
   type?: "admin" | "event" | string;
   /** The words of an `admin` message. Plain text: never parse it. */
   text?: string;
-  event?: "group_created" | "members_added" | "member_left" | "member_removed" | "renamed" | "topic_changed" | string;
+  event?: "group_created" | "members_added" | "member_left" | "member_removed" | "renamed" | "topic_changed" | "pinning_changed" | string;
   name?: string;
+  /** A `pinning_changed` line: whether members may now pin in this room. */
+  membersCanPin?: boolean;
   user?: ChatUser;
   users?: ChatUser[];
   /** An `event` message: an invitation from a space, with the names as they were when sent. */
@@ -156,6 +160,23 @@ export interface ChatPoll {
   voters: number;
   /** The viewer's choices, by position. */
   myVotes: number[];
+  /** What leaves this chat, as whoever asked set it. Older servers leave these out. */
+  forwardable?: boolean;
+  copyResults?: boolean;
+  copyVoters?: boolean;
+  /** Set on a saved or forwarded copy: the results are the original poll's, voted on there. */
+  mirror?: ChatPollMirror;
+}
+
+export interface ChatPollMirror {
+  /** The original poll was removed: only the question and answers are left. */
+  gone?: boolean;
+  /** Counts are left out: the viewer can't read the original, and fewer than `minVoters` voted. */
+  hidden?: boolean;
+  minVoters?: number;
+  /** The asker shows copies only whether the poll is open, and `voters` unless `votersHidden`. */
+  status?: boolean;
+  votersHidden?: boolean;
 }
 
 /** A poll as it is written, before it is sent. */
@@ -164,6 +185,24 @@ export interface ChatPollDraft {
   options: Array<{ text: string; correct: boolean; feedback?: string }>;
   multiple: boolean;
   anonymous: boolean;
+  /** Who may see it outside this chat. Sent only to servers that take them (`copySettings`). */
+  forwardable?: boolean;
+  copyResults?: boolean;
+  copyVoters?: boolean;
+}
+
+/** What leaves the chat: whether a poll can be forwarded, and what its copies show. */
+export interface ChatPollPrivacy {
+  forwardable: boolean;
+  copyResults: boolean;
+  copyVoters: boolean;
+}
+
+/** Who pinned a message in a text room, and when (UTC). Absent when it is not pinned. */
+export interface ChatPin {
+  byId: string;
+  byName: string;
+  at: string;
 }
 
 export interface ChatMessage {
@@ -188,6 +227,8 @@ export interface ChatMessage {
   system?: ChatSystemPayload;
   /** Set on a copy: a message saved or forwarded from elsewhere. */
   origin?: ChatOrigin;
+  /** Set while the message is pinned in its text room. Never on a deleted message. */
+  pin?: ChatPin;
   createdAt: string;
   editedAt?: string;
   deletedAt?: string;
@@ -216,9 +257,15 @@ export interface ChatConversation {
   peer?: ChatUser;
   role: string;
   canSend: boolean;
+  /** Your own access to a text room of a space. Absent from an older server. */
+  access?: RoomAccess;
   /** The other person in a direct message deleted their account. */
   peerDeleted?: boolean;
   canManage: boolean;
+  /** A text room's setting: members who can write there may pin too. */
+  membersCanPin?: boolean;
+  /** Whether the viewer may pin messages here. Only text rooms have it. */
+  canPin?: boolean;
   memberCount: number;
   lastSeq: number;
   lastActivityMs: number;
@@ -326,10 +373,24 @@ export interface TreeLayoutItem {
   id: string;
   categoryId?: string;
   position: number;
+  /** The room's labels you may see. Absent from an older server. */
+  labelIds?: string[];
+  /** Your own access. A room you have none in is not listed. Absent from an older server. */
+  access?: RoomAccess;
+}
+
+/** A label the owner can put on rooms. Members see it only when `visible`. */
+export interface TreeLabel {
+  id: string;
+  name: string;
+  visible: boolean;
+  position: number;
 }
 
 export interface TreeLayout {
   treeId: string;
+  /** Absent from an older server, which has no labels. */
+  labels?: TreeLabel[];
   categories: TreeCategory[];
   items: TreeLayoutItem[];
 }
@@ -441,6 +502,20 @@ export interface ConversationState {
   typing: Record<string, TypingPerson>;
   /** Who has seen the last message. Absent until fetched. */
   seen?: ChatSeen;
+  /** The room's pinned messages. Absent until someone opens the list (text rooms only). */
+  pins?: PinnedMessages;
+}
+
+/**
+ * The pinned messages of a text room, newest pin first. Fetched when the list is opened,
+ * then kept in step by every copy of a message that arrives (events, pages, changes).
+ */
+export interface PinnedMessages {
+  /** `loading` only before the first answer; a refresh keeps showing what is there. */
+  status: "loading" | "loaded" | "error";
+  items: ChatMessage[];
+  /** Why the last fetch failed, in words the person can act on. */
+  error?: string;
 }
 
 export type ChatConnection = "connecting" | "live" | "offline";

@@ -1,8 +1,11 @@
 import { memo, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Copy } from "lucide-react";
 import { toast } from "@/components/ui/toast";
+import { Tooltip } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
-import { emojiOnlyCount, parseMessage, type Inline } from "@/lib/chat/format";
+import { copyCode, copyInlineCode, sayCopied } from "@/lib/chat/copyCode";
+import { emojiOnlyCount, parseLinks, parseMessage, type Inline } from "@/lib/chat/format";
 import { useHighlightedCode } from "@/lib/chat/highlight";
 import { removedNestText, type MentionResolver, type MentionTarget } from "@/lib/chat/mentions";
 import { isWebAddress } from "@/lib/chat/webAddress";
@@ -40,12 +43,15 @@ export interface MentionContext {
   onOpen?: (target: MentionTarget, id: string) => void;
 }
 
-/** A 12 or 14 px face that sits in a line of text. */
+/**
+ * A 12 or 14 px face that sits in a line of text. The initial is out of the flow: in it, the
+ * line would run through that small letter and the circle would hang lower than a picture.
+ */
 function Face({ id, name, presence, className }: { id: string; name: string; presence?: Presence; className?: string }) {
   const [failed, setFailed] = useState(false);
   return (
     <span className={cn("relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full bg-accent text-[8px] font-semibold leading-none text-foreground/80", className)} aria-hidden title={name}>
-      {failed ? <bdi>{Array.from(name.trim())[0]?.toUpperCase() ?? "R"}</bdi> : <img src={api.userAvatarUrl(id)} alt="" draggable={false} className="h-full w-full rounded-full object-cover" onError={() => setFailed(true)} />}
+      {failed ? <bdi className="absolute inset-0 flex items-center justify-center">{Array.from(name.trim())[0]?.toUpperCase() ?? "R"}</bdi> : <img src={api.userAvatarUrl(id)} alt="" draggable={false} className="h-full w-full rounded-full object-cover" onError={() => setFailed(true)} />}
       {presence ? <PresenceDot presence={presence} className="absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 opacity-0 transition-opacity group-hover/mention:opacity-100" /> : null}
     </span>
   );
@@ -66,10 +72,12 @@ function Mention({ node, context }: { node: Extract<Inline, { type: "mention" }>
       );
     }
     const isMe = node.id === context.me;
+    // The gap is the face's: the name is isolated and reads in its own direction, so a margin
+    // at its start would fall on the far side of a Latin name in a Persian sentence.
     const inner = (
       <>
-        <Face id={node.id} name={person.name} presence={person.presence} className="translate-y-[2px]" />
-        <bdi className={cn("ml-1 font-medium decoration-subtle underline-offset-2 group-hover/mention:underline", isMe ? "font-semibold text-foreground" : "text-foreground")}>{person.name}</bdi>
+        <Face id={node.id} name={person.name} presence={person.presence} className="me-1 translate-y-[2px]" />
+        <bdi className={cn("font-medium decoration-subtle underline-offset-2 group-hover/mention:underline", isMe ? "font-semibold text-foreground" : "text-foreground")}>{person.name}</bdi>
       </>
     );
     // A tinted chip, so a mention reads as a mention and not as plain text; yours is stronger.
@@ -105,6 +113,28 @@ function Mention({ node, context }: { node: Extract<Inline, { type: "mention" }>
   ) : <span className={doorway}>{inner}</span>;
 }
 
+/**
+ * Inline code copies itself when clicked. The code stays plain text in the line, not a
+ * control: focusing it on mouse down would cancel a drag that starts on it, and people
+ * select parts of messages across code. Keyboard and screen reader users reach the copy
+ * through a hidden button just before it, and the focus ring is drawn on the code.
+ */
+function InlineCode({ text }: { text: string }) {
+  return (
+    <>
+      <button type="button" aria-label={`Copy ${text}`} onClick={(event) => copyInlineCode(event, text)} className="peer sr-only" />
+      <code
+        dir="ltr"
+        title="Copy"
+        onClick={(event) => copyInlineCode(event, text)}
+        className="rv-mono cursor-pointer rounded-chip bg-card px-1 py-px text-small transition-colors hover:bg-popover [.peer:focus-visible+&]:outline [.peer:focus-visible+&]:outline-2 [.peer:focus-visible+&]:outline-offset-2 [.peer:focus-visible+&]:outline-ring"
+      >
+        {text}
+      </code>
+    </>
+  );
+}
+
 function renderInline(nodes: Inline[], keyPrefix = "", context?: MentionContext): ReactNode[] {
   return nodes.map((node, index) => {
     const key = `${keyPrefix}${index}`;
@@ -120,7 +150,7 @@ function renderInline(nodes: Inline[], keyPrefix = "", context?: MentionContext)
       case "strike":
         return <s key={key}>{renderInline(node.children, `${key}.`, context)}</s>;
       case "code":
-        return <code key={key} dir="ltr" className="rv-mono rounded-chip bg-card px-1 py-px text-small">{node.text}</code>;
+        return <InlineCode key={key} text={node.text} />;
       case "link":
         // The address is shown as written, left to right, so it reads the same in a
         // Persian sentence as in an English one.
@@ -133,13 +163,34 @@ function renderInline(nodes: Inline[], keyPrefix = "", context?: MentionContext)
   });
 }
 
-/** A fenced block, coloured when its fence names a language the highlighter knows. */
+/**
+ * A fenced block, coloured when its fence names a language the highlighter knows. Copy
+ * sits in its own column beside the code, so it never covers a line and stays in place
+ * while a long line scrolls sideways.
+ */
 function CodeBlock({ text, language }: { text: string; language?: string }) {
   const runs = useHighlightedCode(language, text);
+  const copy = (event: MouseEvent<HTMLButtonElement>) => {
+    // The block belongs to a message row; the click is the button's alone.
+    event.stopPropagation();
+    void copyCode(text).then(sayCopied);
+  };
   return (
-    <pre dir="ltr" className="rv-mono my-1 overflow-x-auto whitespace-pre rounded-control bg-card px-2.5 py-2 text-small">
-      {runs ? runs.map((run, index) => (run.className ? <span key={index} className={run.className}>{run.text}</span> : run.text)) : text}
-    </pre>
+    <div dir="ltr" className="group/code my-1 flex items-start rounded-control bg-card">
+      <pre dir="ltr" className="rv-mono min-w-0 flex-1 overflow-x-auto whitespace-pre py-2 pe-1 ps-2.5 text-small">
+        {runs ? runs.map((run, index) => (run.className ? <span key={index} className={run.className}>{run.text}</span> : run.text)) : text}
+      </pre>
+      <Tooltip label="Copy">
+        <button
+          type="button"
+          aria-label="Copy code"
+          onClick={copy}
+          className="m-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-subtle opacity-0 transition-[opacity,color,background-color] hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover/code:opacity-100 [@media(hover:none)]:opacity-100"
+        >
+          <Copy className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      </Tooltip>
+    </div>
   );
 }
 
@@ -161,4 +212,13 @@ export const MessageText = memo(function MessageText({ body, className, mentions
       )}
     </div>
   );
+});
+
+/**
+ * A line that is not a message, such as a poll's question: web addresses open in the
+ * browser, and nothing else is read as formatting. No preview card is drawn for them.
+ */
+export const LinkedText = memo(function LinkedText({ text }: { text: string }) {
+  const nodes = useMemo(() => parseLinks(text), [text]);
+  return <>{renderInline(nodes)}</>;
 });

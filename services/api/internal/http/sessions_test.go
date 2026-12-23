@@ -8,21 +8,28 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	profilemedia "raven/services/api/internal/media"
 )
 
+// memoryProfileMedia is safe for concurrent use: link previews store images from their own goroutine.
 type memoryProfileMedia struct {
+	mu      sync.Mutex
 	objects map[string]profilemedia.Object
 }
 
 func (m *memoryProfileMedia) Put(_ context.Context, key string, body []byte, contentType string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.objects[key] = profilemedia.Object{Bytes: append([]byte(nil), body...), ContentType: contentType}
 	return nil
 }
 
 func (m *memoryProfileMedia) Get(_ context.Context, key string) (profilemedia.Object, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	object, ok := m.objects[key]
 	if !ok {
 		return profilemedia.Object{}, sql.ErrNoRows
@@ -31,6 +38,8 @@ func (m *memoryProfileMedia) Get(_ context.Context, key string) (profilemedia.Ob
 }
 
 func (m *memoryProfileMedia) Delete(_ context.Context, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	delete(m.objects, key)
 	return nil
 }
@@ -721,8 +730,11 @@ func TestFriendsExposePresenceAndHeartbeatRestoresSelectedStatus(t *testing.T) {
 	if err := json.Unmarshal(friendsResponse, &friends); err != nil {
 		t.Fatal(err)
 	}
-	if friends.Friends[0].PresenceState != "invisible" || friends.Friends[0].Reachability != "unavailable" {
-		t.Fatalf("heartbeat should restore selected invisible status, got %+v", friends.Friends[0])
+	if friends.Friends[0].PresenceState != "offline" || friends.Friends[0].Reachability != "unavailable" {
+		t.Fatalf("a friend must not be told someone is Invisible, got %+v", friends.Friends[0])
+	}
+	if own, err := server.presenceForUser(bob); err != nil || own.State != "invisible" || own.Reachability != "unavailable" {
+		t.Fatalf("heartbeat should restore selected invisible status, got %+v (%v)", own, err)
 	}
 }
 

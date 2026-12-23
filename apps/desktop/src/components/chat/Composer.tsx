@@ -24,7 +24,7 @@ import { cn } from "@/lib/utils";
 import { AttachmentTray } from "./AttachmentTray";
 import { Avatar } from "@/components/ui/avatar";
 import { api } from "@/lib/api";
-import { filterCandidates, fromTokens, mentionQuery, mentionToken, toTokens, type MentionCandidate, type MentionResolver, type PickedMention } from "@/lib/chat/mentions";
+import { filterCandidates, fromTokens, mentionQuery, mentionsAsText, mentionToken, toTokens, type MentionCandidate, type MentionResolver, type PickedMention } from "@/lib/chat/mentions";
 import { NestGlyph } from "@/shells/ravenv1/atoms";
 
 /** The server refuses anything longer. */
@@ -292,9 +292,9 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
   };
 
   const context = editing
-    ? { icon: <Pencil className="h-4 w-4" />, title: "Editing message", text: excerptOf(editing.body), cancel: onCancelEdit, label: "Stop editing" }
+    ? { icon: <Pencil className="h-4 w-4" />, title: "Editing message", text: mentionsAsText(excerptOf(editing.body), mentionResolver), cancel: onCancelEdit, label: "Stop editing" }
     : replyingTo
-      ? { icon: <CornerUpLeft className="h-4 w-4" />, title: `Replying to ${replyingTo.senderName}`, text: messageExcerpt(excerptOf(replyingTo.body), summaryOf(replyingTo)), cancel: onCancelReply, label: "Cancel reply" }
+      ? { icon: <CornerUpLeft className="h-4 w-4" />, title: `Replying to ${replyingTo.senderName}`, text: mentionsAsText(messageExcerpt(excerptOf(replyingTo.body), summaryOf(replyingTo)), mentionResolver), cancel: onCancelReply, label: "Cancel reply" }
       : null;
 
   return (
@@ -304,7 +304,8 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
           <span className="shrink-0 text-subtle">{context.icon}</span>
           <div className="min-w-0 flex-1">
             <div className="truncate text-caption font-medium"><bdi>{context.title}</bdi></div>
-            <div dir="auto" className="truncate text-caption text-muted-foreground">{context.text}</div>
+            {/* Persian text keeps its reading order but stays under the title, as in a reply quote. */}
+            <div dir="auto" className="truncate text-caption text-muted-foreground [text-align:match-parent]">{context.text}</div>
           </div>
           <button type="button" aria-label={context.label} onClick={context.cancel} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-subtle transition-colors hover:bg-accent hover:text-foreground">
             <X className="h-4 w-4" />

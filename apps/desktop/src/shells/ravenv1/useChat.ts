@@ -10,7 +10,7 @@ import { seedAttachment } from "@/lib/chat/media";
 import { hasUnread } from "@/lib/chat/reducer";
 import { accountScope } from "@/lib/chat/outbox";
 import { ChatStore } from "@/lib/chat/store";
-import type { ChatEvent, ChatState, ConversationState } from "@/lib/chat/types";
+import type { ChatConversation, ChatEvent, ChatState, ConversationState } from "@/lib/chat/types";
 import { eventStream } from "@/lib/eventStream";
 import { setTaskbarUnread } from "@/lib/taskbarBadge";
 import { trayCommands } from "@/lib/tray";
@@ -56,6 +56,10 @@ export function useChat(data: RavenShellData): ChatStore | null {
         if (update.type.startsWith("friend") || update.type.startsWith("tree.")) next.accessMayHaveChanged();
         if (update.type === "tree.layout_updated" || update.type === "stream.reconnected") {
           for (const treeId of Object.keys(next.getState().layouts)) void next.loadLayout(treeId).catch(() => undefined);
+        }
+        // The layout carries your own access, and only the rooms and labels you may see.
+        if (update.type === "tree.access_changed") {
+          for (const treeId of update.treeId ? [update.treeId] : Object.keys(next.getState().layouts)) void next.loadLayout(treeId).catch(() => undefined);
         }
       },
     });
@@ -168,6 +172,14 @@ export function useTreeChatSummaries(store: ChatStore | null): Map<string, TreeC
 }
 
 /** Whether any direct message or group that is not archived has something unread. */
+/**
+ * Your conversation with Raven (event notices and messages from the server's admins), once
+ * the server has started it. Its unread count lights the People lens, so it is listed there.
+ */
+export function useRavenConversation(store: ChatStore | null): ChatConversation | null {
+  return useChatSelector(store, (state) => Object.values(state.conversations).find(({ summary }) => summary.kind === "raven" && !summary.archived)?.summary ?? null, null);
+}
+
 export function useMessagesUnread(store: ChatStore | null): boolean {
   return useChatSelector(store, (state) => Object.values(state.conversations).some(({ summary }) => summary.kind !== "nest" && summary.kind !== "saved" && !summary.archived && summary.unreadCount > 0), false);
 }

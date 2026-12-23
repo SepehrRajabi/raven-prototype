@@ -12,12 +12,14 @@ import { cn } from "@/lib/utils";
 import { PersonAvatar, SectionLabel } from "./atoms";
 import { filterPeople, type FriendsAndGroupsRow } from "./friendsAndGroups";
 import { OFFLINE_RANK, personStatus, reachRank } from "./people";
+import { statusCaption } from "@/lib/status";
 import { focusGlobalSearch } from "./searchFocus";
 import { PRESENCE, type RavenShellData, type RavenView } from "./state";
-import { useChatState, useFriendsAndGroups, useOpenPerson, useOpenSaved } from "./useChat";
+import { useChatState, useFriendsAndGroups, useOpenPerson, useOpenSaved, useRavenConversation } from "./useChat";
 
 /**
- * The People lens: who you can talk to. A find field, Saved messages, then friends and groups
+ * The People lens: who you can talk to. A find field, Saved messages, Raven's messages once
+ * there are any, then friends and groups
  * in one list. A friend's row opens your conversation with them, a group's row opens the
  * group. Friends keep their place by reachability, offline friends come last and dimmed, and
  * unread is a count on the row. Typing in the field filters in place and also finds people
@@ -37,6 +39,7 @@ export function SidebarFriendsAndGroups({
 }) {
   const { shown, offline, activePersonId, activeConversationId } = useFriendsAndGroups(chat, data, view);
   const { open: openPerson, openingId } = useOpenPerson(chat, onNavigate);
+  const raven = useRavenConversation(chat);
   const state = useChatState(chat);
   const [query, setQuery] = useState("");
   const [newGroupOpen, setNewGroupOpen] = useState(false);
@@ -202,6 +205,11 @@ export function SidebarFriendsAndGroups({
       ) : (
         <>
           {chat && data.user ? <SavedRow chat={chat} data={data} view={view} onNavigate={onNavigate} /> : null}
+          {raven ? (
+            <div className="mb-px">
+              <ConversationRowCompact conversation={raven} active={activeConversationId === raven.id} onOpen={(id) => onNavigate({ kind: "chat", id })} />
+            </div>
+          ) : null}
           {listLabel}
           {rows.length ? <div className="space-y-px">{rows.map(row)}</div> : <p className="px-2 py-1 text-small text-muted-foreground">Search for someone to add them as a friend.</p>}
         </>
@@ -260,7 +268,8 @@ function PersonRow({
 }) {
   const { person, conversation, former } = row;
   const unread = conversation?.unreadCount ?? 0;
-  const status = former ? null : caption || personStatus(person, data);
+  const shared = former ? "" : statusCaption(person.status);
+  const status = former ? null : caption || personStatus(person, data) || shared;
   const away = former || reachRank(person) >= OFFLINE_RANK;
   return (
     <button
@@ -269,7 +278,7 @@ function PersonRow({
       disabled={opening}
       aria-busy={opening || undefined}
       aria-current={active ? "page" : undefined}
-      title={former ? person.name : `${person.name} · ${PRESENCE[person.presence].label}`}
+      title={former ? person.name : [person.name, PRESENCE[person.presence].label, shared && `\u2068${shared}\u2069`].filter(Boolean).join(" · ")}
       className={cn(
         "flex h-9 w-full items-center gap-2.5 rounded-control px-2 text-left transition-colors disabled:cursor-progress",
         active ? "bg-secondary" : "hover:bg-secondary/60",
@@ -287,7 +296,7 @@ function PersonRow({
       </span>
       <MutedIndicator conversation={conversation} />
       <MentionDot count={conversation?.mentionCount} />
-      {unread ? <UnreadCount count={unread} /> : status ? <span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground">{status}</span> : null}
+      {unread ? <UnreadCount count={unread} /> : status ? <span dir="auto" className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground">{status}</span> : null}
     </button>
   );
 }

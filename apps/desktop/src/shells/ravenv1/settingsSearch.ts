@@ -12,6 +12,7 @@ import type { UILabelCopy } from "./state";
 
 export type UserSettingsSection =
   | "profile"
+  | "status"
   | "messages"
   | "library"
   | "sessions"
@@ -30,6 +31,7 @@ export type UserSettingsSection =
 
 export const SETTINGS_PAGE_LABELS: Record<UserSettingsSection, string> = {
   profile: "Profile",
+  status: "Status",
   messages: "Messages",
   library: "GIFs and stickers",
   sessions: "Password and devices",
@@ -105,6 +107,19 @@ function pages({ labels, mac }: SettingsSearchContext): PageSpec[] {
       ],
     },
     {
+      page: "status",
+      keywords: ["custom status", "what i'm doing", "activity", "playing", "presence", "mood"],
+      sections: [
+        { title: "Your status", keywords: ["set status", "clear status", "emoji"] },
+        { title: `${labels.treePlural} that see it`, keywords: ["share status", "share activity", "who sees", "privacy", "visibility"] },
+        {
+          title: "What you’re using",
+          keywords: ["activity", "game", "playing", "listening", "apps", "rich presence"],
+          items: ["Share what you’re using"],
+        },
+      ],
+    },
+    {
       page: "messages",
       keywords: ["chat", "text"],
       sections: [
@@ -142,7 +157,9 @@ function pages({ labels, mac }: SettingsSearchContext): PageSpec[] {
       keywords: ["look", "style"],
       sections: [
         { title: "Theme", keywords: ["colour", "color", "dark", "accent"], items: [{ title: "Strength", keywords: ["saturation"] }, { title: "Depth", keywords: ["darkness", "contrast"] }] },
+        { title: "Custom themes", keywords: ["css", "file", "load", "import", "export", "editor", "preset", "colours", "colors"], items: [{ title: "Built-in theme", keywords: ["reset", "default"] }] },
         { title: "Words", keywords: ["labels", "names", "terminology", "tree", "nest", "space", "room"], items: ["Tree and Nest", "Space and Room"] },
+        { title: "Labels", keywords: ["tags", "room labels", "nest labels", "hide labels"], items: [`Show labels on ${nest}s`] },
         { title: "Speaking colour", keywords: ["speaking color", "talking", "ring", "mic level"] },
         { title: "Bottom bar", keywords: ["dock", "order", "buttons", "rearrange"] },
       ],

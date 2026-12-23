@@ -131,7 +131,7 @@ func (s *Server) revokeAuthSession(c *fiber.Ctx) error {
 
 // revokeSession signs one sign-in out, named by its public id. Its stored session data
 // goes, and its live event streams and relay connections end at once rather than at
-// their next check.
+// their next check, as does the activity it was showing.
 func (s *Server) revokeSession(sessionID, now string) error {
 	var tokenHash sql.NullString
 	err := s.db.QueryRow(`SELECT token_hash FROM auth_sessions WHERE id = ?`, sessionID).Scan(&tokenHash)
@@ -147,7 +147,7 @@ func (s *Server) revokeSession(sessionID, now string) error {
 		}
 	}
 	s.endSessionStreams(sessionID)
-	return nil
+	return s.endActivityOf(sessionID)
 }
 
 // sessionForToken finds the live sign-in a token belongs to: its public id, its account

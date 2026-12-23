@@ -114,12 +114,16 @@ func (s *Server) queryChatMessages(q chatQuerier, viewerID string, floor int64, 
 	if err := withChatReactions(q, messages); err != nil {
 		return nil, err
 	}
+	if err := withChatPins(q, messages); err != nil {
+		return nil, err
+	}
 	if err := withChatLinkPreviews(q, messages); err != nil {
 		return nil, err
 	}
 	if err := s.withChatOrigins(q, viewerID, messages); err != nil {
 		return nil, err
 	}
+	limitChatPollMirrors(messages)
 	return messages, nil
 }
 
@@ -143,11 +147,17 @@ func (s *Server) loadChatMessage(q chatQuerier, conversationID, messageID, viewe
 	if err = withChatReactions(q, messages); err != nil {
 		return ChatMessage{}, err
 	}
+	if err = withChatPins(q, messages); err != nil {
+		return ChatMessage{}, err
+	}
 	if err = withChatLinkPreviews(q, messages); err != nil {
 		return ChatMessage{}, err
 	}
-	err = s.withChatOrigins(q, viewerID, messages)
-	return messages[0], err
+	if err = s.withChatOrigins(q, viewerID, messages); err != nil {
+		return ChatMessage{}, err
+	}
+	limitChatPollMirrors(messages)
+	return messages[0], nil
 }
 
 // chatNextSeq takes the conversation's next sequence number. It must be the first
@@ -442,7 +452,7 @@ func (s *Server) storeChatMessage(sender User, conversationID, clientMessageID, 
 	if !access.CanSend {
 		return chatStored{}, access.sendError()
 	}
-	if body, err = chatCheckNestMentions(tx, access, body); err != nil {
+	if body, err = chatCheckNestMentions(tx, access, sender.ID, body); err != nil {
 		return chatStored{}, err
 	}
 
@@ -630,7 +640,7 @@ func (s *Server) editChatMessage(c *fiber.Ctx) error {
 	if !access.CanSend {
 		return access.sendError()
 	}
-	if body, err = chatCheckNestMentions(tx, access, body); err != nil {
+	if body, err = chatCheckNestMentions(tx, access, user.ID, body); err != nil {
 		return err
 	}
 
@@ -868,11 +878,14 @@ func (s *Server) deleteChatMessageForEveryoneOnce(c *fiber.Ctx, strict bool) err
 	return c.JSON(fiber.Map{"message": message})
 }
 
-// chatEraseMessageTx erases a message's text, its reactions and its files, and leaves the
-// marker. seq is the conversation's new sequence number, already taken. It returns who
-// is to be told. Only access.ConversationID, Kind and TreeID are read.
+// chatEraseMessageTx erases a message's text, its reactions, its pin and its files, and
+// leaves the marker. seq is the conversation's new sequence number, already taken. It
+// returns who is to be told. Only access.ConversationID, Kind and TreeID are read.
 func (s *Server) chatEraseMessageTx(tx *database.Tx, access chatAccess, messageID, actorID string, seq int64, now string) ([]chatRecipient, error) {
 	if _, err := tx.Exec(`DELETE FROM chat_reactions WHERE message_id = ?`, messageID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM chat_pins WHERE message_id = ?`, messageID); err != nil {
 		return nil, err
 	}
 	if err := chatDeletePollsTx(tx, `message_id = ?`, messageID); err != nil {

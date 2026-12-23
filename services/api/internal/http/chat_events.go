@@ -14,7 +14,7 @@ import (
 type ChatEvent struct {
 	// Type is one of:
 	//   message.created     a new message (Seq, Message)
-	//   message.updated     an edit, reaction, or a message deleted for everyone (Seq, Message)
+	//   message.updated     an edit, reaction, pin or unpin, or a message deleted for everyone (Seq, Message)
 	//   conversation.bump   something changed that this person may not see (Seq only)
 	//   message.hidden      you removed a message for yourself on another device
 	//   conversation.read   someone's read position moved (UserID, ReadSeq, ReadAt)
@@ -111,7 +111,8 @@ func (s *Server) publishChatMessageViews(eventType string, message ChatMessage, 
 		for _, pollView := range chatPollViews(message.Poll, view.userIDs) {
 			shown := message
 			shown.Origin = view.origin
-			shown.Poll = pollView.poll
+			// A copy of a poll leaves small results out for people who cannot read the original.
+			shown.Poll = pollView.poll.forSource(view.origin)
 			s.publishChatEvent(ChatEvent{Type: eventType, ConversationID: message.ConversationID, Seq: seq, Message: &shown}, pollView.userIDs)
 		}
 	}

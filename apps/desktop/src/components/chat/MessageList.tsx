@@ -9,7 +9,7 @@ import { unreadLabel } from "@/lib/chat/reducer";
 import { buildRows, type ChatRow as Row } from "@/lib/chat/rows";
 import { canSelect, type MessageSelection } from "@/lib/chat/selection";
 import { lastVisibleIndex, renderedRowBoxes } from "@/lib/chat/visibility";
-import type { ChatAttachment, ChatMessage, ConversationState, PendingMessage } from "@/lib/chat/types";
+import type { ChatAttachment, ChatMessage, ConversationState, PendingMessage, ChatPollPrivacy } from "@/lib/chat/types";
 import { MessageRow, PendingRow, type DeliveryStatus } from "./MessageRow";
 import type { MentionContext } from "./MessageText";
 import { SeenBy } from "./SeenBy";
@@ -19,6 +19,8 @@ interface RowHandlers {
   onRemoveLinkPreview?: () => Promise<void>;
   onVote: (options: number[]) => Promise<void>;
   onClosePoll?: () => Promise<void>;
+  onPollPrivacy?: (privacy: ChatPollPrivacy) => Promise<void>;
+  onPin?: (pinned: boolean) => Promise<void>;
 }
 
 /** Virtuoso counts rows from here, leaving room to add older ones in front. */
@@ -131,6 +133,8 @@ export interface MessageListProps {
   /** A click on a message while choosing. `order` is what can be chosen, in order. */
   onToggleSelected?: (message: ChatMessage, shift: boolean, order: string[]) => void;
   mentions?: MentionContext;
+  /** Messages here can be pinned: a text room, on a server that has pins. */
+  pins?: boolean;
 }
 
 /**
@@ -139,7 +143,7 @@ export interface MessageListProps {
  * length scrolls the same.
  */
 export const MessageList = forwardRef<MessageListHandle, MessageListProps>(function MessageList(
-  { store, conversation, me, windowActive, intro, reactionLimits, onReply, onEdit, onRemoveForMe, onDeleteForEveryone, onOpenImage, onOpenPerson, onOpenSpace, onSave, onOpenSource, onForward, onStartSelecting, selection, onToggleSelected, mentions },
+  { store, conversation, me, windowActive, intro, reactionLimits, onReply, onEdit, onRemoveForMe, onDeleteForEveryone, onOpenImage, onOpenPerson, onOpenSpace, onSave, onOpenSource, onForward, onStartSelecting, selection, onToggleSelected, mentions, pins = false },
   ref,
 ) {
   const { summary, messages, pending } = conversation;
@@ -318,12 +322,15 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
           onRemoveLinkPreview: mine && canSend ? () => store.removeLinkPreview(id, messageId) : undefined,
           onVote: (options) => store.votePoll(id, messageId, options),
           onClosePoll: mine && canSend ? () => store.closePoll(id, messageId) : undefined,
+          onPollPrivacy: mine && canSend ? (privacy) => store.setPollPrivacy(id, messageId, privacy) : undefined,
+          // Who may pin or unpin which message is decided per message, by pinActions.
+          onPin: pins ? (pinned) => store.setPinned(id, messageId, pinned) : undefined,
         };
         cache.set(key, handlers);
       }
       return handlers;
     };
-  }, [store, id, canSend]);
+  }, [store, id, canSend, pins]);
   const toggleSelected = useCallback(
     (toggled: ChatMessage, shift: boolean) => onToggleSelected?.(toggled, shift, selectable),
     [onToggleSelected, selectable],
@@ -402,7 +409,7 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
           if (row.kind === "pending") {
             return (
               <div className="mx-auto w-full max-w-3xl px-6">
-                <PendingRow pending={row.pending} onRetry={retry} onDiscard={discard} />
+                <PendingRow pending={row.pending} mentions={mentions} onRetry={retry} onDiscard={discard} />
               </div>
             );
           }
@@ -431,6 +438,10 @@ export const MessageList = forwardRef<MessageListHandle, MessageListProps>(funct
                 onRemoveLinkPreview={handlers.onRemoveLinkPreview}
                 onVote={handlers.onVote}
                 onClosePoll={handlers.onClosePoll}
+                onPollPrivacy={handlers.onPollPrivacy}
+                onPin={handlers.onPin}
+                canPin={pins && Boolean(summary.canPin)}
+                canManagePins={pins && summary.canManage}
                 canReply={summary.canSend}
                 canEdit={editable}
                 canDeleteForEveryone={mine || summary.canManage}
