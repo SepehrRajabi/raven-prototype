@@ -67,6 +67,26 @@ The files are served at `https://updates.rvn.bluehour.cloud`.
 A fresh install signs in to `https://mimir.rvn.bluehour.cloud` by default; `-ApiUrl` on
 `build` changes that.
 
+## Web app
+
+The app also runs in a browser, for iPhones: `https://updates.rvn.bluehour.cloud/app/`.
+In Safari, Share → Add to Home Screen gives it an icon and a full screen. Calls end when
+the phone locks or the app is in the background; chat is not affected. The `Web app`
+workflow publishes `Raven_X.Y.Z_web.zip` on the GitHub release; unzip it to `web\dist` and
+upload it by hand (or build it with `cd apps\desktop; bun run web:build`):
+
+```powershell
+ssh raven "rm -rf /srv/raven/releases/app.new"
+scp -r web\dist raven:/srv/raven/releases/app.new
+ssh raven "cd /srv/raven/releases && rm -rf app.old && { [ ! -d app ] || mv app app.old; } && mv app.new app"
+```
+
+The releases container never caches `/app/` itself (`infra/raven/releases-nginx.conf`), and
+the API allows the page's origin (`RAVEN_CORS_ALLOWED_ORIGINS` in `infra/raven/compose.yaml`).
+Both are read when their containers start: after copying the nginx file to
+`/srv/raven/releases-nginx.conf`, run `docker compose restart releases`, and after updating
+`compose.yaml`, `docker compose up -d api` (both in `/srv/raven`).
+
 ## Server images
 
 People who host their own Raven server run it from Docker Hub images
