@@ -79,6 +79,8 @@ All media is native (Rust); the WebView only presents state and bounded frame st
 - `<userId>#video` — the video publisher (`src-tauri/src/video`) for camera and screen/window shares.
 - `<userId>` — the native viewer, which receives remote video.
 
+A new native join on a server with held entry connects all three participants before sending an entry notice. The server makes the connections hidden and grants no send or receive permission. Local microphone capture can warm up during the hold. After the countdown, or immediately in an empty room, the server checks entry again and applies current permissions. The app registers participation and then lets the native engines publish and subscribe. An unsuccessful connection sends no notice. Cancelling or failing after the notice withdraws it. Switching calls leaves the current call before connecting to the next one. Reconnecting to a dropped call skips the hold and notice.
+
 Rules the engines are built around:
 
 - **State and side effects are separate.** The mixer model (`AudioEngineState`, `VideoEngineState`) sits behind a short-lived state lock. The LiveKit connection and capture runtimes sit behind a separate async `ops` lock (`AudioRuntime`, `VideoRuntime`). Commands are async: take `ops`, change the model under the state lock, release it, do the network and device work, then merge the result. Nothing awaits the network or opens a device while holding the state lock, and nothing blocks the UI thread. A room connect gives up after 30 s and a room close is waited for at most 3 s before it finishes in the background, so a dead network cannot hold `ops` (and with it mute, gain and leave).

@@ -107,7 +107,7 @@ const RULES: Rule[] = [
     allowed: (file, line) =>
       inFile(file, "atoms.tsx", "SidebarLive.tsx", "SidebarTreeNests.tsx", "SidebarPeople.tsx", "SidebarRail.tsx", "SidebarGoTo.tsx", "DeviceDock.tsx", "LiveMediaStage.tsx", "badge.tsx", "VoiceOverlayWindow.tsx")
         ? "live dot or glyph, you-are-here, the room someone is in, mic level, speaking"
-        : inFile(file, "SidebarRow.tsx") ? "Join, the one button in the live colour"
+        : inFile(file, "SidebarRow.tsx", "DockEntry.tsx") ? "Join, the one button in the live colour, and the count that follows it"
         : inFile(file, "TreeNestsSection.tsx") && line.includes('NestGlyph kind="voice" live') ? "glyph of a nest with people in it"
         : null,
   },

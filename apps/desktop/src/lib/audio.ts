@@ -483,8 +483,9 @@ export const audioCommands = {
   getNetworkTotals: () => invoke<AudioNetworkTotals>("audio_get_network_totals"),
 
   /** Connect the native audio sidecar to the nest's LiveKit room (Rust owns audio). */
-  connectRoom: (url: string, token: string) =>
-    invoke<AudioMixerState>("audio_connect_room", { url, token }),
+  connectRoom: (url: string, token: string, held = false) =>
+    invoke<AudioMixerState>("audio_connect_room", { url, token, held }),
+  openEntry: () => invoke<AudioMixerState>("audio_open_entry"),
 
   /** Disconnect the native audio sidecar (on leaving the nest). */
   disconnectRoom: () => invoke<AudioMixerState>("audio_disconnect_room"),

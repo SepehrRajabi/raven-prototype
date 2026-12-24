@@ -1,9 +1,10 @@
 import { useRef } from "react";
 import { toast } from "@/components/ui/toast";
-import { ApiError, type LauncherNest, type Nest } from "@/lib/api";
+import type { LauncherNest, Nest } from "@/lib/api";
 import type { ChatStore } from "@/lib/chat/store";
 import { treeCan } from "@/lib/permissions";
 import { accessOfRoom } from "@/lib/roomAccessView";
+import { entryFailureWords, refusedForKnock } from "./entryWords";
 import { listenOnlyIn, ownVoiceAccess } from "./ownAccess";
 import { roomCount } from "./sidebarRooms";
 import type { RavenShellData, RavenView } from "./state";
@@ -84,13 +85,8 @@ export function useRoomJoin({
         else if (result === "joined" && now.kind === "tree" && now.id === nest.treeId) onNavigate({ kind: "nest", id: nestId });
       })
       .catch((failure: unknown) => {
-        if (failure instanceof ApiError && failure.reasonCode === "knock_required") {
-          onNavigate(nestView(nest));
-          return;
-        }
-        // The server's own words match the shell's toast for the same failure, so it is said once.
-        if (failure instanceof ApiError) toast({ title: failure.message, tone: "error" });
-        else toast({ title: `Couldn’t join ${nest.name}.`, description: failure instanceof Error ? failure.message : undefined, tone: "error" });
+        if (refusedForKnock(failure)) onNavigate(nestView(nest));
+        else toast({ ...entryFailureWords(failure, nest.name), tone: "error" });
       });
   };
 

@@ -463,6 +463,7 @@ pub async fn video_connect_room(
     token: String,
     viewer_token: String,
     rejoin: Option<bool>,
+    held: Option<bool>,
 ) -> Result<VideoMixerState, VideoStateError> {
     media_eligibility::require_call(&app)
         .map_err(|message| VideoStateError::EngineFailed { message })?;
@@ -481,6 +482,7 @@ pub async fn video_connect_room(
             &viewer_token,
             &preferences,
             rejoin.unwrap_or(false),
+            held.unwrap_or(false),
         )
         .await
         .map_err(|message| VideoStateError::EngineFailed { message })?;
@@ -490,6 +492,29 @@ pub async fn video_connect_room(
         guard.mixer.session_lost_fatal = false;
     }
     finish_video_mutation(&app, &state, &mut ops).await
+}
+
+/// Open the local video paths after the API has registered the call.
+#[tauri::command]
+pub async fn video_open_entry(
+    app: AppHandle,
+    state: State<'_, SharedVideoEngineState>,
+) -> Result<VideoMixerState, VideoStateError> {
+    let runtime = video_runtime(&state)?;
+    let mut ops = runtime.ops.lock().await;
+    ops.engine
+        .finish_entry()
+        .await
+        .map_err(|message| VideoStateError::EngineFailed { message })?;
+    let (mode, preferences) = {
+        let guard = state.read().map_err(|_| VideoStateError::StatePoisoned)?;
+        (
+            guard.mixer.self_preview_mode,
+            guard.remote_preferences.clone(),
+        )
+    };
+    ops.engine.apply_viewer_subscriptions(mode, &preferences);
+    finish_video_mutation(&app, state.inner(), &mut ops).await
 }
 
 #[tauri::command]

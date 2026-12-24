@@ -66,7 +66,7 @@ export function RavenShellV1() {
     localUserId: data.user?.id,
     listenOnlyIn: (nestId) => listenOnlyIn(data, nestId),
   });
-  const entry = useNestEntry(data.joinNest, media.joinMediaSession, media.cancelMediaJoin);
+  const entry = useNestEntry(data.joinNest, media.joinMediaSession, media.cancelMediaJoin, data.serverProperties.properties.heldNestEntry);
   const leaveCall = media.leaveMediaSession;
   const leaveFromFallback = media.activeNestId ? () => void leaveCall().catch(() => undefined) : undefined;
   // Before chat: files left from the last time are handed over as soon as chat has started.

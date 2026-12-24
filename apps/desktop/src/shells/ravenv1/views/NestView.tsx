@@ -19,6 +19,7 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { AvatarStack, GroupedList, LiveDot, SectionLabel } from "../atoms";
 import { reachRank } from "../people";
+import { entryLine, refusedForKnock } from "../entryWords";
 import { joinSummary, mustKnock } from "../threshold";
 import { useRoomKnock } from "../useRoomKnock";
 import { formatRelativeTime, type RavenShellData, type RavenView } from "../state";
@@ -233,7 +234,8 @@ function NestThreshold({
   const everyone = nestPeople(nest, data);
   const people = everyone.filter((person) => person.id !== selfId);
   const enteringHere = entry.enteringNestId === nest.id;
-  const countdown = entry.pending?.nestId === nest.id ? entry.pending : null;
+  const pending = entry.pending?.nestId === nest.id ? entry.pending : null;
+  const countdown = pending?.phase === "counting" ? pending : null;
   const requested = entry.requestedNestId === nest.id;
   const busyElsewhere = Boolean(entry.enteringNestId && !enteringHere) || media.phase === "leaving";
   const otherNest = media.activeNestId && media.activeNestId !== nest.id ? data.getNest(media.activeNestId) : undefined;
@@ -249,7 +251,7 @@ function NestThreshold({
         if (result === "joined") onNavigate({ kind: "nest", id: nest.id });
       })
       .catch((err: unknown) => {
-        if (err instanceof ApiError && err.reasonCode === "knock_required") setRefused(true);
+        if (refusedForKnock(err)) setRefused(true);
       });
   };
   const roomKnock = useRoomKnock(nest.id, selfId, joinRoom);
@@ -514,8 +516,8 @@ function NestThreshold({
               )
             ) : requested && !enteringHere ? (
               <p role="status" className="text-small text-muted-foreground">You asked to join. Someone inside needs to let you in.</p>
-            ) : countdown ? (
-              <p className="text-small text-muted-foreground">People inside have been told you are coming.</p>
+            ) : pending ? (
+              <p role="status" className="text-small tabular-nums text-muted-foreground">{entryLine(pending)}</p>
             ) : people.length ? (
               <p className="text-small text-muted-foreground">People inside get a few seconds’ notice before you enter.</p>
             ) : null}

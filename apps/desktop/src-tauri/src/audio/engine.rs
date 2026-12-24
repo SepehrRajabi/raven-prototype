@@ -908,6 +908,7 @@ pub struct AudioEngine {
     /// Shared audio is still received while the user's own deafen stops voices.
     receive_satellites_when_deafened: bool,
     subscribe_revoked: bool,
+    entry_held: bool,
     /// Last participant-metadata JSON we pushed, so we only re-send on change.
     published_meta: String,
 }
@@ -932,6 +933,7 @@ impl Default for AudioEngine {
             receive_wanted: true,
             receive_satellites_when_deafened: false,
             subscribe_revoked: false,
+            entry_held: false,
             published_meta: String::new(),
         }
     }
@@ -976,10 +978,13 @@ impl AudioEngine {
         shared: &SharedAudioEngineState,
         url: &str,
         token: &str,
+        held: bool,
     ) -> Result<(), String> {
         if self.connection.is_some() {
             self.disconnect().await;
         }
+        self.entry_held = held;
+        self.apply_remote_receiving();
         self.published_meta.clear();
         // Playback comes up on its own worker and keeps retrying; a missing or busy
         // speaker must not stop the user from joining and being heard.
@@ -1033,7 +1038,17 @@ impl AudioEngine {
         Ok(())
     }
 
+    pub fn entry_held(&self) -> bool {
+        self.entry_held
+    }
+
+    pub fn finish_entry(&mut self) {
+        self.entry_held = false;
+        self.apply_remote_receiving();
+    }
+
     pub async fn disconnect(&mut self) {
+        self.entry_held = false;
         // Stop publishing.
         for (_, entry) in self.publications.drain() {
             entry.drain.abort();
@@ -1107,10 +1122,11 @@ impl AudioEngine {
     }
 
     fn apply_remote_receiving(&mut self) {
+        let can_receive = !self.subscribe_revoked && !self.entry_held;
         let policy = ReceivePolicy {
-            voices: self.receive_wanted && !self.subscribe_revoked,
+            voices: self.receive_wanted && can_receive,
             satellites: (self.receive_wanted || self.receive_satellites_when_deafened)
-                && !self.subscribe_revoked,
+                && can_receive,
         };
         self.receive_remote_audio.store(policy);
         self.apply_remote_subscriptions();
@@ -2033,15 +2049,12 @@ impl AudioEngine {
                         let resync_app = app.clone();
                         let resync_shared = Arc::clone(&shared);
                         // A full reconnect joins again, so what LiveKit allows may have changed.
-                        let limits = server_voice_limits(&room.local_participant());
                         runtime_handle.spawn(async move {
                             crate::audio::state::apply_server_voice_limits(
                                 &resync_app,
                                 &resync_shared,
-                                limits,
                             )
                             .await;
-                            crate::audio::state::resync_media(&resync_app, &resync_shared).await;
                         });
                         // A full reconnect rebuilds the peers from the join response, and the
                         // SDK sends their subscribe requests down the old session, which drops
@@ -2103,17 +2116,15 @@ impl AudioEngine {
                         break;
                     }
                     RoomEvent::ParticipantPermissionChanged {
-                        participant: Participant::Local(local),
+                        participant: Participant::Local(_),
                         ..
                     } => {
                         let limits_app = app.clone();
                         let limits_shared = Arc::clone(&shared);
-                        let limits = server_voice_limits(&local);
                         runtime_handle.spawn(async move {
                             crate::audio::state::apply_server_voice_limits(
                                 &limits_app,
                                 &limits_shared,
-                                limits,
                             )
                             .await;
                         });
@@ -2266,10 +2277,32 @@ impl ServerVoiceLimits {
 pub(crate) fn server_voice_limits(local: &LocalParticipant) -> ServerVoiceLimits {
     local
         .permission()
+        .filter(|permission| !permission.hidden)
         .map(|permission| {
             ServerVoiceLimits::from_grants(permission.can_publish, permission.can_subscribe)
         })
         .unwrap_or_default()
+}
+
+/// UpdateParticipant's HTTP response and the SDK's permission event travel independently.
+pub(crate) async fn wait_for_open_entry(room: &Room) -> Result<(), String> {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if room.connection_state() != ConnectionState::Connected {
+                return Err("The media connection ended before entry opened.".to_string());
+            }
+            if room
+                .local_participant()
+                .permission()
+                .is_some_and(|permission| !permission.hidden)
+            {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .map_err(|_| "The media connection did not open.".to_string())?
 }
 
 fn reconcile_remote_publication(
@@ -2909,6 +2942,21 @@ mod shared_meta_tests {
     fn icon(len: usize) -> String {
         let prefix = "data:image/png;base64,";
         format!("{prefix}{}", "A".repeat(len - prefix.len()))
+    }
+
+    #[test]
+    fn held_entry_blocks_voices_and_satellites_until_open() {
+        let mut engine = AudioEngine::default();
+        engine.entry_held = true;
+        engine.set_receive_satellites_when_deafened(true);
+        assert!(!engine.receives_remote_audio());
+
+        engine.set_subscribe_revoked(true);
+        engine.finish_entry();
+        assert!(!engine.receives_remote_audio());
+
+        engine.set_subscribe_revoked(false);
+        assert!(engine.receives_remote_audio());
     }
 
     #[test]

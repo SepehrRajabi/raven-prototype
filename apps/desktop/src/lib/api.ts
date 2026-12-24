@@ -1581,13 +1581,17 @@ export class ApiClient {
   }
 
   /** Tell the people inside a Nest that you are about to enter. Returns how long to wait. */
-  announceNestEntry(nestId: string) {
-    return this.request<{ notified: number; delaySeconds: number }>(`/v1/nests/${nestId}/entry-notice`, { method: "POST" });
+  announceNestEntry(nestId: string, held = false) {
+    return this.request<{ notified: number; delaySeconds: number }>(`/v1/nests/${nestId}/entry-notice${held ? "?held=1" : ""}`, { method: "POST" });
   }
 
   /** Withdraw a pending entry announcement. */
-  cancelNestEntry(nestId: string) {
-    return this.request<{ notified: number; delaySeconds: number }>(`/v1/nests/${nestId}/entry-notice`, { method: "DELETE" });
+  cancelNestEntry(nestId: string, held = false) {
+    return this.request<void>(`/v1/nests/${nestId}/entry-notice${held ? "?held=1" : ""}`, { method: "DELETE" });
+  }
+
+  openNestEntry(nestId: string) {
+    return this.request<void>(`/v1/nests/${nestId}/enter`, { method: "POST" });
   }
 
   activeSession(nestId: string) {
@@ -1598,8 +1602,11 @@ export class ApiClient {
     return this.request<NestHistory>(`/v1/nests/${nestId}/history`);
   }
 
-  liveKitToken(nestId: string, identity?: "audio" | "video") {
-    const query = identity ? `?identity=${identity}` : "";
+  liveKitToken(nestId: string, identity?: "audio" | "video", held = false) {
+    const params = new URLSearchParams();
+    if (identity) params.set("identity", identity);
+    if (held) params.set("held", "1");
+    const query = params.size ? `?${params}` : "";
     return this.request<LiveKitTokenResponse>(`/v1/nests/${nestId}/livekit-token${query}`, {
       method: "POST",
     });

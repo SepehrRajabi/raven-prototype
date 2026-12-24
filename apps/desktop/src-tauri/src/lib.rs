@@ -52,6 +52,7 @@ pub mod video;
 mod video_playback;
 pub mod workshop;
 
+use audio::state::audio_open_entry;
 use audio::state::{
     audio_add_local_source, audio_add_or_update_remote_track, audio_add_processor_to_local_channel,
     audio_add_processor_to_remote_track, audio_apply_preset_to_local_channel,
@@ -92,6 +93,7 @@ use overlay::{
     overlay_reset_position, overlay_set_content_size, overlay_show, overlay_toggle,
     overlay_update_settings, overlay_update_snapshot,
 };
+use video::state::video_open_entry;
 use video::state::{
     new_shared_video_engine_state, video_connect_room, video_disconnect_room,
     video_get_capabilities, video_get_network_totals, video_get_quality_report, video_get_state,
@@ -236,6 +238,7 @@ pub fn run() {
             audio_publish_audio_source,
             audio_unpublish_audio_source,
             audio_connect_room,
+            audio_open_entry,
             audio_disconnect_room,
             audio_set_call_active,
             audio_set_monitoring,
@@ -274,6 +277,7 @@ pub fn run() {
             video_list_displays,
             video_list_windows,
             video_connect_room,
+            video_open_entry,
             video_disconnect_room,
             video_start_camera,
             video_start_display_share,

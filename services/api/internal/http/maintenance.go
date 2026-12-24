@@ -34,6 +34,7 @@ func (s *Server) startMaintenance() {
 }
 
 func (s *Server) runMaintenance(now time.Time) {
+	s.expireEntryHolds(now)
 	if err := s.expireChatAttachments(now); err != nil {
 		log.Printf("maintenance: expire chat attachments: %v", err)
 	}
@@ -167,11 +168,17 @@ func (s *Server) markPresenceAway(userID string) error {
 // in. It is a courtesy heads-up, not an admission step: the caller must already be
 // allowed to join, and joins on their own after the returned delay.
 func (s *Server) announceNestEntry(c *fiber.Ctx) error {
+	if c.Query("held") == "1" {
+		return s.announceHeldEntry(c)
+	}
 	return s.signalNestEntry(c, "nest.entering")
 }
 
 // cancelNestEntry withdraws a pending entry announcement.
 func (s *Server) cancelNestEntry(c *fiber.Ctx) error {
+	if c.Query("held") == "1" {
+		return s.cancelHeldEntry(c)
+	}
 	return s.signalNestEntry(c, "nest.entering.cancelled")
 }
 
@@ -180,6 +187,9 @@ func (s *Server) signalNestEntry(c *fiber.Ctx, updateType string) error {
 	nest, err := s.findNest(c.Params("id"))
 	if err != nil {
 		return err
+	}
+	if s.activeEntryHold(nest.ID, user.ID, time.Now()) != nil {
+		return errEntryPending
 	}
 	if ok, err := s.canJoinDirectly(user.ID, nest); err != nil || !ok {
 		if err != nil {

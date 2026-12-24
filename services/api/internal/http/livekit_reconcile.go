@@ -74,14 +74,17 @@ func (s *Server) reconcileLiveKit(ctx context.Context) error {
 		if !ok || nestID == "" {
 			continue
 		}
+		unlock := s.entryLocks.lock(nestID)
 		participants, err := s.listLiveKitParticipants(ctx, room)
 		if err != nil {
+			unlock()
 			if liveKitNotFound(err) {
 				continue
 			}
 			return err
 		}
 		s.reconcileLiveKitRoom(room, nestID, participants)
+		unlock()
 	}
 	return nil
 }
@@ -90,7 +93,6 @@ func (s *Server) reconcileLiveKitRoom(room, nestID string, participants []*livek
 	nest, nestErr := s.findNest(nestID)
 	if nestErr != nil && !errors.Is(nestErr, sql.ErrNoRows) {
 		log.Printf("livekit reconcile: read nest: %v", nestErr)
-		return
 	}
 	type verdict struct {
 		allowed bool
@@ -104,6 +106,12 @@ func (s *Server) reconcileLiveKitRoom(room, nestID string, participants []*livek
 			continue
 		}
 		userID, kind := splitParticipantIdentity(participant.Identity)
+		hold := s.activeEntryHold(nestID, userID, time.Now())
+		hidden := participant.Permission.GetHidden()
+		if hidden && !belongsToEntryHold(participant, hold) {
+			s.removeParticipant(room, participant.Identity)
+			continue
+		}
 		v, seen := verdicts[userID]
 		if !seen {
 			v.allowed, v.limits, v.known = s.liveKitParticipantAllowed(nest, nestErr, userID)
@@ -114,6 +122,9 @@ func (s *Server) reconcileLiveKitRoom(room, nestID string, participants []*livek
 		}
 		if !v.allowed {
 			s.removeParticipant(room, participant.Identity)
+			continue
+		}
+		if hidden {
 			continue
 		}
 		want := auth.CallGrantsFor(kind, v.limits).Permission()

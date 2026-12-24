@@ -12,7 +12,7 @@ Contents: [What a view receives](#what-a-view-receives) · [Navigation](#navigat
 |---|---|---|
 | `data` | `RavenShellData` (`state.ts`) | Server state and actions: `user`, `preferences`, `labels`, `trees`, `treeDetails`, `activeNests` (with `currentParticipants`), `people`, `pending`, friends and requests, plus actions such as `createTree`, `knockUser`, `updatePreferences`. |
 | `media` | `RavenMediaAdapterState` | The call and the devices: `phase`, `activeNestId`, `localMicEnabled`, `localCameraEnabled`, `screenSharing`, `localDeafened`, device lists, `toggleMic`, `leaveMediaSession`, `lastError`, `speakingActivity`. |
-| `entry` | `NestEntryController` | Joining: `enter(nestId)`, `cancel()`, `pending` (the countdown), `enteringNestId`, `requestedNestId`. |
+| `entry` | `NestEntryController` | Joining: `enter(nestId)`, `cancel()`, `pending.phase` (`connecting` or `counting`), `pending.secondsLeft`, `enteringNestId`, `requestedNestId`, and `failure` with its stage and whether people were told. |
 | `onNavigate`, `onBack` | functions | Go to a view; leave this view (history back, or Home). |
 
 Things to know about `data` actions:

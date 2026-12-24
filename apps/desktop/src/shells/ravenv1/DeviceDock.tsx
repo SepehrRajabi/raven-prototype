@@ -103,6 +103,7 @@ import {
   type SendQuality,
   type SendQualityReading,
 } from "./sendQuality";
+import { DockEntry } from "./DockEntry";
 import type { NestEntryController } from "./useNestEntry";
 
 const SIGNED_OUT_CALL_SNAPSHOT = {
@@ -193,7 +194,6 @@ export function DeviceDock({
   // A join that has not landed yet. It can be called off from here on any page.
   const pendingNestId = entry.enteringNestId !== media.activeNestId ? entry.enteringNestId : null;
   const pendingName = pendingNestId ? data.getNest(pendingNestId)?.name ?? data.labels.nestSingular : "";
-  const secondsLeft = pendingNestId && entry.pending?.nestId === pendingNestId ? entry.pending.secondsLeft : null;
 
   // A soft note when someone else raises their hand. Lowering is silent, and hands already
   // up when you arrive are not news.
@@ -841,19 +841,12 @@ export function DeviceDock({
           {media.lastError ? <MediaErrorChip media={media} /> : null}
           {sendQuality.quality === "choppy" ? <SendQualityChip quality={sendQuality.quality} reading={sendQuality.reading} /> : null}
           {pendingNestId ? (
-            <>
-              <button
-                type="button"
-                onClick={() => onNavigate({ kind: "nest", id: pendingNestId })}
-                className="flex h-9 min-w-0 items-center rounded-control px-2 text-left text-small transition-colors hover:bg-secondary"
-              >
-                <span className="truncate">
-                  {secondsLeft === null ? "Joining " : `Joining in ${secondsLeft}… `}
-                  <bdi className="font-medium">{pendingName}</bdi>
-                </span>
-              </button>
-              <Button variant="secondary" size="sm" onClick={entry.cancel}>Cancel</Button>
-            </>
+            <DockEntry
+              name={pendingName}
+              pending={entry.pending?.nestId === pendingNestId ? entry.pending : null}
+              onOpen={() => onNavigate({ kind: "nest", id: pendingNestId })}
+              onCancel={entry.cancel}
+            />
           ) : null}
           {media.activeNestId ? (
             <>

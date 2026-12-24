@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"raven/services/api/internal/auth"
 	"raven/services/api/internal/database"
 
 	"github.com/gofiber/fiber/v2"
@@ -389,6 +390,9 @@ func (s *Server) evictFromNest(nestID, userID string) {
 
 // kickFromCall asks LiveKit to disconnect all of one person's participants in a nest.
 func (s *Server) kickFromCall(nestID, userID string) {
+	unlock := s.entryLocks.lock(nestID)
+	defer unlock()
+	s.entryHolds.Delete(entryHoldKey{nestID, userID})
 	room := liveKitSessionName(nestID)
 	for _, identity := range []string{userID, audioParticipantIdentity(userID), videoParticipantIdentity(userID)} {
 		s.removeParticipant(room, identity)
@@ -484,11 +488,41 @@ func (s *Server) liveKitRemoveParticipant(room, identity string) {
 	}()
 }
 
-func (s *Server) liveKitSetParticipantPermission(room, identity string, permission *livekit.ParticipantPermission) {
+func (s *Server) liveKitSetParticipantPermission(room, identity string, _ *livekit.ParticipantPermission) {
 	go func() {
+		nestID, _ := strings.CutPrefix(room, liveKitSessionName(""))
+		unlock := s.entryLocks.lock(nestID)
+		defer unlock()
+		userID, kind := splitParticipantIdentity(identity)
+		unlockVoice := s.entryVoiceLocks.lock(userID)
+		defer unlockVoice()
+		if s.activeEntryHold(nestID, userID, time.Now()) != nil {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), liveKitCallTimeout)
 		defer cancel()
-		_, err := s.liveKitRooms.UpdateParticipant(ctx, &livekit.UpdateParticipantRequest{Room: room, Identity: identity, Permission: permission})
+		participant, err := s.liveKitRooms.GetParticipant(ctx, &livekit.RoomParticipantIdentity{Room: room, Identity: identity})
+		if err != nil {
+			if !liveKitNotFound(err) {
+				log.Printf("livekit: get participant in %s: %v", room, err)
+			}
+			return
+		}
+		if participant.Permission.GetHidden() {
+			return
+		}
+		nest, nestErr := s.findNest(nestID)
+		allowed, limits, known := s.liveKitParticipantAllowed(nest, nestErr, userID)
+		if !known || !allowed {
+			return
+		}
+		// Re-read under the same lock as opening and moderator updates. A queued
+		// reconcile must not restore permissions from before a newer moderation action.
+		permission := auth.CallGrantsFor(kind, limits).Permission()
+		if samePermission(participant.Permission, permission) {
+			return
+		}
+		_, err = s.liveKitRooms.UpdateParticipant(ctx, &livekit.UpdateParticipantRequest{Room: room, Identity: identity, Permission: permission})
 		if err != nil && !liveKitNotFound(err) {
 			log.Printf("livekit: set permission in %s: %v", room, err)
 		}
