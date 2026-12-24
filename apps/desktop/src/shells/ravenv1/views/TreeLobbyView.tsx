@@ -387,7 +387,7 @@ function People({
             <MemberRow
               member={member}
               isSelf={member.userId === selfId}
-              nestName={member.activeNestId ? data.getNest(member.activeNestId)?.name : undefined}
+              nestName={roomOf(member, data)}
               onOpen={member.userId === selfId ? onRenameSelf : () => onNavigate({ kind: "user", id: member.userId })}
             />
           </li>
@@ -407,6 +407,12 @@ function People({
       ) : null}
     </aside>
   );
+}
+
+/** The room they are in: as their app says, or as the room itself lists them, like the sidebar. */
+function roomOf(member: TreeMember, data: RavenShellData) {
+  const id = member.activeNestId ?? data.getPerson(member.userId)?.activeNestIds[0];
+  return id ? data.getNest(id)?.name : undefined;
 }
 
 function MemberRow({ member, isSelf, nestName, onOpen }: { member: TreeMember; isSelf: boolean; nestName?: string; onOpen: () => void }) {
