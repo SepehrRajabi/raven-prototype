@@ -59,52 +59,73 @@ Each has a question it must answer, taken from the design manifesto. If somethin
 want to add does not help answer it, it belongs somewhere else.
 
 ### Title bar — `shells/ravenv1/TopBar.tsx`
-Back and forward, search (Ctrl+K or `/`, arrow keys, Enter, Escape), a Settings gear, the
-"Reaching you" bell (tooltip and label "Reaching you", or "N reaching you"; its panel,
-Home and the sidebar use the same name), window controls. Deliberately absent: the user's
-identity (it is in the dock), a refresh button (state arrives by events), a Home button
-(the sidebar's first row).
+Back and forward, a Settings gear, the "Reaching you" bell (tooltip and label "Reaching
+you", or "N reaching you"; its panel, Home and the sidebar use the same name), window
+controls, and the update notice while a newer version waits. It also mounts Go to
+(`SidebarGoTo`), outside the header so a press in the dialog never drags the window.
+Deliberately absent: a search field (it is Go to, at the top of the sidebar), the user's
+identity (it is in the dock), a refresh button (state arrives by events).
 
 ### Sidebar — `shells/ravenv1/Sidebar.tsx`
-*Who is active, which trees are alive, where can I join quickly?*
-- The server row, which is also Home (tooltip "Home", a small house icon after the name).
-- "Reaching you": pending knocks, invites and requests (`PendingList compact`), only
-  when there are any.
-- Two lenses, one at a time, chosen with the Trees | People switch (the nouns come from
-  `data.labels`): Places answers "where can I go?", People answers "who can I talk to?".
-  The lens is remembered per device and changes **only when the person changes it**.
-  Opening a view that is listed under the other lens never flips it; a "here" row (name
-  and where it sits, clicking it shows that lens) under the switch says where the open
-  view is. There is no heading above the Trees list, because the switch already names
-  it; a quiet "New tree" row ends the list.
-- Places: every tree that has nests has a chevron and, expanded (the default; folded
-  trees are remembered in `raven.sidebar.collapsedTrees`), lists all its nests, voice and
-  text, in the lobby's order (`TreeNests`, `SidebarTreeNests.tsx`; `existingNestRefs` and
-  `orderedNestRefs` in `lib/chat/layout.ts`, categories flattened). A voice nest shows its
-  glyph and name, with `LiveDot` and up to three avatars when people are inside and "Here"
-  when you are in it; it opens the threshold, never the call. A text nest keeps its unread
-  count and event caption. The open nest or chat is highlighted. Live nests are also in the
-  Live strip above the lenses. Nest data is `data.treeDetails`, loaded for every tree you
-  belong to; the sidebar calls no API. The manifesto asks for a live map, not a structure
-  explorer: rows stay one line, bare, with a hover fill.
-- People ("Friends and groups", `SidebarChat.tsx`, ordering in `friendsAndGroups.ts`): one row
-  per friend (round avatar with presence; unread count or status on the right; opens
-  your conversation with them) and per recent group (square initials avatar, no
-  presence; opens the group). Reachable friends, then groups that are unread or active
-  in the last two weeks, then "Offline · N". Rows do not move when a message arrives.
-  Unread is never hidden: an offline friend with unread messages is lifted out of the
-  disclosure, and a former friend's direct message shows while unread. `+` offers New
-  group… and Add a friend… (search). "All conversations" opens the full list. A friend's
-  row is current on their profile and in their conversation.
-- Other people from your trees, in a collapsed group.
-- Collapsed, it is a 60px rail: Home, live nests, a button for the other lens, then the
-  trees or, on People, Saved messages and reachable friends and anything unread, with a
-  dot on each unread avatar.
+*Who is active, which spaces are alive, where can I join quickly?*
 
-Unread has one rule: a neutral **count** on the conversation's own row (`UnreadCount`),
-and a plain **dot** everywhere else that only points towards it: a collapsed tree row,
-the rail, the Windows taskbar icon (`UnreadDot`, `lib/taskbarBadge.ts`). Counts stop at
-"99+". Neither uses `live` or a red. No other badges, no bordered icon tiles.
+**Top, which never moves.** The server's picture (Home), **Go to** with its shortcut, and
+collapse. Under them the two tabs, **Spaces | People** (`SidebarTabs`; nouns from
+`data.labels`). Everything below belongs to the open tab. The tab is remembered per device
+and changes only when the person changes it. Each tab takes half whatever it carries, so
+nothing moves when a message arrives. The closed tab says what waits in it: up to two
+faces, then `+N`, on People (friend requests, knocks and unread messages; their names in
+the tooltip); on Spaces, a count of rooms with new messages. Screen readers get the same
+in words (`peopleTabWords`, `spacesTabWords`).
+
+**Spaces** (`SidebarSpaces`): by place; no people are listed.
+- **Live**: every room with someone in it that you are told of (`SidebarLive`), yours
+  first. Two lines: the room, then its space. Up to three faces; a room that sends no names
+  shows its count.
+- Each space, with its rooms in the owner's order (`SidebarTreeNests`, `spaceRooms`).
+  Rooms with nothing going on fold onto the space's own row ("7 quiet"); a room that is
+  live, unread, open, has an event, or has you in it stays out. Which spaces are unfolded is
+  remembered in `raven.sidebar.openSpaces`.
+- Temporary rooms that are empty, then "New space".
+
+**People** (`SidebarPeople`, `peopleSections` in `friendsAndGroups.ts`): by person; no list
+of rooms.
+- "Reaching you" (`PendingList compact`), only when there are entries. Then Saved messages
+  and Raven's messages.
+- **New**: anyone with unread messages, with the last message. A chat opened from here
+  stays until you leave it (`nextHeld`), so it does not move from under the pointer.
+- **In a room**: the room's name in `live`, Join on hover and keyboard focus.
+- **Around** (status words only when there is something to say), **Groups**, **Away**.
+- "Add a friend…" opens Go to; "New group…" for accounts allowed to make groups.
+
+**Rows** (`SidebarRow`). The whole row opens; only its buttons do anything else, so
+clicking a name only looks. Every row starts and ends on the same edges (`.raven-side-scroll`
+keeps the scrollbar in an 8px gutter). A voice room's row has Join and a "…" menu (also on
+right-click): Join, Open, Open the space.
+
+**Join** (`useRoomJoin`) is one click from any room row, the People list and Go to, always
+through `entry.enter`. It opens the room's page first where something needs seeing
+(`joinOpensPage` in `threshold.ts`): you must knock, you could only listen, or your camera,
+screen or a published sound would go in with you.
+
+**Collapsed** (`SidebarRail`, 60px): expand, Home, Go to, the same two tabs with the same
+marks, then live rooms and spaces, or Saved messages, Raven and the people with a dot on
+each unread one.
+
+Unread has one rule: a neutral **count** on the conversation's own row (`UnreadCount`, a
+light pill), and a plain **dot** where something only points towards it (the rail, the
+Windows taskbar icon). Counts stop at "99+". Neither uses `live` or a red.
+
+The phone app still lists people with `SidebarFriendsAndGroups` (`SidebarChat.tsx`).
+
+### Go to — `shells/ravenv1/SidebarGoTo.tsx`
+One field for people, rooms, spaces and chats (Ctrl+K, ⌘K on macOS, `/` outside a text
+field, or the sidebar's Go to). With nothing typed: who wrote to you, then what you had
+open lately, then what is live or unread. Typing matches names, usernames and the names
+people use in one space, in Persian or Latin, with or without accents and half-spaces
+(`goTo.ts`); the server adds other people (with friend-request actions) and public spaces
+from two letters. Arrow keys move, Enter opens, Ctrl+Enter (⌘+Enter) joins a voice room,
+Escape empties the field and then closes. Archived conversations are found here.
 
 ### Dock — `shells/ravenv1/DeviceDock.tsx`
 *My device, my signal, my control.* Present on every view, in or out of a call.
