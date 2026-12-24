@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { orderLiveNests, seatsFor, shortNames, type SeatPerson } from "./liveCards";
+import { orderLiveNests, seatsFor, type SeatPerson } from "./liveCards";
 
 const nest = (id: string, createdAt: string, ...people: string[]) => ({ id, createdAt, currentParticipants: people.map((userId) => ({ userId })) });
 const who = (id: string, joinedAt: string, name = id): SeatPerson => ({ id, name, joinedAt });
@@ -78,29 +78,5 @@ describe("seatsFor", () => {
 
   test("without activity nobody is speaking", () => {
     expect(seatsFor({ people, friendIds, contextIds, max: 4 }).some((seat) => seat.speaking)).toBe(false);
-  });
-});
-
-describe("shortNames", () => {
-  test("first names, with a last initial where first names repeat", () => {
-    const names = shortNames([
-      { id: "1", name: "Ali Rezaei" },
-      { id: "2", name: "Ali Karimi" },
-      { id: "3", name: "Sara Zand" },
-      { id: "4", name: "Maryam" },
-    ]);
-    expect(names.get("1")).toBe("Ali R.");
-    expect(names.get("2")).toBe("Ali K.");
-    expect(names.get("3")).toBe("Sara");
-    expect(names.get("4")).toBe("Maryam");
-  });
-
-  test("repeats are found regardless of case, and a lone name stays whole", () => {
-    const names = shortNames([
-      { id: "1", name: "ali rezaei" },
-      { id: "2", name: "Ali" },
-    ]);
-    expect(names.get("1")).toBe("ali R.");
-    expect(names.get("2")).toBe("Ali");
   });
 });

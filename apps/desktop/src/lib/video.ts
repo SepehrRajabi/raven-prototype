@@ -323,8 +323,9 @@ export const videoCommands = {
    * Connect Rust's video publisher and selective viewer roles. With `rejoin`, a role whose
    * room is still connected is kept, so a lost viewer does not restart a healthy share.
    */
-  connectRoom: (url: string, token: string, viewerToken: string, rejoin = false) =>
-    invoke<VideoMixerState>("video_connect_room", { url, token, viewerToken, rejoin }),
+  connectRoom: (url: string, token: string, viewerToken: string, rejoin = false, held = false) =>
+    invoke<VideoMixerState>("video_connect_room", { url, token, viewerToken, rejoin, held }),
+  openEntry: () => invoke<VideoMixerState>("video_open_entry"),
 
   /** Disconnect the native video sidecar (on leaving the nest). */
   disconnectRoom: () => invoke<VideoMixerState>("video_disconnect_room"),

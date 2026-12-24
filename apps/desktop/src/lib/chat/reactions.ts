@@ -1,7 +1,5 @@
 import type { ChatReaction } from "./types";
 
-export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
-
 /** The server has the final say on which of a person's reactions was oldest. */
 export function toggledReactions(reactions: ChatReaction[], userId: string, emoji: string, maxPerPerson: number): ChatReaction[] {
   const removing = reactions.some((reaction) => reaction.emoji === emoji && reaction.userIds.includes(userId));

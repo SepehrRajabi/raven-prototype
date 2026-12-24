@@ -11,6 +11,9 @@ threads are named `raven-video-engine`:
 - **Viewer**, identity `<userId>` — receives remote video (and, optionally, the user's
   own published video for RTC self-preview).
 
+Both roles can connect held. The publisher waits to publish and the viewer waits to
+subscribe until `video_open_entry` observes the lifted LiveKit permissions.
+
 `VideoLinkFlags { connected, viewer_connected }` are atomics the state layer copies
 into `VideoMixerState`. `mixer.session_lost` is set when either room ends for a reason
 the app did not ask for; the React supervisor reacts to it.
@@ -190,7 +193,7 @@ and an app minimized mid-share pauses the share instead of ending it.
   while a published share is paused and `""` (deleted) otherwise; it sends only on change
   and starts empty on each connect. The viewer copies it onto that participant's screen
   share as `RemoteVideoTrackState.pausedReason`. The UI dims the picture and says why
-  (`MediaTile`, the share cards, the dock's share tooltip and icon, one toast).
+  (`SharedScreen`, the share prompts, the dock's share tooltip and icon, one toast).
 
 Linux (portal) and macOS (ScreenCaptureKit) have no watcher: what a minimized window does
 there is untested.

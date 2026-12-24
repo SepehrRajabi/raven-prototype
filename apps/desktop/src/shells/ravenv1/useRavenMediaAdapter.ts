@@ -106,6 +106,11 @@ interface RejoinRoles {
   session: boolean;
 }
 
+interface MediaJoinOptions {
+  muted?: boolean;
+  waitToOpen?: () => Promise<void>;
+}
+
 /** One run of `joinMediaSession`, so a Cancel only ever ends the join it was meant for. */
 interface JoinAttempt {
   cancelled: boolean;
@@ -247,7 +252,7 @@ export interface RavenMediaAdapterState {
   cameraSupported: boolean;
   screenShareSupported: boolean;
   busy: boolean;
-  joinMediaSession: (nestId: string, options?: { muted?: boolean }) => Promise<void>;
+  joinMediaSession: (nestId: string, options?: MediaJoinOptions) => Promise<void>;
   /** Abandon a join that is still connecting; the pending `joinMediaSession` rejects with `NestEntryCancelled`. */
   cancelMediaJoin: () => void;
   leaveMediaSession: () => Promise<void>;
@@ -942,12 +947,17 @@ export function useRavenMediaAdapter(
     };
   }, [activeNestId]);
 
-  /**
-   * Connect both native sidecars to a Nest with fresh tokens and register this client in
-   * its session. Used for the first join and for every automatic rejoin; local sources
-   * keep their desired state, so whatever was live is published again by the engines.
-   */
-  const connectMedia = useCallback(async (nestId: string, attempt?: Pick<JoinAttempt, "cancelled">, pending?: RejoinRoles) => {
+  const registerConnectedMedia = useCallback(async (nestId: string, checkpoint: () => void) => {
+    checkpoint();
+    await registerSession(nestId);
+    checkpoint();
+    await api.joinNestPresence(nestId);
+    const nextPresence = presenceForActiveNest(presenceRef.current);
+    await api.updatePresence(nextPresence.state, nextPresence.reachability, nestId);
+  }, [registerSession]);
+
+  /** Connect the native sidecars with fresh tokens. Rejoins and legacy servers register immediately. */
+  const connectMedia = useCallback(async (nestId: string, attempt?: Pick<JoinAttempt, "cancelled">, pending?: RejoinRoles, held = false) => {
     // The native connects cannot be interrupted, so a cancelled join stops at the next gap.
     const checkpoint = () => {
       if (attempt?.cancelled) throw new NestEntryCancelled();
@@ -958,9 +968,9 @@ export function useRavenMediaAdapter(
     const roles = pending ?? { audio: true, video: true, session: true };
     const connectAudio = async () => {
       if (!roles.audio) return;
-      const audioToken = await api.liveKitToken(nestId, "audio");
+      const audioToken = await api.liveKitToken(nestId, "audio", held);
       checkpoint();
-      let nextAudioState = await audioCommands.connectRoom(rtcServerUrl || audioToken.url, audioToken.token);
+      let nextAudioState = await audioCommands.connectRoom(rtcServerUrl || audioToken.url, audioToken.token, held);
       checkpoint();
       const deafen = deafenRef.current;
       nextAudioState = await audioCommands.setDeafenKeepsSatellites(deafen.hearsSatellites);
@@ -972,8 +982,8 @@ export function useRavenMediaAdapter(
     const connectVideo = async () => {
       if (!roles.video) return;
       const [viewerToken, videoToken] = await Promise.all([
-        api.liveKitToken(nestId),
-        api.liveKitToken(nestId, "video"),
+        api.liveKitToken(nestId, undefined, held),
+        api.liveKitToken(nestId, "video", held),
       ]);
       checkpoint();
       let nextVideoState = await videoCommands.connectRoom(
@@ -981,6 +991,7 @@ export function useRavenMediaAdapter(
         videoToken.token,
         viewerToken.token,
         rejoin,
+        held,
       );
       checkpoint();
       nextVideoState = await videoCommands.setSelfPreviewMode(selfMediaPreviewModeRef.current);
@@ -994,17 +1005,14 @@ export function useRavenMediaAdapter(
       if (result.status === "rejected") throw result.reason;
     }
 
-    checkpoint();
-    await registerSession(nestId);
-    checkpoint();
-    await api.joinNestPresence(nestId);
-    const nextPresence = presenceForActiveNest(presenceRef.current);
-    await api.updatePresence(nextPresence.state, nextPresence.reachability, nestId);
-    roles.session = false;
-  }, [registerSession, rtcServerUrl]);
+    if (!held) {
+      await registerConnectedMedia(nestId, checkpoint);
+      roles.session = false;
+    }
+  }, [registerConnectedMedia, rtcServerUrl]);
 
   const joinMediaSession = useCallback(
-    async (nestId: string, options?: { muted?: boolean }) => {
+    async (nestId: string, options?: MediaJoinOptions) => {
       // A cancelled join still tears its media down; wait for that before starting over.
       while (joiningRef.current) {
         if (!joinAttemptRef.current?.cancelled) return joiningRef.current;
@@ -1062,9 +1070,26 @@ export function useRavenMediaAdapter(
           // may only listen the call starts after connecting, when the engine knows that
           // publishing is taken away and opens no microphone for it.
           if (!onlyListening) await guard(audioCommands.setCallActive(true).catch(() => undefined));
-          await guard(connectMedia(nestId, attempt));
+          const waitToOpen = options?.waitToOpen;
+          await guard(connectMedia(nestId, attempt, undefined, Boolean(waitToOpen)));
+          if (waitToOpen) {
+            // Warm the source while the SFU and the native engines still block media.
+            if (!onlyListening) await guard(prepareMicrophoneRef.current().catch(() => undefined));
+            // There is no engine work to drain while the controller waits for the countdown.
+            await Promise.race([waitToOpen(), aborted]);
+            const checkpoint = () => {
+              if (attempt.cancelled) throw new NestEntryCancelled();
+            };
+            checkpoint();
+            await guard(api.openNestEntry(nestId));
+            await guard(registerConnectedMedia(nestId, checkpoint));
+            const opened = await guard(Promise.allSettled([audioCommands.openEntry(), videoCommands.openEntry()]));
+            for (const result of opened) {
+              if (result.status === "rejected") throw result.reason;
+            }
+          }
           if (onlyListening) await guard(audioCommands.setCallActive(true).catch(() => undefined));
-          if (!(listenOnlyInRef.current?.(nestId) ?? joinedListenOnlyRef.current)) {
+          if (!waitToOpen && !(listenOnlyInRef.current?.(nestId) ?? joinedListenOnlyRef.current)) {
             await guard(prepareMicrophoneRef.current().catch(() => undefined));
           }
 
@@ -1112,7 +1137,7 @@ export function useRavenMediaAdapter(
       work.catch(() => undefined);
       return Promise.race([work, aborted]);
     },
-    [applyVideoJoinDefaults, callHost, cleanupMediaOnly, connectMedia, leaveMediaSession, muteLocalMicrophones, nestLabel, onStateChanged, refreshMediaDevices, refreshNativeState, resetSharedCallState, setDeafenMutedSources, setNonFatalError],
+    [applyVideoJoinDefaults, callHost, cleanupMediaOnly, connectMedia, leaveMediaSession, muteLocalMicrophones, nestLabel, onStateChanged, refreshMediaDevices, refreshNativeState, registerConnectedMedia, resetSharedCallState, setDeafenMutedSources, setNonFatalError],
   );
 
   const cancelMediaJoin = useCallback(() => {

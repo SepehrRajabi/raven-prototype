@@ -41,7 +41,8 @@ describe("reaction chips", () => {
 if (typeof globalThis.localStorage === "undefined") {
   Object.assign(globalThis, { localStorage: { getItem: () => null, setItem: () => undefined } });
 }
-const { MessageRow, PendingRow } = await import("./MessageRow");
+const { MessageRow } = await import("./MessageRow");
+const { asMessage } = await import("@/lib/chat/rows");
 const noop = () => undefined;
 const message: import("@/lib/chat/types").ChatMessage = {
   id: "m1", conversationId: "c1", seq: 1, changedSeq: 1, senderId: "sara", senderName: "Sara", clientMessageId: "client1", kind: "text", body: "Hello", createdAt: "2026-10-30T12:00:00Z", reactions: props.reactions,
@@ -60,12 +61,12 @@ describe("reactions on message rows", () => {
   test("a bare emoji message has chips underneath, without gaining a bubble", () => {
     const html = row({ body: "😂" });
     expect(html).toContain("text-emoji-1");
-    expect(html).not.toContain("rounded-card px-3 py-1.5");
+    expect(html).not.toContain("raven-bubble ");
     expect(html.indexOf("text-emoji-1")).toBeLessThan(html.indexOf('aria-label="👍 2'));
   });
   test("an image-only message puts chips outside and after the picture", () => {
     const html = row({ body: "", attachments: [{ id: "a1", kind: "image", source: "stored", contentType: "image/jpeg", size: 100, width: 100, height: 100, variants: ["preview", "full"] }] });
-    expect(html).not.toContain("rounded-card px-3 py-1.5");
+    expect(html).not.toContain("raven-bubble ");
     expect(html.indexOf("aspect-ratio")).toBeLessThan(html.indexOf('aria-label="👍 2'));
   });
   test("without server support, both chips and React are absent", () => {
@@ -87,7 +88,7 @@ describe("reactions on message rows", () => {
     expect(html.match(/disabled=""/g)).toHaveLength(2);
   });
   test("pending rows never show reactions", () => {
-    const html = renderToStaticMarkup(<PendingRow pending={{ ...message, state: "queued", attempts: 0 }} onRetry={noop} onDiscard={noop} />);
+    const html = row({}, { message: asMessage({ ...message, state: "queued", attempts: 0 }, "me"), pending: { ...message, state: "queued", attempts: 0 }, mine: true });
     expect(html).not.toContain('aria-label="React"');
     expect(html).not.toContain('aria-label="👍 2');
   });

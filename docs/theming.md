@@ -62,7 +62,7 @@ accepts a hex colour and converts it.
 | `--border` | Hairlines |
 | `--ring` | Keyboard focus |
 | `--live`, `--live-foreground` | Someone is live |
-| `--speaking` | The ring around whoever is talking, and your own mic level. Optional: unset, it follows Appearance › Speaking colour; set, it replaces that setting while the theme is in use |
+| `--speaking` | The light around whoever is talking, and your own mic level. Optional: unset, it follows Appearance › Speaking colour (each person’s own by default); set, it replaces that setting while the theme is in use |
 | `--destructive`, `--destructive-fill`, `--destructive-foreground` | Failures, red text, red buttons |
 | `--warning` | Reconnecting, things that need attention |
 
@@ -82,7 +82,8 @@ by default; each then follows the token in brackets, so without a theme nothing 
 | `--switch-on`, `--switch-on-thumb` | `foreground`, `background` |
 | `--switch-off`, `--switch-off-thumb` | `input`, `foreground` at 85% |
 | `--input-fill`, `--input-border` | `background` at 60%, `input` |
-| `--bubble-mine`, `--bubble-theirs` | `accent`, `secondary` |
+| `--bubble-mine` | `accent` with 28% of Raven's blue, `hsl(226 52% 54%)`, mixed in |
+| `--bubble-theirs` | `secondary` with 2% of `foreground` mixed in |
 
 The part colours reach Raven's shared button, toggle and field components and the message
 bubbles. Some icon buttons are drawn without the shared button and follow the tokens above

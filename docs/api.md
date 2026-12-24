@@ -219,7 +219,7 @@ sign-in, and too many failed sign-ins get `429` with `reasonCode: "too_many_atte
 POST /v1/nests
 GET  /v1/nests
 GET  /v1/nests/:id
-POST /v1/nests/:id/livekit-token
+POST /v1/nests/:id/livekit-token   # optional identity=audio|video and held=1
 POST /v1/nests/:id/join
 POST /v1/nests/:id/leave
 POST /v1/nests/join-by-code
@@ -256,7 +256,7 @@ Realtime token response:
 
 Only users with joined Nest membership can request a realtime token. Pass `?identity=audio` or `?identity=video` for the tokens of the desktop app's native audio and video sidecars (`<user-id>#audio`, `<user-id>#video`).
 
-A token can be used to connect for 5 minutes. LiveKit checks it only when connecting and refreshes the token of a connected client by itself, so clients fetch a new token for every join and rejoin rather than keeping one. Every 30 seconds the API lists the participants of each Raven room in LiveKit, removes those whose person may no longer be in that call (removed, suspended, voted out, no longer a joined member, or the nest ended), and applies server mute and deafen again where a participant's permissions differ from them.
+Unheld tokens can be used to connect for 5 minutes. LiveKit checks it only when connecting and refreshes the token of a connected client by itself, so clients fetch a new token for every join and rejoin rather than keeping one. Every 30 seconds the API lists the participants of each Raven room in LiveKit, removes those whose person may no longer be in that call (removed, suspended, voted out, no longer a joined member, or the nest ended), and applies server mute and deafen again where a participant's permissions differ from them. It preserves hidden participants that match a live hold and removes orphaned hidden participants, including after an API restart.
 
 ## Presence and entering a Nest
 
@@ -264,8 +264,9 @@ A token can be used to connect for 5 minutes. LiveKit checks it only when connec
 POST   /v1/presence
 POST   /v1/presence/heartbeat
 POST   /v1/presence/goodbye
-POST   /v1/nests/:id/entry-notice
-DELETE /v1/nests/:id/entry-notice
+POST   /v1/nests/:id/entry-notice  # optional held=1
+DELETE /v1/nests/:id/entry-notice  # optional held=1
+POST   /v1/nests/:id/enter
 GET    /v1/nest-events
 ```
 
@@ -280,13 +281,19 @@ Heartbeat body (both fields optional):
 
 A heartbeat keeps the caller's presence fresh and leaves the state they chose alone. It changes the state only to bring someone back online (`available`, `around`) or, with `"nestHeartbeat": false`, out of a Nest the app is no longer in, and only if the stored presence has not changed since the heartbeat read it. A choice made at the same moment, such as Invisible, is never overwritten.
 
-Only the caller is told that they are Invisible. Everyone else gets `"presenceState": "offline"`, `"reachability": "unavailable"` and no `activeNestId` for them, in `friends[]` and in a space's members alike, exactly as for someone who is offline; owners and moderators see no more. A Nest still lists everyone who is in it, so joining one while Invisible shows them there.
+Only the caller is told that they are Invisible. Everyone else gets `"presenceState": "offline"`, `"reachability": "unavailable"` and no `activeNestId` for them, in `friends[]` and in a space's members alike, exactly as for someone who is offline; owners and moderators see no more. Joining a Nest makes someone visible to the people in the call and, if the room shows names, to people who can enter it.
 
 A client that is in a Nest sends its `nestId`. The response then includes `nestActive`; `false` means the server timed the client out of the Nest (45 seconds without a heartbeat) and it should rejoin (`/join`, `/session/join`, `/presence/join`) to be listed again.
 
 `/presence/goodbye` marks the caller offline immediately when its app closes. The status the user chose is kept for their next session. Signing out does the same.
 
-`/entry-notice` is a courtesy heads-up, not an admission step. The caller must already be allowed to join the Nest directly. `POST` tells the people currently inside that the caller is about to enter and returns how long to wait before joining; `DELETE` withdraws it.
+Servers that advertise `properties.heldNestEntry: true` on `GET /v1/server/properties` accept held entry:
+
+1. Complete `/join` and obtain the viewer, audio and video tokens with `held=1`. These tokens share a 60-second hold for the caller and Nest. Their LiveKit grants hide each participant and deny publishing, subscribing, data and metadata updates.
+2. Connect all three participants, then `POST /entry-notice?held=1`. The API verifies all three are active and match the live hold. Its reply includes the number of people told and how long to wait. `DELETE /entry-notice?held=1` cancels the hold and withdraws the notice from its original recipients. The client also closes its connections.
+3. `POST /enter` after the returned delay, or immediately if the room is empty. The API rechecks admission, the door, removals and the hold. If people are inside it requires the notice and allows one second of tolerance on the delay. It applies the current LiveKit permissions, including moderation limits, and returns `204`. The client then registers the session and presence and enables local media.
+
+Unheld tokens and the original notice endpoints remain available to older clients. Rejoins use unheld tokens and skip the notice. On a server without the capability, the client sends the notice before connecting.
 
 ```json
 {
@@ -369,6 +376,66 @@ The response is `{ "session": … }`, and the people in the call get a `session.
 `hand` is "I'd like to speak". `handOrder` is the person's place in line (1, 2, …) or `0` when their hand is down. Raising a hand that is already up keeps its place. The server keeps the time a hand went up only to order the line; it never sends it. Setting `away` lowers the hand, and leaving the call or the call ending clears it, so no record remains. Only the person can raise or lower their own hand. A server without raised hands sends no `handOrder`; clients then hide the control.
 
 `place` takes a seat in the room's scene (see Scenes below); `""` stands up. A place id is lowercase letters, digits and hyphens, at most 40 characters, and is refused with 400 when the room has no scene. One person holds a place at a time: taking a place someone else holds returns 409 with "Someone just took that seat.", and you stay where you were. The server checks only the shape of the id; a client draws anyone on a place it does not know as standing. Each participant carries `place`, `""` while standing. Setting `away` keeps the seat. Leaving the call, the call ending and a change of scene clear it, so nothing records where anyone sat.
+
+## What a room shows outside
+
+`GET /v1/server/properties` includes `properties.outsideView: true` when
+supported. Each voice Nest has an `outside` object:
+
+```json
+{"names":true,"speaking":false,"muted":false,"camera":false,"screen":false}
+```
+
+These defaults apply to existing and new rooms. Whoever can change the door
+can replace the five switches with `POST /v1/nests/:id/settings` and
+`{"outside":{?}}`. With names off, the server also turns off speaking, mute
+and camera. Screen can be on independently.
+
+Visibility decreases immediately. An increase during a call appears as
+`outsidePending` with the same fields as `outside`. People in the call
+receive `nest.outside_changed` on the live stream. The last participant
+leaving applies the pending setting. Clients can refetch the Nest after
+`nest.changed` or `nest.outside_changed`.
+
+The session GET, join, leave and disconnect routes, the launcher, home and
+active rooms in tree details apply the same rules. People in the call receive
+full participant summaries. Other people with room access, including owners
+and moderators, receive this participant shape when names are on:
+
+```json
+{"userId":"<id>","displayName":"Name","joinedAt":"2026-12-24T10:24:00.000000000Z"}
+```
+
+The outside live roster rounds arrival times down to the minute. It can
+include the booleans `speaking`, `muted`, `camera` and `screen` when the
+corresponding switches are on and the person has reported them. Away,
+deafened, hand order, seat, listening-only and moderator mute or deafen
+appear inside the call. With names off, `activeParticipantCount` carries the
+count and the roster is an empty array for compatibility. The outside session
+ID and start time are omitted. If screen is on without names, `screenSharing`
+says whether anyone reported sharing a screen.
+
+A person in the call reports enabled signals with
+`POST /v1/nests/:id/session/state` using, for example,
+`{"outside":{"speaking":true,"muted":false}}`. Send reports separately from
+call markers. Reports answer `204`. Omitted fields keep the last reported
+value. The server ignores disabled fields and accepts at most one speaking
+change per person per second. Clients should report the latest speaking value
+at most once a second. Outside viewers receive `participant.state`
+only when a report changes what they can see. Reports live in process memory
+for the call and are excluded from history, account exports, logs and metrics.
+
+Friends and tree members appear Around if their call location is hidden.
+Each account still receives its own presence. Search returns profile and
+space information. Room history includes the calls the viewer attended and
+events from the time they were there. Live history requires a current seat.
+Room knock answers reveal the responder to current participants who were there
+when it was answered. With names off, voice
+Workshop shares are visible inside the call.
+Current vote details reach the people in the vote who are still in the call.
+Voice moderation requests from outside acknowledge the fields the moderator
+set. The admin space view shows a room count only when the signed-in
+administrator has room access. The overview retains server-wide totals.
 
 ## Scenes
 

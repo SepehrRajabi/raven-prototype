@@ -52,6 +52,10 @@ never the window title, which is private. Icons over 16 KiB are left out, and al
 are dropped if the JSON would pass 64 KiB (LiveKit v1.13's default limit is 512 KiB, but
 every change is broadcast to each peer).
 
+## Held entry
+
+On servers advertising `properties.heldNestEntry`, the three initial tokens carry `hidden` and deny publishing, subscribing and data and metadata updates. The API requires all three active participants with the current hold's attribute before it sends a notice. Opening replaces their permissions in place using `UpdateParticipant` and current call grants. The audio participant appears last, triggering the existing arrival cue. Reconcile removes hidden participants with no matching live hold. The engines enable their media paths after session registration.
+
 ## Subscriptions
 
 Every room connects with `auto_subscribe = false`. Each engine decides per publication
@@ -126,7 +130,7 @@ blank, later joiners were fine).
 | SDK event | Audio engine | Video engine |
 |---|---|---|
 | `Reconnecting` | status `reconnecting` | — |
-| `Reconnected` | status `connected`, then `resync_media` (re-run reconcile) | `resync_video` |
+| `Reconnected` | status `connected`, then `apply_server_voice_limits` (re-run reconcile) | `resync_video` |
 | `Disconnected { reason }` | if not client-initiated: abort readers, clear remote tracks, set `session.connection_lost`, status `error` | `mark_session_lost` → `mixer.session_lost = true` |
 
 What the SDK does on its own: on a signalling or transport failure it tries to resume,

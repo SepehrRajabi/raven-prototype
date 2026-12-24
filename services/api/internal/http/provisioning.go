@@ -232,6 +232,7 @@ func (s *Server) createNestForUser(user User, name, nestType, door string, treeI
 		Status:         "active",
 		LifecycleState: normalizeLifecycleState(nestType),
 		Door:           door,
+		Outside:        OutsideSettings{Names: true},
 		CreatedAt:      now,
 		UpdatedAt:      now,
 		LastActivityAt: now,

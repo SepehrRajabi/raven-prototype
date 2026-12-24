@@ -215,6 +215,70 @@ export function RoomLabelSettings({ details, data, chat }: { details: TreeDetail
   );
 }
 
+/** Which labels one room has, chosen from the room's own settings. */
+export function RoomLabelsDialog({
+  name,
+  labels,
+  own,
+  spaceNoun,
+  onSave,
+  onClose,
+}: {
+  name: string;
+  labels: TreeLabel[];
+  /** The labels the room has now. */
+  own: readonly string[];
+  spaceNoun: string;
+  /** Null when the person stepped back, "" when saved, otherwise why it was not. */
+  onSave: (add: string[], remove: string[]) => Promise<string | null>;
+  onClose: () => void;
+}) {
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set(own));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const submit = async () => {
+    const add = [...selected].filter((id) => !own.includes(id));
+    const remove = own.filter((id) => !selected.has(id));
+    if (!add.length && !remove.length) return onClose();
+    setSaving(true);
+    setError("");
+    const problem = await onSave(add, remove);
+    setSaving(false);
+    if (problem === "") onClose();
+    else if (problem) setError(problem);
+  };
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title="Labels" description={name} widthClassName="max-w-sm">
+      <div className="space-y-3">
+        {labels.length ? (
+          <PickList
+            label="Labels"
+            selected={selected}
+            searchLabel="Find a label"
+            emptyText="No labels yet."
+            className="max-h-64"
+            onToggle={(id) =>
+              setSelected((current) => {
+                const next = new Set(current);
+                if (!next.delete(id)) next.add(id);
+                return next;
+              })
+            }
+            sections={[{ key: "labels", items: labels.map((label) => ({ id: label.id, name: label.name, leading: <Tag className="h-4 w-4 text-muted-foreground" aria-hidden /> })) }]}
+          />
+        ) : (
+          <p className="text-small text-muted-foreground">There are no labels yet. Make one in {spaceNoun} settings, under Labels.</p>
+        )}
+        {error ? <p role="alert" className="text-small text-destructive">{error}</p> : null}
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          {labels.length ? <Button disabled={saving} onClick={() => void submit()}>{saving ? "Saving…" : "Save"}</Button> : null}
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 function LabelChips({ labels }: { labels: TreeLabel[] }) {
   if (labels.length === 0) return null;
   const shown = labels.slice(0, 3);

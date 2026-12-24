@@ -56,6 +56,7 @@ import { accountCaption, type SavedAccount } from "@/lib/accounts";
 import { api } from "@/lib/api";
 import { useAvatarVersions } from "@/lib/avatarVersions";
 import { focusPanelOnOpen } from "@/lib/focusHandoff";
+import { personStyle } from "@/lib/personColor";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/toast";
 import { type VideoQualityProfileId } from "@/lib/video";
@@ -102,6 +103,7 @@ import {
   type SendQuality,
   type SendQualityReading,
 } from "./sendQuality";
+import { DockEntry } from "./DockEntry";
 import type { NestEntryController } from "./useNestEntry";
 
 const SIGNED_OUT_CALL_SNAPSHOT = {
@@ -192,7 +194,6 @@ export function DeviceDock({
   // A join that has not landed yet. It can be called off from here on any page.
   const pendingNestId = entry.enteringNestId !== media.activeNestId ? entry.enteringNestId : null;
   const pendingName = pendingNestId ? data.getNest(pendingNestId)?.name ?? data.labels.nestSingular : "";
-  const secondsLeft = pendingNestId && entry.pending?.nestId === pendingNestId ? entry.pending.secondsLeft : null;
 
   // A soft note when someone else raises their hand. Lowering is silent, and hands already
   // up when you arrive are not news.
@@ -730,7 +731,7 @@ export function DeviceDock({
                 className="flex h-11 min-w-0 max-w-[240px] items-center gap-2.5 rounded-card pl-1.5 pr-3 text-left transition-colors hover:bg-secondary data-[state=open]:bg-secondary"
               >
                 <span className="relative shrink-0">
-                  <Avatar name={selfName} src={data.user ? api.userAvatarUrl(data.user.id, data.user.updatedAt) : undefined} className="h-8 w-8" />
+                  <Avatar name={selfName} person={data.user?.id} src={data.user ? api.userAvatarUrl(data.user.id, data.user.updatedAt) : undefined} className="h-8 w-8" />
                   <PresenceDot presence={presence} avatarBadge surface="canvas" className="absolute -bottom-px -right-px" />
                 </span>
                 <span className="min-w-0">
@@ -840,19 +841,12 @@ export function DeviceDock({
           {media.lastError ? <MediaErrorChip media={media} /> : null}
           {sendQuality.quality === "choppy" ? <SendQualityChip quality={sendQuality.quality} reading={sendQuality.reading} /> : null}
           {pendingNestId ? (
-            <>
-              <button
-                type="button"
-                onClick={() => onNavigate({ kind: "nest", id: pendingNestId })}
-                className="flex h-9 min-w-0 items-center rounded-control px-2 text-left text-small transition-colors hover:bg-secondary"
-              >
-                <span className="truncate">
-                  {secondsLeft === null ? "Joining " : `Joining in ${secondsLeft}… `}
-                  <bdi className="font-medium">{pendingName}</bdi>
-                </span>
-              </button>
-              <Button variant="secondary" size="sm" onClick={entry.cancel}>Cancel</Button>
-            </>
+            <DockEntry
+              name={pendingName}
+              pending={entry.pending?.nestId === pendingNestId ? entry.pending : null}
+              onOpen={() => onNavigate({ kind: "nest", id: pendingNestId })}
+              onCancel={entry.cancel}
+            />
           ) : null}
           {media.activeNestId ? (
             <>
@@ -1135,7 +1129,7 @@ function DockDeviceControls({
         onArrange={onArrange}
       >
         {media.localMicOn && !media.localServerMuted ? <Mic /> : <MicOff />}
-        {micLevel !== null && !media.localServerMuted ? <LevelBars level={micLevel} /> : null}
+        {micLevel !== null && !media.localServerMuted ? <LevelBars level={micLevel} person={data.user?.id} /> : null}
       </DockControl>
     ),
     camera: (
@@ -1498,11 +1492,11 @@ function DockControl({
 }
 
 /** Your own voice, live. Only drawn while you are in a call with the mic on. */
-function LevelBars({ level }: { level: number }) {
+function LevelBars({ level, person }: { level: number; person?: string }) {
   const clamped = Math.min(1, Math.max(0, level));
   const heights = [0.45, 1, 0.7].map((weight) => 3 + Math.round(clamped * weight * 11));
   return (
-    <span aria-hidden className="flex h-3.5 items-center gap-[2px]">
+    <span aria-hidden className={cn("flex h-3.5 items-center gap-[2px]", person && "raven-person")} style={person ? personStyle(person) : undefined}>
       {heights.map((height, index) => (
         <span
           key={index}

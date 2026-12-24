@@ -22,7 +22,12 @@ export function useMobileNativeApp(callHost: CallHost) {
     listenOnlyIn: (nestId) => listenOnlyIn(data, nestId),
     callHost,
   });
-  const entry = useNestEntry(data.joinNest, media.joinMediaSession, media.cancelMediaJoin);
+  const entry = useNestEntry(
+    data.joinNest,
+    media.joinMediaSession,
+    media.cancelMediaJoin,
+    data.serverProperties.properties.heldNestEntry,
+  );
   const chat = useChat(data);
   const activeEntryNotices = useMemo(
     () => data.entryNotices.filter((notice) => notice.nestId === media.activeNestId),

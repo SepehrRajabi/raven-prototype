@@ -23,12 +23,15 @@ import { resolveTreeSettingsSection, TreeSettingsNav } from "./ravenv1/views/Tre
 import type { RavenView } from "./ravenv1/state";
 import { useRavenShellData } from "./ravenv1/useRavenShellData";
 import { useRavenMediaAdapter } from "./ravenv1/useRavenMediaAdapter";
+import { useOutsideReport } from "./ravenv1/useOutsideReport";
 import { useNestEntry } from "./ravenv1/useNestEntry";
 import { useEntryToasts } from "./ravenv1/useEntryToasts";
 import { connectedPeerIds } from "@/lib/callArrivals";
 import { useMessageNotifications } from "./ravenv1/useMessageNotifications";
 import { listenOnlyIn } from "./ravenv1/ownAccess";
 import { useLostRoom } from "./ravenv1/useLostRoom";
+import { useOutsideNotice } from "./ravenv1/useOutsideNotice";
+import { RoomSettingsHost } from "./ravenv1/views/RoomSettingsDialog";
 import { useChat } from "./ravenv1/useChat";
 import { audioCommands } from "@/lib/audio";
 import { useRavenUpdater } from "@/lib/updater";
@@ -66,7 +69,16 @@ export function RavenShellV1() {
     localUserId: data.user?.id,
     listenOnlyIn: (nestId) => listenOnlyIn(data, nestId),
   });
-  const entry = useNestEntry(data.joinNest, media.joinMediaSession, media.cancelMediaJoin);
+  const entry = useNestEntry(data.joinNest, media.joinMediaSession, media.cancelMediaJoin, data.serverProperties.properties.heldNestEntry);
+  const callNestId = media.phase === "connected" && !media.reconnecting ? media.activeNestId : null;
+  useOutsideReport({
+    nestId: callNestId,
+    outside: callNestId ? data.getNest(callNestId)?.outside : undefined,
+    speaking: Boolean(data.user && media.speakingActivity[data.user.id]?.speaking),
+    muted: !media.localMicEnabled,
+    camera: media.cameraStatus === "live",
+    screen: media.screenShareStatus === "live",
+  });
   const leaveCall = media.leaveMediaSession;
   const leaveFromFallback = media.activeNestId ? () => void leaveCall().catch(() => undefined) : undefined;
   // Before chat: files left from the last time are handed over as soon as chat has started.
@@ -292,6 +304,7 @@ export function RavenShellV1() {
     });
   }, []);
   useLostRoom({ data, media, chat, view, onFallBack: fallBackToTree });
+  useOutsideNotice({ data, activeNestId: media.activeNestId });
 
   const navigation = useMemo(
     () => ({ canGoBack, canGoForward, goBack, goForward, navigate, leaveView }),
@@ -374,6 +387,10 @@ export function RavenShellV1() {
       <ErrorBoundary name="title bar" fallback={() => <BareTopBar />}>
         <TopBar
           data={data}
+          view={view}
+          media={media}
+          entry={entry}
+          chat={chat}
           onNavigate={navigation.navigate}
           canGoBack={navigation.canGoBack}
           canGoForward={navigation.canGoForward}
@@ -452,7 +469,7 @@ export function RavenShellV1() {
               key={`${notice.actorId}:${notice.receivedAt}`}
               className="flex animate-pop-in items-center gap-2.5 rounded-full bg-popover py-1.5 pl-1.5 pr-4 text-small text-popover-foreground shadow-raised"
             >
-              <Avatar name={notice.actorName} src={api.userAvatarUrl(notice.actorId)} className="h-6 w-6" />
+              <Avatar name={notice.actorName} person={notice.actorId} src={api.userAvatarUrl(notice.actorId)} className="h-6 w-6" />
               <span>
                 <span className="font-medium">{notice.actorName}</span> {phase === "connecting" ? "is connecting…" : "is about to join"}
               </span>
@@ -471,6 +488,7 @@ export function RavenShellV1() {
         <DeviceDock data={data} media={media} entry={entry} chat={chat} view={view} onNavigate={navigation.navigate} onToggleMixer={toggleMixer} />
       </ErrorBoundary>
       <RoomKnockToasts data={data} media={media} />
+      <RoomSettingsHost data={data} media={media} chat={chat} view={view} onNavigate={navigation.navigate} />
       <WebmProblemNotice />
       <PasswordStoreNotice signedIn={Boolean(data.user)} onOpenSystemCheck={openSystemCheck} />
       <Toaster />

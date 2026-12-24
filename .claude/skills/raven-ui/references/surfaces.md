@@ -12,7 +12,7 @@ Contents: [What a view receives](#what-a-view-receives) · [Navigation](#navigat
 |---|---|---|
 | `data` | `RavenShellData` (`state.ts`) | Server state and actions: `user`, `preferences`, `labels`, `trees`, `treeDetails`, `activeNests` (with `currentParticipants`), `people`, `pending`, friends and requests, plus actions such as `createTree`, `knockUser`, `updatePreferences`. |
 | `media` | `RavenMediaAdapterState` | The call and the devices: `phase`, `activeNestId`, `localMicEnabled`, `localCameraEnabled`, `screenSharing`, `localDeafened`, device lists, `toggleMic`, `leaveMediaSession`, `lastError`, `speakingActivity`. |
-| `entry` | `NestEntryController` | Joining: `enter(nestId)`, `cancel()`, `pending` (the countdown), `enteringNestId`, `requestedNestId`. |
+| `entry` | `NestEntryController` | Joining: `enter(nestId)`, `cancel()`, `pending.phase` (`connecting` or `counting`), `pending.secondsLeft`, `enteringNestId`, `requestedNestId`, and `failure` with its stage and whether people were told. |
 | `onNavigate`, `onBack` | functions | Go to a view; leave this view (history back, or Home). |
 
 Things to know about `data` actions:
@@ -59,52 +59,73 @@ Each has a question it must answer, taken from the design manifesto. If somethin
 want to add does not help answer it, it belongs somewhere else.
 
 ### Title bar — `shells/ravenv1/TopBar.tsx`
-Back and forward, search (Ctrl+K or `/`, arrow keys, Enter, Escape), a Settings gear, the
-"Reaching you" bell (tooltip and label "Reaching you", or "N reaching you"; its panel,
-Home and the sidebar use the same name), window controls. Deliberately absent: the user's
-identity (it is in the dock), a refresh button (state arrives by events), a Home button
-(the sidebar's first row).
+Back and forward, a Settings gear, the "Reaching you" bell (tooltip and label "Reaching
+you", or "N reaching you"; its panel, Home and the sidebar use the same name), window
+controls, and the update notice while a newer version waits. It also mounts Go to
+(`SidebarGoTo`), outside the header so a press in the dialog never drags the window.
+Deliberately absent: a search field (it is Go to, at the top of the sidebar), the user's
+identity (it is in the dock), a refresh button (state arrives by events).
 
 ### Sidebar — `shells/ravenv1/Sidebar.tsx`
-*Who is active, which trees are alive, where can I join quickly?*
-- The server row, which is also Home (tooltip "Home", a small house icon after the name).
-- "Reaching you": pending knocks, invites and requests (`PendingList compact`), only
-  when there are any.
-- Two lenses, one at a time, chosen with the Trees | People switch (the nouns come from
-  `data.labels`): Places answers "where can I go?", People answers "who can I talk to?".
-  The lens is remembered per device and changes **only when the person changes it**.
-  Opening a view that is listed under the other lens never flips it; a "here" row (name
-  and where it sits, clicking it shows that lens) under the switch says where the open
-  view is. There is no heading above the Trees list, because the switch already names
-  it; a quiet "New tree" row ends the list.
-- Places: every tree that has nests has a chevron and, expanded (the default; folded
-  trees are remembered in `raven.sidebar.collapsedTrees`), lists all its nests, voice and
-  text, in the lobby's order (`TreeNests`, `SidebarTreeNests.tsx`; `existingNestRefs` and
-  `orderedNestRefs` in `lib/chat/layout.ts`, categories flattened). A voice nest shows its
-  glyph and name, with `LiveDot` and up to three avatars when people are inside and "Here"
-  when you are in it; it opens the threshold, never the call. A text nest keeps its unread
-  count and event caption. The open nest or chat is highlighted. Live nests are also in the
-  Live strip above the lenses. Nest data is `data.treeDetails`, loaded for every tree you
-  belong to; the sidebar calls no API. The manifesto asks for a live map, not a structure
-  explorer: rows stay one line, bare, with a hover fill.
-- People ("Friends and groups", `SidebarChat.tsx`, ordering in `friendsAndGroups.ts`): one row
-  per friend (round avatar with presence; unread count or status on the right; opens
-  your conversation with them) and per recent group (square initials avatar, no
-  presence; opens the group). Reachable friends, then groups that are unread or active
-  in the last two weeks, then "Offline · N". Rows do not move when a message arrives.
-  Unread is never hidden: an offline friend with unread messages is lifted out of the
-  disclosure, and a former friend's direct message shows while unread. `+` offers New
-  group… and Add a friend… (search). "All conversations" opens the full list. A friend's
-  row is current on their profile and in their conversation.
-- Other people from your trees, in a collapsed group.
-- Collapsed, it is a 60px rail: Home, live nests, a button for the other lens, then the
-  trees or, on People, Saved messages and reachable friends and anything unread, with a
-  dot on each unread avatar.
+*Who is active, which spaces are alive, where can I join quickly?*
 
-Unread has one rule: a neutral **count** on the conversation's own row (`UnreadCount`),
-and a plain **dot** everywhere else that only points towards it: a collapsed tree row,
-the rail, the Windows taskbar icon (`UnreadDot`, `lib/taskbarBadge.ts`). Counts stop at
-"99+". Neither uses `live` or a red. No other badges, no bordered icon tiles.
+**Top, which never moves.** The server's picture (Home), **Go to** with its shortcut, and
+collapse. Under them the two tabs, **Spaces | People** (`SidebarTabs`; nouns from
+`data.labels`). Everything below belongs to the open tab. The tab is remembered per device
+and changes only when the person changes it. Each tab takes half whatever it carries, so
+nothing moves when a message arrives. The closed tab says what waits in it: up to two
+faces, then `+N`, on People (friend requests, knocks and unread messages; their names in
+the tooltip); on Spaces, a count of rooms with new messages. Screen readers get the same
+in words (`peopleTabWords`, `spacesTabWords`).
+
+**Spaces** (`SidebarSpaces`): by place; no people are listed.
+- **Live**: every room with someone in it that you are told of (`SidebarLive`), yours
+  first. Two lines: the room, then its space. Up to three faces; a room that sends no names
+  shows its count.
+- Each space, with its rooms in the owner's order (`SidebarTreeNests`, `spaceRooms`).
+  Rooms with nothing going on fold onto the space's own row ("7 quiet"); a room that is
+  live, unread, open, has an event, or has you in it stays out. Which spaces are unfolded is
+  remembered in `raven.sidebar.openSpaces`.
+- Temporary rooms that are empty, then "New space".
+
+**People** (`SidebarPeople`, `peopleSections` in `friendsAndGroups.ts`): by person; no list
+of rooms.
+- "Reaching you" (`PendingList compact`), only when there are entries. Saved messages
+  and Raven's messages come after Groups: they are not somebody waiting.
+- **New**: anyone with unread messages, with the last message. A chat opened from here
+  stays until you leave it (`nextHeld`), so it does not move from under the pointer.
+- **In a room**: the room's name in `live`, Join on hover and keyboard focus.
+- **Around** (status words only when there is something to say), **Groups**, **Away**.
+- "Add a friend…" opens Go to; "New group…" for accounts allowed to make groups.
+
+**Rows** (`SidebarRow`). The whole row opens; only its buttons do anything else, so
+clicking a name only looks. Every row starts and ends on the same edges (`.raven-side-scroll`
+keeps the scrollbar in an 8px gutter). A voice room's row has Join and a "…" menu (also on
+right-click): Join, Open, Open the space.
+
+**Join** (`useRoomJoin`) is one click from any room row, the People list and Go to, always
+through `entry.enter`. It opens the room's page first where something needs seeing
+(`joinOpensPage` in `threshold.ts`): you must knock, you could only listen, or your camera,
+screen or a published sound would go in with you.
+
+**Collapsed** (`SidebarRail`, 60px): expand, Home, Go to, the same two tabs with the same
+marks, then live rooms and spaces, or Saved messages, Raven and the people with a dot on
+each unread one.
+
+Unread has one rule: a neutral **count** on the conversation's own row (`UnreadCount`, a
+light pill), and a plain **dot** where something only points towards it (the rail, the
+Windows taskbar icon). Counts stop at "99+". Neither uses `live` or a red.
+
+The phone app still lists people with `SidebarFriendsAndGroups` (`SidebarChat.tsx`).
+
+### Go to — `shells/ravenv1/SidebarGoTo.tsx`
+One field for people, rooms, spaces and chats (Ctrl+K, ⌘K on macOS, `/` outside a text
+field, or the sidebar's Go to). With nothing typed: who wrote to you, then what you had
+open lately, then what is live or unread. Typing matches names, usernames and the names
+people use in one space, in Persian or Latin, with or without accents and half-spaces
+(`goTo.ts`); the server adds other people (with friend-request actions) and public spaces
+from two letters. Arrow keys move, Enter opens, Ctrl+Enter (⌘+Enter) joins a voice room,
+Escape empties the field and then closes. Archived conversations are found here.
 
 ### Dock — `shells/ravenv1/DeviceDock.tsx`
 *My device, my signal, my control.* Present on every view, in or out of a call.
@@ -127,18 +148,42 @@ them. With nothing to show it is one calm empty state with two actions; a new ac
 gets "Get started" instead. No header, no counts, no feed, no recent activity.
 
 ### Tree lobby — `views/TreeLobbyView.tsx`
-*What is alive in this group right now?* Header with avatar, name, visibility, member
-count (always visible; people who belong; the lists below, "Here now" and "Around now", count only who is
-reachable at the moment) and description. Managers get "New nest" and a `…` menu (New text nest, New
-category, Arrange nests, Add a person, settings).
-Body: people asking to join, Live now, then the tree's nests by category
-(`TreeNestsSection.tsx`): text nests with `#` and their unread count, quiet voice nests
-with a dot. Then a read-only member list sorted by reachability, in a right column from 1100px and
-after the nests in the single column below it (house rules stay above the nests there). "Arrange" turns the
-list into one sortable column (drag a handle, or Space and the arrow keys); a row
-belongs to the category above it, and nothing is saved until Done. Role changes and removal are in Tree settings › Members.
+*What is alive in this group right now?* A header with only actions, each shown to those
+who may use it: New (voice room, text room, category, announcement, event, person),
+Arrange, and a `…` menu (your name here, Space settings; members, roles and leaving are
+there). Announcement and Event open the Board section of the space's settings. Then the
+picture, name, description and "Private. 10 members, 6 in a room."
+
+The board (`Board.tsx`) shows announcements, what is coming up (pinned events first) and
+the house rules side by side, and folds to one line per space (kept in `localStorage`).
+
+Rooms (`TreeNestsSection.tsx`) are listed once each, in the owners' categories and order,
+text and voice together, in two columns when each can be 280px. A voice room with people
+in it is lit where it stands and shows their faces (`RoomFace.tsx`) with what the room
+shows outside; a room that keeps names to itself shows a count, never an empty row of
+faces. A row opens the room; Join is its own button (`useRoomJoin`), shown on a quiet row
+when the pointer or keyboard is on it. Its `…` (`RoomMenu.tsx`, also on right-click) has
+Look in, Join, the room's settings for those who may change it, and, for everyone, what
+people outside see. "Arrange" turns the list into one sortable column (drag a handle, or
+Space and the arrow keys); a row belongs to the category above it, and nothing is saved
+until Done.
+
+People stand in a column beside the rooms from 880px of page, and below them when
+narrower: join requests first (Let in / Not now), then those in a room, those around, and
+one line naming who is away. Your own row opens your name in the space.
 `PublicTreePreviewView` in the same file is the page for a tree you have found but not
 joined.
+
+### Room settings — `views/RoomSettingsDialog.tsx`
+One dialog for a voice or text room, mounted once by the shell and opened with
+`openRoomSettings` from any room menu (sidebar, space page, call header). Name, category
+and door; "Seen from outside" (five switches and a preview drawn like the outside page,
+only on a server with `outsideView`; with names off the other three about people are off);
+"Members can pin messages" for text rooms; access rules and labels for the owner; delete,
+which says what happens to people inside. One Save: it sends only what differs, and a
+failed save keeps the edits. Access and labels save in their own dialogs, as in settings.
+Showing more while people are inside waits until the room is empty, and the dialog says
+so. The people inside get a toast when what is shown changes (`useOutsideNotice.ts`).
 
 ### Person — `views/UserPageView.tsx`
 *How can I respectfully reach this person?* A centred column: avatar, name, the one
@@ -155,6 +200,71 @@ sidebar row has room for one phrase, so it shows the status only when there are 
 words. Settings › Status chooses, for each space, whether it sees your line and what you are
 using (two switches on the space's row), and the apps that may be
 shown as what you are using; that list stays on the device (`lib/status.ts`).
+
+### Conversation — `views/ChatView.tsx`
+A direct message is the person's home in the main panel, because their sidebar row opens
+it. The avatar and name open their profile (hover underline, tooltip); the subtitle is
+their status; the header offers Join (or "Go to" their nest when you cannot join from
+here, through `personNestAction`) and Knock (`useProfileKnock`). Never a second Leave.
+A group's header keeps its member count and People in the `…` menu.
+
+### Nest, before joining — `views/NestView.tsx` (`NestThreshold`)
+*Am I ready, and do I consent to enter under these conditions?* It must not be mistakable
+for being in the call. Header: room, space, the room's `…`. "You're outside Lounge. You
+can't hear them and they can't hear you." A smaller, dimmed window holds the faces inside,
+with what the room shows outside, and a dashed empty circle, "You, if you join"; then the
+sentence saying what people outside see. Below it one bar: microphone, camera, anything
+you publish (press to stop), and Join, which becomes the countdown ("Move here" from
+another call, "Knock" where you must), then what joining reveals and who sees you arrive.
+Listen only, quiet, failures, voted out and "you asked to join" appear inline. A closed
+room shows only that it has closed, and the way back.
+
+### Nest, inside — `components/media/LiveMediaStage.tsx`, `components/media/stage/`
+*Who is here, who is talking, what is shared?* One 48px header: room name, space, how long
+the call has run (or Reconnecting…), then **View**, **Chat** and full screen. Leave is not
+here; it is in the dock.
+
+Everyone is the same round picture with their name below, camera or not. **View** offers
+four layouts, only for the person choosing:
+- **Drops** (default): faces rest together. A voice lights one and grows it by one steady 10%.
+- **Table**: a seat each, you nearest. The light on the table leans toward the voice.
+- **Close-up**: whoever talks, large, the rest beside it. A click keeps someone there.
+  The large picture never resizes.
+- **Voices**: names in a list with a trace of each voice. Drag a name, or move it with the
+  arrow keys. The order is kept on the device, per room.
+
+A shared screen takes the stage in every view, with one row of equal faces under it. Shares
+are opt-in: "Sara is sharing their screen" and Watch sit at the bottom above the dock, and
+nothing is downloaded until Watch. One share is watched at a time; watching another stops
+the first unless it is in picture in picture. Your own share is a line there (Preview, Stop).
+Never show a shared window's title: it can reveal what someone is doing.
+
+Everything about one person is in their card (`PersonCard.tsx`), opened by a click (in
+Close-up the "…"), a right-click or Enter: Volume for you, Mute for me, Watch their screen,
+Keep large, the whole camera picture, Picture in picture, hide their video, Stream info, then
+what changes the call for them: mute or deafen for everyone, vote to remove.
+
+How it is built:
+- `layouts.ts` is pure: people and a box in, places out, on whole pixels, with a tail when
+  not everyone fits. Change a layout there, with a test.
+- `stageEngine.ts` moves the faces with springs outside React and sleeps when nothing
+  moves. A face is one element for the whole call: a view change moves it and must never
+  remount it, or its video restarts.
+- Voice levels never go through React state (`subscribeVoiceLevels` in
+  `lib/speakingActivity.ts`); the engine sets `--glow` and CSS fades it.
+- Keep a face's own picture at a whole-pixel size and position. `useInitialLift` centres a
+  single Persian or Arabic initial by its ink, not its line box.
+
+Extra audio sources (system audio, one app, a second input) are satellites of their
+person (`SatelliteCluster.tsx`, grouped in `audioSatellites.ts`): on the face, or on the
+name's line in Voices; beyond what fits, a "+N". Each rings with its own level
+(`sourceActivity`), never the person's. Remote ones open Volume for you and Mute for me (the
+receiver strip, the same setting as the Mixer); your own say who hears it and open the
+Mixer. App audio is named after the app, never a shared window's title.
+
+**Chat** opens a 350px panel beside the call (`views/CallChat.tsx`): any text room, the
+call's own space first, picked from the panel's title. It is `ChatView` with its header
+hidden, because the panel names the room. Links to messages open inside the panel.
 
 ### Conversation — `views/ChatView.tsx`
 A direct message is the person's home in the main panel, because their sidebar row opens
@@ -204,22 +314,53 @@ stage connects.
 *What was said, and what do I want to say?* One view for a direct message, a group and a
 text nest. A header (who or where, presence or member count, a `…` menu), a centred
 reading column, the composer at the bottom.
-- Messages are quiet graphite: yours on `accent` at the right, other people's on
-  `secondary` at the left. In a group or text nest a run of messages starts with the
-  sender's avatar and name. Never `live`: nobody is "live" in a text message.
-- Status is a shape beside the time: a clock (sending), one tick (sent), two ticks (read,
-  direct messages only), an alert with "Not sent" and **Send again** / **Discard**.
-- Reply and `…` appear on hover or focus; right-click opens the same menu. Edit borrows
-  the composer. Delete for everyone and Remove for me both confirm.
+- Bubbles are `bg-bubble-mine` at the right and `bg-bubble-theirs` at the left. Unless a
+  theme names its own (`--bubble-mine`, `--bubble-theirs`), they are mixed from tokens in
+  `styles.css`, and `lib/customThemes.ts` mixes the same amounts for the editor: change
+  both together. Never `live`: nobody is "live" in a text message.
+- Text is 15/22 (`.raven-chat-text`). In a group or text nest a run starts with the
+  sender's name in their own colour and ends with their 34 px picture and one tighter
+  corner (`last` in `rows.ts`). The picture is out of the flow, so a run that goes on
+  changes no row's height.
+- The time is inside every bubble (`lib/chat/timePlacement.ts`): a float at the end of the
+  last line, which takes a line of its own only when it does not fit. Its side follows the
+  line's direction, worked out from the words. Over a picture it stands on a scrim.
+- Status is one drawing beside the time (`Tick`): a clock (sending), one tick (sent), two
+  ticks (read) move into each other; an alert with "Not sent" and **Send again** /
+  **Discard**. A message being sent is drawn by the same `MessageRow` as a sent one, with
+  the place and height it will keep. Do not give it a look of its own.
+- React, Reply and `…` appear on hover or focus; right-click opens the same menu. React
+  opens the whole `EmojiPicker`, recent emoji first. The menu starts with up to six recent
+  ones, or "React…" when there are none. There is no fixed set of quick reactions.
+  Edit borrows the composer. Delete for everyone and Remove for me both confirm.
+- The composer is one box, 48 px at rest with a 22 px corner; the reply bar and the tray
+  are inside it. Its edges are the message column's, to the pixel: both leave out the
+  scrollbar's room. It grows to eight lines. Send keeps its place when there is nothing to
+  send, so the text never changes width.
+- One line stands under the last message, for who is typing (start) and who has seen it
+  (end). It is always there, so neither moves the messages.
+- **Movement** (`components/chat/sheetMotion.ts`). The list and the box sit in a `ChatPane`,
+  the box in its `ChatFoot`. Every change is laid out once, at its final place; the sheet
+  is then put back where the eye last saw it and let go on the shared spring. Do not
+  scroll the list, animate a height or add a transition to a row yourself: change the
+  layout and `SheetMotion` makes the way there. Use its `toEnd`, `goTo` and `startAt` to go
+  somewhere. All its springs have one stiffness, which is what lets a row whose offsets
+  cancel stand still. Someone reading further up is never moved.
+- Up to eight conversations stay mounted (`KeptChat`), out of sight and inert, so going
+  back shows them at once. Anything in `OpenConversation` that listens to the window, marks
+  things read or opens over the page must look at `active`.
 - Message text can be selected and copied (`.raven-chat-text`); nothing else in the app
   can, so do not spread that class.
 - The list is virtualized (`MessageList.tsx`). Do not render messages any other way: a
   conversation can hold tens of thousands.
-- What a row looks like (day heading, "New messages", sender name and avatar) is decided
-  in `lib/chat/rows.ts` from its own message and the one before it, and nothing else.
+- How tall a row is (day heading, "New messages", sender name) is decided in
+  `lib/chat/rows.ts` from its own message and the one before it, and nothing else. The one
+  after it may change its corner and its picture, never its height.
   Earlier pages are added in front while the person scrolls up; a row that changed its
   look when that happened would change height above what they are reading and the page
-  would slip under them. After any change to rows or the list, run
+  would slip under them. When the store lets go of its oldest messages their rows stay in
+  the list (`lib/chat/rowWindow.ts`): react-virtuoso loses its heights when rows go from
+  the front. After any change to rows or the list, run
   `scripts/scrollprobe.ts` (see verifying.md).
 - While the server is unreachable the header says so and what is written waits; it is
   not an error and gets no toast.
@@ -262,7 +403,7 @@ General, Who can join, Members, Room access, Labels, and Delete for owners. Room
 list of rules by person and one dialog (who, where, what, until); what a limit means is told
 to the person in the room itself (`RoomAccessNote`), never only in settings. In the lobby
 `RoomMeta` puts their limit and the first label in plain words beside the name: no chips and
-no lock, and the end of the row is left to the door and Join. Labels can be turned off in
+no lock, and the end of the row is left to Join and the menu. Labels can be turned off in
 Settings › Appearance. Pieces are in
 `SettingsScaffold.tsx`; hotkeys, overlay and updates have their own panels under
 `components/`.
@@ -278,9 +419,9 @@ one select with the resulting size written under it.
 
 ### Picture in picture — `components/media/PictureInPictureWindow.tsx`
 
-A small window per video, opened only from the `PictureInPicture2` action on a tile. Others'
-cameras and shares and your own camera can open one; your own share cannot. The stage tile
-then shows "In picture in picture" and Bring back, so the video never plays twice.
+A small window per video, opened from a person's card or the action on a shared screen. Others'
+cameras and shares and your own camera can open one; your own share cannot. The stage
+then says it is in its own window and offers to bring it back, so the video never plays twice.
 
 The window never takes focus, so a click leaves the keyboard with the game underneath, and
 everything in it is also on the stage. Dragging is `startDragging` on mouse down, not a
@@ -339,10 +480,11 @@ put it in a popover or the Mixer.
 - Change the icon with the state, not just the colour.
 
 ### Show a new per-person state on the stage
-Add it to `NativeMediaTile` (`useNativeMediaTiles.ts`), then draw it in `VoiceRoom`,
-`VoiceStrip` and the label of `MediaTile`. Draw it only when it deserves attention. If
-it should decide whether someone gets a tile, change `isVisualTile` in `stageState.ts`
-and its tests.
+Add it to `NativeMediaTile` (`useNativeMediaTiles.ts`), then draw it on
+the face: a short note under the name through `personNote` in `stageState.ts` (one note at a
+time, the most useful first), or a mark in `FaceMarks` (`stage/Face.tsx`). Both read in every
+view. Add it to `sameTile` in `useStageFaces.ts`, or the face will not redraw when it
+changes. Draw it only when it deserves attention.
 
 ### Add something that reaches the user (a new pending kind)
 Extend `PendingItem` and `derivePending`, then `pendingSummary` and the actions in

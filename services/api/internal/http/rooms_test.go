@@ -43,7 +43,11 @@ func treeNestNames(t *testing.T, server *Server, token, treeID string) []string 
 		t.Fatal(err)
 	}
 	names := []string{}
-	for _, nest := range append(details.ActiveNests, details.InactiveNests...) {
+	treeNests := append([]Nest{}, details.InactiveNests...)
+	for _, active := range details.ActiveNests {
+		treeNests = append(treeNests, active.Nest)
+	}
+	for _, nest := range treeNests {
 		names = append(names, nest.Name)
 	}
 	return names

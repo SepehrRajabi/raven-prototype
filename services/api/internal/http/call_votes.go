@@ -168,10 +168,11 @@ func (s *Server) startCallVote(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	participants, err := s.activeParticipants(session.ID)
-	if err != nil {
-		return err
+	view := outsideView(nest, sessionHasViewer(session, user.ID))
+	if !view.inside {
+		return fiber.NewError(fiber.StatusForbidden, "Only people in the call can start a vote.")
 	}
+	participants := session.Participants
 	voters := map[string]bool{}
 	names := map[string]string{}
 	for _, participant := range participants {
@@ -281,9 +282,18 @@ func (s *Server) castCallVote(c *fiber.Ctx) error {
 // vote are told about it.
 func (s *Server) currentCallVote(c *fiber.Ctx) error {
 	user := currentUser(c)
-	if hidden, err := nestHiddenFrom(s.db, c.Params("id"), user.ID); err != nil {
+	nest, level, err := s.nestAccessByID(user.ID, c.Params("id"))
+	if errors.Is(err, sql.ErrNoRows) {
+		return c.JSON(fiber.Map{"vote": nil})
+	}
+	if err != nil {
 		return err
-	} else if hidden {
+	}
+	inside, err := s.hasOpenNestActivity(user.ID, nest.ID)
+	if err != nil {
+		return err
+	}
+	if level < nestAccessMember || !outsideView(nest, inside).inside {
 		return c.JSON(fiber.Map{"vote": nil})
 	}
 	votes := s.callVotes
@@ -353,7 +363,11 @@ func (s *Server) publishCallVote(update CallVoteUpdate, audience []string) {
 	if treeID != "" {
 		audience = onlyIDs(audience, members)
 	}
-	s.events.publishTo(LiveUpdate{Type: "call.vote", NestID: update.NestID, Vote: &update, At: database.Now()}, audience)
+	occupants, err := s.nestOccupantIDs(update.NestID, "")
+	if err != nil {
+		return
+	}
+	s.events.publishTo(LiveUpdate{Type: "call.vote", NestID: update.NestID, Vote: &update, At: database.Now()}, onlyIDs(audience, occupants))
 }
 
 // requireNotVotedOut refuses someone voted out of this room until their time is up.

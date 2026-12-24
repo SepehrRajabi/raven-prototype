@@ -37,16 +37,20 @@ type Server struct {
 	// sessionStorage is where sessions keeps its data, keyed by token hash.
 	sessionStorage *database.SessionStorage
 	// sessionPurgedAt is when expired and revoked sign-ins were last deleted.
-	sessionPurgeMu    sync.Mutex
-	sessionPurgedAt   time.Time
-	serverName        string
-	serverDescription string
-	serverAvatar      string
-	profileMedia      profilemedia.Store
-	liveKitURL        string
-	liveKitAPIKey     string
-	liveKitAPISecret  string
-	liveKitRooms      *lksdk.RoomServiceClient
+	sessionPurgeMu     sync.Mutex
+	sessionPurgedAt    time.Time
+	serverName         string
+	serverDescription  string
+	serverAvatar       string
+	profileMedia       profilemedia.Store
+	liveKitURL         string
+	liveKitAPIKey      string
+	liveKitAPISecret   string
+	liveKitRooms       *lksdk.RoomServiceClient
+	entryLocks         *keyedMutex
+	entryVoiceLocks    *keyedMutex
+	entryHolds         sync.Map // entryHoldKey -> *entryHold
+	updateLiveKitEntry func(context.Context, *livekit.UpdateParticipantRequest) (*livekit.ParticipantInfo, error)
 	// liveKitDevCredentials is true when LIVEKIT_API_KEY or LIVEKIT_API_SECRET was unset
 	// and the development pair is in use.
 	liveKitDevCredentials bool
@@ -68,6 +72,8 @@ type Server struct {
 	setParticipantName func(room, identity, name string)
 	voiceLimitsSeen    *voiceLimitTracker
 	callVotes          *callVotes
+	outsideMu          sync.Mutex
+	outsideReports     map[string]map[string]outsideReport
 	loginThrottle      *loginThrottle
 	events             *eventBroker
 	metrics            *serverMetrics
@@ -142,15 +148,17 @@ type UserPreferences struct {
 }
 
 type Nest struct {
-	ID             string  `json:"id"`
-	Name           string  `json:"name"`
-	JoinCode       string  `json:"joinCode"`
-	CreatorUserID  string  `json:"creatorUserId"`
-	TreeID         *string `json:"treeId,omitempty"`
-	Type           string  `json:"type"`
-	Status         string  `json:"status"`
-	LifecycleState string  `json:"lifecycleState"`
-	Door           string  `json:"door"`
+	ID             string           `json:"id"`
+	Name           string           `json:"name"`
+	JoinCode       string           `json:"joinCode"`
+	CreatorUserID  string           `json:"creatorUserId"`
+	TreeID         *string          `json:"treeId,omitempty"`
+	Type           string           `json:"type"`
+	Status         string           `json:"status"`
+	LifecycleState string           `json:"lifecycleState"`
+	Door           string           `json:"door"`
+	Outside        OutsideSettings  `json:"outside"`
+	OutsidePending *OutsideSettings `json:"outsidePending,omitempty"`
 	// Scene is the built-in scene the room is drawn as, or null when it is shown as tiles.
 	// It is always sent, so a client can tell that the server knows about scenes.
 	Scene *string `json:"scene"`
@@ -277,6 +285,9 @@ func New(db *database.DB) *Server {
 	s.listLiveKitRooms = s.liveKitListRooms
 	s.listLiveKitParticipants = s.liveKitListParticipants
 	s.spaceLocks = newKeyedMutex()
+	s.entryLocks = newKeyedMutex()
+	s.entryVoiceLocks = newKeyedMutex()
+	s.updateLiveKitEntry = s.liveKitRooms.UpdateParticipant
 	s.closeRoom = s.liveKitDeleteRoom
 	s.setParticipantPermission = s.liveKitSetParticipantPermission
 	s.setParticipantName = s.liveKitSetParticipantName
@@ -590,6 +601,7 @@ func (s *Server) routes() {
 	service.Get("/nests/:id/session", s.activeSessionSummary)
 	service.Get("/nests/:id/history", s.nestHistory)
 	service.Post("/nests/:id/livekit-token", s.liveKitToken)
+	service.Post("/nests/:id/enter", s.openNestEntry)
 	service.Post("/nests/:id/join", s.joinNest)
 	service.Post("/nests/:id/leave", s.leaveNest)
 	service.Post("/nests/:id/archive", s.archiveNest)
@@ -637,7 +649,9 @@ func (s *Server) getServerProperties(c *fiber.Ctx) error {
 		return err
 	}
 	properties := map[string]any{
-		"chat": chat,
+		"chat":          chat,
+		"heldNestEntry": true,
+		"outsideView":   true,
 		// Which ways in the sign-in screen may offer before anyone is signed in.
 		"accounts": map[string]any{"signUp": accounts.SignUpOpen, "invitations": accounts.InvitationsOpen},
 	}
@@ -1158,6 +1172,8 @@ func (s *Server) listNests(c *fiber.Ctx) error {
 }
 
 func (s *Server) getNest(c *fiber.Ctx) error {
+	s.outsideMu.Lock()
+	defer s.outsideMu.Unlock()
 	user := currentUser(c)
 	nest, err := s.findNest(c.Params("id"))
 	if err != nil {
@@ -1188,9 +1204,26 @@ func (s *Server) getNest(c *fiber.Ctx) error {
 		details.JoinRequests = filtered
 		details.Invitations = []Invitation{}
 	}
+	inside, err := s.hasOpenNestActivity(user.ID, nest.ID)
+	if err != nil {
+		return err
+	}
+	view := outsideView(nest, inside)
 	if level < nestAccessMember {
-		// Someone still waiting to be let in does not get to see who is inside.
 		details.Members = []Member{}
+	} else if !view.inside {
+		// Admission times can coincide with a call join.
+		visible := []Member{}
+		for _, member := range details.Members {
+			if member.UserID != user.ID {
+				if !view.showsNames() {
+					continue
+				}
+				member.JoinedAt, member.LeftAt = nil, nil
+			}
+			visible = append(visible, member)
+		}
+		details.Members = visible
 	}
 	return c.JSON(details)
 }
@@ -1210,6 +1243,8 @@ func (s *Server) joinNest(c *fiber.Ctx) error {
 
 func (s *Server) liveKitToken(c *fiber.Ctx) error {
 	user := currentUser(c)
+	unlock := s.entryLocks.lock(c.Params("id"))
+	defer unlock()
 	nest, err := s.findNest(c.Params("id"))
 	if err != nil {
 		return err
@@ -1256,7 +1291,17 @@ func (s *Server) liveKitToken(c *fiber.Ctx) error {
 		// Same rule as the participant list: any nest of a space shows the space name.
 		displayName = s.spaceNameOf(*nest.TreeID, user)
 	}
-	token, err := auth.SignLiveKitToken(auth.LiveKitTokenInput{
+	now := time.Now()
+	hold := s.activeEntryHold(nest.ID, user.ID, now)
+	held := c.Query("held") == "1"
+	if !held && hold != nil {
+		return errEntryPending
+	}
+	if held && hold == nil {
+		hold = &entryHold{id: auth.NewID(), expiresAt: now.Add(entryHoldTTL)}
+		s.entryHolds.Store(entryHoldKey{nest.ID, user.ID}, hold)
+	}
+	tokenInput := auth.LiveKitTokenInput{
 		APIKey:    s.liveKitAPIKey,
 		APISecret: s.liveKitAPISecret,
 		Session:   session,
@@ -1265,7 +1310,15 @@ func (s *Server) liveKitToken(c *fiber.Ctx) error {
 		Role:      tokenRole,
 		Grants:    auth.CallGrantsFor(identityKind, limits),
 		ValidFor:  liveKitTokenTTL,
-	})
+	}
+	if held {
+		tokenInput.HoldID = hold.id
+		tokenInput.ValidFor = time.Until(hold.expiresAt)
+		if tokenInput.ValidFor <= 0 {
+			return errEntryPending
+		}
+	}
+	token, err := auth.SignLiveKitToken(tokenInput)
 	if err != nil {
 		return err
 	}
@@ -1629,13 +1682,20 @@ func (s *Server) joinOrRequest(nest Nest, user User) (fiber.Map, error) {
 }
 
 // nestColumns lists, for a table aliased n, the columns scanNest reads, in its order.
-const nestColumns = `n.id, n.name, n.join_code, n.creator_user_id, n.tree_id, n.type, n.status, n.lifecycle_state, n.door, n.scene, n.created_at, n.updated_at, n.archived_at, n.ended_at, n.empty_since, n.expires_at, n.last_activity_at`
+const nestColumns = `n.id, n.name, n.join_code, n.creator_user_id, n.tree_id, n.type, n.status, n.lifecycle_state, n.door, n.scene, n.created_at, n.updated_at, n.archived_at, n.ended_at, n.empty_since, n.expires_at, n.last_activity_at, n.outside_view, n.outside_pending`
 
 // scanNest reads one row selected with nestColumns.
 func scanNest(scanner rowScanner) (Nest, error) {
 	var nest Nest
+	var outside int
+	var pending sql.NullInt64
 	var treeID, scene, archivedAt, endedAt, emptySince, expiresAt sql.NullString
-	err := scanner.Scan(&nest.ID, &nest.Name, &nest.JoinCode, &nest.CreatorUserID, &treeID, &nest.Type, &nest.Status, &nest.LifecycleState, &nest.Door, &scene, &nest.CreatedAt, &nest.UpdatedAt, &archivedAt, &endedAt, &emptySince, &expiresAt, &nest.LastActivityAt)
+	err := scanner.Scan(&nest.ID, &nest.Name, &nest.JoinCode, &nest.CreatorUserID, &treeID, &nest.Type, &nest.Status, &nest.LifecycleState, &nest.Door, &scene, &nest.CreatedAt, &nest.UpdatedAt, &archivedAt, &endedAt, &emptySince, &expiresAt, &nest.LastActivityAt, &outside, &pending)
+	nest.Outside = outsideSettings(outside)
+	if pending.Valid {
+		settings := outsideSettings(int(pending.Int64))
+		nest.OutsidePending = &settings
+	}
 	nest.TreeID = nullStringPtr(treeID)
 	nest.Scene = nullStringPtr(scene)
 	nest.ArchivedAt = nullStringPtr(archivedAt)
@@ -1985,9 +2045,10 @@ func (s *Server) renameNest(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusForbidden, "creator or moderator role required")
 	}
 	var body struct {
-		Name  string  `json:"name"`
-		Door  *string `json:"door"`
-		Scene *string `json:"scene"`
+		Name    string           `json:"name"`
+		Door    *string          `json:"door"`
+		Scene   *string          `json:"scene"`
+		Outside *OutsideSettings `json:"outside"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid Nest payload")
@@ -2010,7 +2071,7 @@ func (s *Server) renameNest(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if (body.Door == nil && body.Scene == nil) || strings.TrimSpace(body.Name) != "" {
+	if (body.Door == nil && body.Scene == nil && body.Outside == nil) || strings.TrimSpace(body.Name) != "" {
 		if nest, err = s.renameNestCore(nestID, body.Name); err != nil {
 			return err
 		}
@@ -2022,6 +2083,11 @@ func (s *Server) renameNest(c *fiber.Ctx) error {
 	}
 	if body.Scene != nil {
 		if nest, err = s.setNestScene(nest, scene); err != nil {
+			return err
+		}
+	}
+	if body.Outside != nil {
+		if nest, err = s.setNestOutside(nest.ID, *body.Outside); err != nil {
 			return err
 		}
 	}

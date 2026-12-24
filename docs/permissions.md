@@ -158,6 +158,8 @@ member, and when it ends. Nobody but the owner sees another person's rules. Ther
 history of rules and no record of who tried to enter. The account export lists what was set
 for the person.
 
+Held entry checks ordinary call access at token issuance and again before opening media. The current mute, deafen and listen-only restrictions apply when the hold opens.
+
 A hidden room is left out of lists, layouts, presence, events, knocks, codes, invitations,
 mentions, forwarded sources, board events and port shares. Some things remain:
 
@@ -170,6 +172,23 @@ mentions, forwarded sources, board events and port shares. Some things remain:
 The rule is written in `internal/http/room_access.go`, once as SQL (`roomLevelSQL`) and once
 in Go (`accessModel`); a test keeps the two in step. Every change goes through
 `changeTreeAccess` in `room_access_changes.go`, whose lock holds within one API process.
+
+### What a room shows outside
+
+Owners and moderators with full room access can set what people who can enter
+a voice room see before joining. In a temporary room, whoever started it can
+make that choice. Existing and new rooms start with names on. Speaking,
+microphone mute, camera and screen sharing start off. Switching names off
+also hides speaking, mute and camera. With screen sharing enabled and names
+off, people outside can see whether a screen is being shared.
+
+The same outside view applies to everyone outside the call, including owners
+and moderators. The room applies reductions immediately and tells people in
+the call when a change is made. Increases take effect when the room is empty.
+When names are off, people outside can see the count. Someone whose location
+would have been shown in presence appears Around. Room history is limited to
+calls the viewer attended. The server's host can always read its memory and
+traffic.
 
 ### Server mute and server deafen
 

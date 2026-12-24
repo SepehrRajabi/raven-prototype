@@ -88,8 +88,8 @@ export default {
           border: "var(--input-border, hsl(var(--input)))",
         },
         bubble: {
-          mine: "var(--bubble-mine, hsl(var(--accent)))",
-          theirs: "var(--bubble-theirs, hsl(var(--secondary)))",
+          mine: "var(--raven-bubble-mine)",
+          theirs: "var(--raven-bubble-theirs)",
         },
       },
       borderRadius: {

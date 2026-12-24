@@ -122,7 +122,7 @@ export function CameraPickerDialog({
               onClick={() => setSelectedCameraId(camera.id)}
               className={cn(
                 "flex flex-col items-center gap-2 rounded-card bg-secondary p-4 text-center transition-colors hover:bg-accent",
-                selectedCameraId === camera.id && "outline outline-2 outline-foreground",
+                selectedCameraId === camera.id && "[outline-style:solid] outline-2 outline-foreground",
               )}
             >
               <Camera className="h-6 w-6" />
@@ -554,7 +554,7 @@ function SourceTile({
       onClick={onClick}
       className={cn(
         "flex flex-col gap-2 rounded-card bg-secondary/60 p-2 text-left transition-colors hover:bg-accent",
-        selected && "bg-accent outline outline-2 outline-foreground",
+        selected && "bg-accent [outline-style:solid] outline-2 outline-foreground",
       )}
     >
       <div className="flex aspect-video items-center justify-center overflow-hidden rounded-control bg-background text-subtle">

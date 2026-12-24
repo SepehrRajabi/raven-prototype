@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use livekit::options::{TrackPublishOptions, VideoEncoding};
 use livekit::prelude::{
-    ConnectionQuality, LocalTrack, LocalVideoTrack, RemoteTrack, Room, RoomEvent, RoomOptions,
-    TrackDimension, TrackKind, TrackSource,
+    ConnectionQuality, LocalTrack, LocalVideoTrack, Participant, RemoteTrack, Room, RoomEvent,
+    RoomOptions, TrackDimension, TrackKind, TrackSource,
 };
 use livekit::webrtc::prelude::VideoBuffer;
 use livekit::webrtc::stats::RtcStats;
@@ -764,6 +764,7 @@ pub struct VideoEngine {
     runtime: Option<Runtime>,
     connection: Option<RoomConnection>,
     viewer: Option<ViewerConnection>,
+    entry_held: Arc<AtomicBool>,
     publications: HashMap<VideoSourceId, PublishEntry>,
     link: VideoLinkFlags,
     hub: VideoFrameHub,
@@ -790,6 +791,7 @@ impl VideoEngine {
             runtime: None,
             connection: None,
             viewer: None,
+            entry_held: Arc::new(AtomicBool::new(false)),
             publications: HashMap::new(),
             link: VideoLinkFlags::default(),
             hub,
@@ -932,7 +934,9 @@ impl VideoEngine {
         viewer_token: &str,
         remote_preferences: &HashMap<String, bool>,
         rejoin: bool,
+        held: bool,
     ) -> Result<(), String> {
+        self.entry_held.store(held, Ordering::Release);
         // A rejoin keeps a role whose room is still up, so a lost viewer does not restart
         // a healthy screen share (and the reverse). A fresh join starts both over.
         let healthy = |room: &Room, event_loop: &JoinHandle<()>| {
@@ -1042,6 +1046,24 @@ impl VideoEngine {
         Ok(())
     }
 
+    pub async fn finish_entry(&mut self) -> Result<(), String> {
+        let publisher = self
+            .connection
+            .as_ref()
+            .ok_or("Video publisher is disconnected.")?;
+        let viewer = self
+            .viewer
+            .as_ref()
+            .ok_or("Video viewer is disconnected.")?;
+        use crate::audio::engine::wait_for_open_entry;
+        tokio::try_join!(
+            wait_for_open_entry(&publisher.room),
+            wait_for_open_entry(&viewer.room)
+        )?;
+        self.entry_held.store(false, Ordering::Release);
+        Ok(())
+    }
+
     pub async fn disconnect(&mut self) {
         self.disconnect_publisher().await;
         self.disconnect_viewer().await;
@@ -1085,6 +1107,9 @@ impl VideoEngine {
             return;
         };
         let room = Arc::clone(&viewer.room);
+        if self.entry_held.load(Ordering::Acquire) {
+            return;
+        }
         let watching = Arc::clone(&viewer.watching);
         let local_identity =
             base_participant_identity(&room.local_participant().identity().0).to_string();
@@ -1156,9 +1181,14 @@ impl VideoEngine {
         }
         let handle = self.handle();
 
+        let can_publish = !self.entry_held.load(Ordering::Acquire)
+            && room
+                .local_participant()
+                .permission()
+                .is_none_or(|permission| permission.can_publish);
         let desired: HashMap<VideoSourceId, &VideoSourceState> = sources
             .iter()
-            .filter(|source| source.publishing)
+            .filter(|source| source.publishing && can_publish)
             .map(|source| (source.id, source))
             .collect();
 
@@ -1334,6 +1364,7 @@ impl VideoEngine {
         let shared = Arc::downgrade(shared);
         let readers = Arc::clone(readers);
         let connected = Arc::clone(connected);
+        let entry_held = Arc::clone(&self.entry_held);
         let hub = self.hub.clone();
         let presentation = Arc::clone(&self.presentation);
         let runtime = self.runtime().handle().clone();
@@ -1352,13 +1383,14 @@ impl VideoEngine {
                         publication,
                         participant,
                     } => {
-                        let desired = desired_viewer_subscription(
-                            &shared_state,
-                            &room,
-                            &participant.identity().0,
-                            publication.kind(),
-                            publication.source(),
-                        );
+                        let desired = !entry_held.load(Ordering::Acquire)
+                            && desired_viewer_subscription(
+                                &shared_state,
+                                &room,
+                                &participant.identity().0,
+                                publication.kind(),
+                                publication.source(),
+                            );
                         if publication.is_desired() != desired {
                             publication.set_subscribed(desired);
                         }
@@ -1430,7 +1462,9 @@ impl VideoEngine {
                         // A full reconnect is a new participant with no attributes. Flagged,
                         // not locked: a send stuck on the dead connection holds the lock.
                         watching.invalidated.store(true, Ordering::Release);
-                        resend_lost_subscriptions(&runtime, &room);
+                        if !entry_held.load(Ordering::Acquire) {
+                            resend_lost_subscriptions(&runtime, &room);
+                        }
                     }
                     RoomEvent::Disconnected { reason } => {
                         connected.store(false, Ordering::Release);
@@ -1473,7 +1507,11 @@ impl VideoEngine {
         handle.spawn(async move {
             while let Some(event) = events.recv().await {
                 match event {
-                    RoomEvent::Reconnected => {
+                    RoomEvent::Reconnected
+                    | RoomEvent::ParticipantPermissionChanged {
+                        participant: Participant::Local(_),
+                        ..
+                    } => {
                         // A full reconnect republishes inside the SDK; reconcile restores
                         // anything that did not come back.
                         if let Some(shared) = shared.upgrade() {

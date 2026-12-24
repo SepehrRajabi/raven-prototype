@@ -91,6 +91,13 @@
   --border: 30 5% 17%;
   --input: 30 5% 24%;
   --ring: 40 10% 80%;
+
+  /* Message bubbles, unless a theme names its own. Yours is the theme's fill with a little
+     blue in it, so the two sides of a conversation are told apart at a glance; theirs is
+     lifted a step off the surface. Mixed from tokens, so a light theme stays light.
+     lib/customThemes mixes the same amounts to show them in the editor. */
+  --raven-bubble-mine: var(--bubble-mine, color-mix(in srgb, hsl(226 52% 54%) 28%, hsl(var(--accent))));
+  --raven-bubble-theirs: var(--bubble-theirs, color-mix(in srgb, hsl(var(--foreground)) 2%, hsl(var(--secondary))));
 }
 
 * {
@@ -176,81 +183,48 @@ textarea {
   outline-offset: 0;
 }
 
+/* A person's own colour (lib/personColor sets --person). Speaking follows it while
+   Appearance › Speaking colour is "Each person's own". Zero specificity, so a custom
+   theme that sets --speaking for everyone still wins. */
+:where(:root[data-speaking="own"] .raven-person) {
+  --speaking: var(--person);
+}
+
+/* Initials on their person's colour, mixed into the surface and the text colour so they
+   follow the theme. personColor.test.ts checks the contrast. */
+.raven-initials {
+  background-color: color-mix(in oklab, hsl(var(--person)) 34%, hsl(var(--card)));
+  color: color-mix(in oklab, hsl(var(--person)) 22%, hsl(var(--foreground)));
+}
+
+/* Speaking in a call: a soft light around the picture that follows the voice
+   (`--glow`, 0..1). The one thing in Raven that glows. The picture never changes size
+   and there is no edge to the light: only the layer's opacity moves. */
+.raven-voice-glow {
+  position: relative;
+  isolation: isolate;
+}
+
+.raven-voice-glow::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    0 0 14px 2px hsl(var(--speaking) / 0.55),
+    0 0 44px 10px hsl(var(--speaking) / 0.4);
+  opacity: var(--glow, 0);
+}
+
 /* Speaking: a ring whose strength follows the voice. The alpha comes
-   from `speakingGlowStyle` in lib/speakingActivity. Tiles and the overlay draw
-   the ring inside their edge so it is never clipped by a scrolling parent. */
-.raven-speaking-tile,
+   from `speakingGlowStyle` in lib/speakingActivity. The overlay draws the ring
+   inside its edge so it is never clipped by a scrolling parent. */
 .raven-overlay-speaking {
   outline: 2px solid hsl(var(--speaking) / var(--raven-speaking-border-alpha, 0.7));
   outline-offset: -2px;
   transition: outline-color 140ms ease-out;
-}
-
-/* A person's avatar while they talk: a crisp ring, plus a soft halo behind it
-   that swells with their voice (`--raven-speaking-level`, 0..1, every 120 ms
-   meter tick). It moves only while someone speaks, so it never idles. Both
-   layers are always present and fade in and out, so starting and stopping
-   settle instead of snapping. Only opacity and transform change. */
-.raven-voice-ring {
-  position: relative;
-  isolation: isolate;
-  /* The ring sits right on the avatar's edge: a gap reads as a dark band once the
-     halo lights the space around it. */
-  --raven-voice-ring-gap: -2px;
-}
-
-.raven-voice-ring::before,
-.raven-voice-ring::after {
-  content: "";
-  position: absolute;
-  inset: var(--raven-voice-ring-gap);
-  z-index: -1;
-  border-radius: 9999px;
-  pointer-events: none;
-  opacity: 0;
-  transform: scale(0.94);
-  will-change: opacity, transform;
-  /* Fading out is soft and a little slower, so the short gaps between words read as
-     a dip, not a blink. */
-  transition:
-    opacity 300ms cubic-bezier(0.45, 0, 0.55, 1),
-    transform 300ms cubic-bezier(0.45, 0, 0.55, 1),
-    border-color 300ms cubic-bezier(0.45, 0, 0.55, 1);
-}
-
-.raven-voice-ring::after {
-  border: 2px solid hsl(var(--speaking) / var(--raven-speaking-border-alpha, 0.7));
-}
-
-/* Filled, not just a shadow: the halo grows past the ring, and a hollow one left a
-   dark band between them. The avatar covers its centre. */
-.raven-voice-ring::before {
-  background-color: hsl(var(--speaking) / 0.35);
-  box-shadow: 0 0 16px 4px hsl(var(--speaking) / 0.45);
-}
-
-.raven-voice-ring-sm::before {
-  display: none;
-}
-
-.raven-voice-ring[data-speaking]::before,
-.raven-voice-ring[data-speaking]::after {
-  /* Longer than the 120 ms meter tick, with a gentle ease-out: each new level picks
-     up the motion already under way, so the halo glides instead of stepping. */
-  transition:
-    opacity 260ms cubic-bezier(0.33, 1, 0.68, 1),
-    transform 260ms cubic-bezier(0.33, 1, 0.68, 1),
-    border-color 260ms cubic-bezier(0.33, 1, 0.68, 1);
-}
-
-.raven-voice-ring[data-speaking]::after {
-  opacity: 1;
-  transform: none;
-}
-
-.raven-voice-ring[data-speaking]::before {
-  opacity: calc(0.3 + var(--raven-speaking-level, 0) * 0.7);
-  transform: scale(calc(1 + var(--raven-speaking-level, 0) * 0.14));
 }
 
 .raven-speaking-fill {
@@ -261,6 +235,339 @@ textarea {
   outline: 2px solid hsl(var(--speaking) / var(--raven-speaking-border-alpha, 0.7));
   outline-offset: 1px;
   transition: outline-color 140ms ease-out;
+}
+
+/* The stage: one set of faces, arranged four ways (components/media/stage). The engine
+   writes where a face is and how large (`--r`, its radius in pixels; `--round`, 1 for a
+   circle); everything here follows from those two numbers. */
+.raven-stage[data-dragging] * {
+  cursor: grabbing !important;
+}
+
+.raven-face {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  --edge: calc(var(--r) * -1px);
+  --across: calc(var(--r) * 2px);
+  --corner: calc(var(--r) * (1 - var(--round) * 0.293) * 1px);
+}
+
+.raven-stage[data-moving] .raven-face,
+.raven-stage[data-moving] .raven-face-body {
+  will-change: transform;
+}
+
+.raven-face[data-leaving] {
+  pointer-events: none;
+}
+
+.raven-face-body {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+}
+
+.raven-face-light,
+.raven-face-picture,
+.raven-face-hit {
+  position: absolute;
+  top: var(--edge);
+  left: var(--edge);
+  width: var(--across);
+  height: var(--across);
+  border-radius: calc(var(--r) * var(--round) * 1px);
+}
+
+/* The light grows with the picture, so it looks the same around a small face and a large one. */
+.raven-face-light::before {
+  box-shadow:
+    0 0 calc(var(--r) * 0.2px + 3px) calc(var(--r) * 0.03px + 1px) hsl(var(--speaking) / 0.6),
+    0 0 calc(var(--r) * 0.65px + 6px) calc(var(--r) * 0.14px + 1px) hsl(var(--speaking) / 0.42);
+  transition: opacity 180ms ease-out;
+}
+
+.raven-face-picture {
+  overflow: hidden;
+  font-size: max(12px, calc(var(--r) * 0.6px));
+  font-weight: 600;
+  line-height: 1;
+}
+
+.raven-connecting-avatar.raven-face-picture {
+  outline-width: 1.5px;
+}
+
+/* A letter on its own is centred by its ink (stage/initialLift). */
+.raven-face-picture .raven-initials:not(:has(img)) {
+  padding-bottom: calc(var(--lift, 0) * 2em);
+}
+
+/* Resting faces step back, so the one who speaks is found at a glance. A camera is never dimmed. */
+.raven-face-picture img:not([data-video-surface]) {
+  filter: brightness(0.74) saturate(0.86);
+  transition: filter 260ms ease-out;
+}
+
+.raven-face-picture .raven-initials {
+  transition: background-color 260ms ease-out, color 260ms ease-out;
+}
+
+.raven-face[data-muted] .raven-face-picture img:not([data-video-surface]) {
+  filter: brightness(0.54) saturate(0.45);
+}
+
+.raven-face[data-muted] .raven-initials {
+  background-color: color-mix(in oklab, hsl(var(--person)) 17%, hsl(var(--card)));
+  color: color-mix(in oklab, hsl(var(--person)) 14%, hsl(var(--muted-foreground)));
+}
+
+.raven-face[data-speaking] .raven-face-picture img:not([data-video-surface]),
+.raven-face[data-card] .raven-face-picture img:not([data-video-surface]),
+.raven-stage:not([data-mode="voices"]) .raven-face:hover .raven-face-picture img:not([data-video-surface]) {
+  filter: none;
+}
+
+.raven-face[data-speaking] .raven-initials {
+  background-color: color-mix(in oklab, hsl(var(--person)) 50%, hsl(var(--card)));
+  color: hsl(var(--foreground));
+}
+
+.raven-face-corner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  display: flex;
+}
+
+/* On the rim, at half past ten, half past one, half past four. Smaller on a small face. */
+.raven-face-corner {
+  --chip: clamp(0.7, calc(var(--r) / 30), 1);
+}
+
+.raven-face-corner[data-corner="hand"] {
+  transform: translate(calc(var(--corner) * -1), calc(var(--corner) * -1)) translate(-50%, -50%) scale(var(--chip));
+}
+
+.raven-face-corner[data-corner="more"] {
+  transform: translate(var(--corner), calc(var(--corner) * -1)) translate(-50%, -50%) scale(var(--chip));
+}
+
+.raven-face-corner[data-corner="satellites"] {
+  transform: translate(calc(var(--r) * 1px), 0) translate(-50%, -50%);
+}
+
+.raven-face-corner[data-corner="satellites-small"] {
+  transform: translate(var(--corner), var(--corner)) translate(-50%, -50%) scale(var(--chip));
+}
+
+.raven-face-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: max-content;
+  max-width: var(--name-width);
+  pointer-events: none;
+  transition: opacity 180ms ease-out;
+}
+
+.raven-face[data-label="none"] .raven-face-label {
+  visibility: hidden;
+  opacity: 0;
+}
+
+/* Names step aside while faces travel to another view, then come up where they belong. */
+.raven-stage[data-names="aside"] .raven-face-label,
+.raven-stage[data-names="aside"] .raven-stage-title {
+  opacity: 0;
+  transition: none;
+}
+
+.raven-face-words {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.raven-face-name {
+  display: flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  color: hsl(var(--muted-foreground));
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  transition: color 200ms ease-out;
+}
+
+.raven-face-note {
+  height: 16px;
+}
+
+.raven-face[data-speaking] .raven-face-name,
+.raven-face[data-card] .raven-face-name {
+  color: hsl(var(--foreground));
+}
+
+.raven-face-hit {
+  display: block;
+  cursor: pointer;
+}
+
+.raven-face-grip {
+  display: none;
+}
+
+/* Voices: the whole row is one thing to press, pick up or move with the arrow keys. */
+.raven-stage[data-mode="voices"] .raven-face-hit {
+  top: var(--row-y);
+  left: var(--row-x);
+  z-index: -1;
+  width: var(--row-width);
+  height: var(--row-height);
+  border-radius: 12px;
+  color: hsl(var(--subtle-foreground));
+  touch-action: none;
+  transition: background-color 120ms ease-out;
+}
+
+.raven-stage[data-mode="voices"] .raven-face-body {
+  isolation: isolate;
+}
+
+.raven-stage[data-mode="voices"] .raven-face-light,
+.raven-stage[data-mode="voices"] .raven-face-picture {
+  pointer-events: none;
+}
+
+.raven-stage[data-mode="voices"]:not([data-dragging]) .raven-face-hit:hover,
+.raven-stage[data-mode="voices"] .raven-face[data-card] .raven-face-hit {
+  background-color: hsl(var(--secondary) / 0.6);
+}
+
+.raven-stage[data-mode="voices"] .raven-face[data-drag] {
+  z-index: 5;
+}
+
+.raven-stage[data-mode="voices"] .raven-face[data-drag] .raven-face-hit {
+  background-color: hsl(var(--popover));
+  box-shadow: 0 0 0 1px hsl(var(--border)), 0 16px 48px rgb(0 0 0 / 0.5);
+}
+
+.raven-stage[data-mode="voices"] .raven-face-grip {
+  position: absolute;
+  top: calc(50% - 8px);
+  left: 8px;
+  display: block;
+  width: 10px;
+  height: 16px;
+  fill: currentColor;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.raven-face-hit:hover .raven-face-grip,
+.raven-face-hit:focus-visible .raven-face-grip,
+.raven-face[data-drag] .raven-face-grip {
+  opacity: 1;
+}
+
+.raven-face[data-label="row"] .raven-face-words {
+  flex-direction: row;
+  gap: 10px;
+}
+
+.raven-face[data-label="row"] .raven-face-name {
+  min-width: 0;
+  gap: 8px;
+  font-size: var(--voice-size);
+  font-weight: 450;
+  letter-spacing: -0.012em;
+  line-height: 1.4;
+}
+
+/* Under the name and out of its line, so a name never moves or shortens for it. */
+.raven-face[data-label="row"] .raven-face-note {
+  position: absolute;
+  top: calc(100% - 4px);
+  left: 0;
+}
+
+.raven-face[data-label="row"][data-muted] .raven-face-name {
+  color: hsl(var(--subtle-foreground));
+}
+
+/* Close-up: who is large, in words. */
+.raven-stage-title {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.raven-stage-title-name {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  animation: raven-name-in 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes raven-name-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* A room read beside the call is named by the panel, so its own header would say it twice. */
+.raven-call-chat > div > div > header {
+  display: none;
+}
+/* A narrow panel gives its width to the words. */
+.raven-call-chat {
+  --chat-gutter: 14px;
+  --chat-bubble: 94%;
+}
+/* There is no room beside a message, so its buttons float at its far top corner. */
+.raven-call-chat .raven-message-actions {
+  position: absolute;
+  inset: -6px 0 auto auto;
+  z-index: 1;
+  border-radius: var(--radius);
+  background: hsl(var(--popover));
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.25);
+}
+.raven-call-chat .raven-message-actions[data-mine] {
+  inset: -6px auto auto 0;
+}
+
+/* The call's header beside an open chat: the room's name stays, the rest gives way. */
+.raven-stage-header {
+  container-type: inline-size;
+}
+@container (max-width: 480px) {
+  .raven-stage-aside {
+    display: none;
+  }
+  .raven-stage-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 /* Connecting: listed in the room, but nothing from them has arrived yet. Shape
@@ -336,11 +643,104 @@ textarea {
   word-break: break-word;
 }
 
+/* One step larger than the interface around it. No specificity, so large emoji still win. */
+:where(.raven-chat-text) {
+  font-size: 15px;
+  line-height: 22px;
+}
+
 .raven-chat-text p {
   margin: 0;
-  min-height: 1.4286em;
+  min-height: 1lh;
   white-space: pre-wrap;
   text-align: start;
+}
+
+/* Quiet words on a bubble (the time, a quoted line) are mixed from the text and the bubble
+   itself, so they stay readable on whatever colour a theme gives it. */
+.raven-bubble {
+  --bubble: var(--raven-bubble-theirs);
+  transition: border-radius 200ms ease-out;
+}
+
+.raven-bubble-mine {
+  --bubble: var(--raven-bubble-mine);
+}
+
+.raven-meta,
+.raven-bubble-quiet {
+  color: color-mix(in oklab, hsl(var(--foreground)) 74%, var(--bubble, hsl(var(--card))));
+}
+
+/* The time stands inside the last line of the text but is not part of what was written. */
+.ravenv1-scope .raven-chat-text .raven-meta,
+.ravenv1-scope .raven-chat-text .raven-meta * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* SheetMotion shows the list once its rows stand where they will stay. */
+[data-virtuoso-scroller] [data-shown] {
+  visibility: visible !important;
+}
+
+/* A person's name and the bar beside their words, in their own colour (--person). */
+.raven-person-name {
+  color: color-mix(in oklab, hsl(var(--person)) 55%, hsl(var(--foreground)));
+}
+
+.raven-person-edge {
+  border-color: hsl(var(--person));
+}
+
+/* Sending, sent, read: one drawing. The clock gives way to a line, and the second line is
+   drawn beside it. */
+.raven-tick {
+  width: 16px;
+  height: 12px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.raven-tick path {
+  transition: transform 200ms ease-out, stroke-dashoffset 200ms ease-out, opacity 120ms;
+}
+
+.raven-tick [data-part="first"],
+.raven-tick [data-part="second"] {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+
+.raven-tick [data-part="clock"] {
+  opacity: 0;
+}
+
+.raven-tick[data-state="waiting"] [data-part="clock"] {
+  opacity: 1;
+}
+
+.raven-tick[data-state="waiting"] [data-part="first"],
+.raven-tick[data-state="waiting"] [data-part="second"],
+.raven-tick[data-state="sent"] [data-part="second"] {
+  opacity: 0;
+  stroke-dashoffset: 1;
+}
+
+.raven-tick[data-state="waiting"] [data-part="first"],
+.raven-tick[data-state="sent"] [data-part="first"] {
+  transform: translateX(3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .raven-tick path,
+  .raven-bubble {
+    transition: none;
+  }
 }
 
 /* Colours for code in a fenced chat block that names its language. Like the colours that
@@ -481,6 +881,16 @@ textarea {
 
 ::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/* The sidebar's list: a scrollbar exactly as wide as the sidebar's side padding, and always
+   kept, so rows end on the same edge as the tabs whether or not the list scrolls. */
+.raven-side-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.raven-side-scroll::-webkit-scrollbar-thumb {
+  border-width: 2px;
 }
 
 /* Motion answers an action (open, confirm); nothing moves on its own. */

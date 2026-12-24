@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -355,7 +356,22 @@ func (s *Server) listWorkshopShares(c *fiber.Ctx) error {
 	if err := s.workshopMayView(user, kind, id); err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{"shares": s.workshop.ListPlace(kind, id, user.ID)})
+	shares := s.workshop.ListPlace(kind, id, user.ID)
+	if kind == workshopPlaceNest {
+		nest, err := s.findNest(id)
+		if err != nil {
+			return err
+		}
+		occupants, err := s.nestOccupantIDs(nest.ID, "")
+		if err != nil {
+			return err
+		}
+		view := outsideView(nest, slices.Contains(occupants, user.ID))
+		shares = slices.DeleteFunc(shares, func(share relay.ShareInfo) bool {
+			return !view.showsNames() || !slices.Contains(occupants, share.PublisherID)
+		})
+	}
+	return c.JSON(fiber.Map{"shares": shares})
 }
 
 // workshopAuthenticate is the relay's Hello check. It accepts what requireAuth accepts:
@@ -513,7 +529,26 @@ func (s *Server) publishWorkshopEvent(kind string, info relay.ShareInfo, reason 
 	switch info.PlaceKind {
 	case workshopPlaceNest:
 		if nest, err := s.findNest(info.PlaceID); err == nil && nest.Status == "active" {
-			_, members, _ = s.nestAudience(info.PlaceID)
+			treeID, audience, err := s.nestAudience(info.PlaceID)
+			publisherInside, seatErr := s.inNestCall(info.PublisherID, nest.ID)
+			// An end event can be triggered by the last person leaving and
+			// applying a pending setting. Keep the old share inside in that case.
+			if err == nil && seatErr == nil && publisherInside && outsideView(nest, false).showsNames() {
+				if treeID != "" {
+					members = audience
+				} else {
+					for _, id := range audience {
+						if level, err := s.nestAccess(id, nest); err == nil && level >= nestAccessMember {
+							members = append(members, id)
+						}
+					}
+				}
+			} else if err == nil {
+				occupants, err := s.nestOccupantIDs(nest.ID, "")
+				if err == nil {
+					members = onlyIDs(audience, occupants)
+				}
+			}
 		}
 	case workshopPlaceRoom:
 		var treeID sql.NullString

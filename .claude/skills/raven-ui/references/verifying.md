@@ -89,7 +89,7 @@ By kind of change:
 |---|---|
 | A token, primitive or atom | Every surface that uses it: Home, a lobby, the threshold, the stage, Settings, a dialog, a popover, the Mixer. |
 | The dock | Not in a call, in a call muted, in a call unmuted, sharing, with a device problem, at 980px, and the fullscreen overlay. Toggle every control both ways **outside** a call too, and compare with `video_get_state`: a control that cannot be switched back off is easy to miss when you only test in a call. |
-| The stage | Alone, by voice only; and say plainly that tiles, the voice strip and speaking rings need a second person. |
+| The stage | All four views, alone and by voice only, with a shared screen, and with Chat open at 980px; and say plainly that other faces and the speaking glow need a second person. |
 | The sidebar | Collapsed rail, a tree with and without live nests, the row for the nest you are in. |
 | Settings | The page with and without a scrollbar; the change takes effect without a save button. |
 | Copy | Both vocabularies (Appearance › Words) if a product noun is involved. |

@@ -1,7 +1,6 @@
-import { Ear, HeadphoneOff, Headphones, Mic, MicOff, MoreHorizontal } from "lucide-react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Ear, HeadphoneOff, Headphones, Mic, MicOff } from "lucide-react";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { stripSidecarIdentity } from "@/lib/mediaIdentity";
-import { returnFocusToKeyboardOnly } from "@/lib/focusHandoff";
 import { cn } from "@/lib/utils";
 import type { NativeMediaTile } from "./useNativeMediaTiles";
 
@@ -44,32 +43,5 @@ export function VoiceModerationItems({ person, moderation }: { person: NativeMed
         {person.serverDeafened ? "Undeafen for everyone" : "Deafen for everyone"}
       </DropdownMenuItem>
     </>
-  );
-}
-
-/** The "…" beside someone who is only talking. Nothing is drawn if you can't act on them. */
-export function VoiceModerationMenu({ person, moderation, onVoteToRemove, className }: { person: NativeMediaTile; moderation?: VoiceModeration; onVoteToRemove?: () => void; className?: string }) {
-  const canModerate = Boolean(moderation) && !person.isLocal && moderation!.canModerate(stripSidecarIdentity(person.participantId));
-  if (!canModerate && !onVoteToRemove) return null;
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={`More for ${person.displayName}`}
-          className={cn(
-            "flex items-center justify-center rounded-full text-muted-foreground opacity-0 transition-colors hover:text-foreground focus-visible:opacity-100 group-hover/person:opacity-100 data-[state=open]:opacity-100",
-            className,
-          )}
-        >
-          <MoreHorizontal className="h-3.5 w-3.5" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56" onCloseAutoFocus={returnFocusToKeyboardOnly}>
-        {canModerate ? <VoiceModerationItems person={person} moderation={moderation!} /> : null}
-        {canModerate && onVoteToRemove ? <DropdownMenuSeparator /> : null}
-        {onVoteToRemove ? <DropdownMenuItem onSelect={onVoteToRemove}>Vote to remove from call…</DropdownMenuItem> : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }

@@ -1,14 +1,16 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * The colour of the speaking ring and your own mic level. Kept on this device. Every
+ * The colour of the speaking glow and your own mic level: each person's own (lib/personColor),
+ * or one colour for everybody. Kept on this device. Every
  * window (main, overlay, studio) applies it through the `--speaking-choice` CSS variable,
  * which `--speaking` follows unless a custom theme sets `--speaking` itself, and follows
  * changes made in another window through the `storage` event.
  */
-export type SpeakingColorId = "aqua" | "blue" | "violet" | "rose" | "green";
+export type SpeakingColorId = "own" | "aqua" | "blue" | "violet" | "rose" | "green";
 
-export const SPEAKING_COLORS: readonly { id: SpeakingColorId; label: string; hsl: string }[] = [
+export const SPEAKING_COLORS: readonly { id: SpeakingColorId; label: string; /** Unset for "own", which has no one colour. */ hsl?: string }[] = [
+  { id: "own", label: "Each person’s own" },
   { id: "aqua", label: "Aqua", hsl: "172 42% 60%" },
   { id: "blue", label: "Blue", hsl: "212 72% 68%" },
   { id: "violet", label: "Violet", hsl: "262 62% 74%" },
@@ -16,7 +18,7 @@ export const SPEAKING_COLORS: readonly { id: SpeakingColorId; label: string; hsl
   { id: "green", label: "Green", hsl: "128 42% 60%" },
 ];
 
-export const DEFAULT_SPEAKING_COLOR: SpeakingColorId = "aqua";
+export const DEFAULT_SPEAKING_COLOR: SpeakingColorId = "own";
 
 const STORAGE_KEY = "raven.appearance.speakingColor";
 const listeners = new Set<() => void>();
@@ -36,7 +38,14 @@ function read(): SpeakingColorId {
 
 function apply(id: SpeakingColorId) {
   const color = SPEAKING_COLORS.find((candidate) => candidate.id === id) ?? SPEAKING_COLORS[0];
-  document.documentElement.style.setProperty("--speaking-choice", color.hsl);
+  const root = document.documentElement;
+  if (color.hsl) {
+    delete root.dataset.speaking;
+    root.style.setProperty("--speaking-choice", color.hsl);
+  } else {
+    root.dataset.speaking = "own";
+    root.style.removeProperty("--speaking-choice");
+  }
 }
 
 function set(id: SpeakingColorId) {

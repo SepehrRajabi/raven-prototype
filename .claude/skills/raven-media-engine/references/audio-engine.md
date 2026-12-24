@@ -270,7 +270,8 @@ waits in a preallocated 100 ms backlog and is pushed, in order, ahead of the nex
 
 The room connects with `auto_subscribe = false`. A remote publication is wanted when
 it is audio, its name starts with `raven-audio-`, it is not this user's own base
-identity, and receiving is enabled (`desired_remote_audio_subscription`).
+identity, and receiving is enabled (`desired_remote_audio_subscription`). Held entry
+keeps all subscriptions off through session registration.
 
 On `TrackSubscribed` a reader task starts per track (`engine.rs`):
 
@@ -341,8 +342,9 @@ A failed subscription goes through `schedule_subscription_retry` (`RECOVERY_DELA
 - **UI sounds** (`UiSound::SpeakerTest`, `Knock`) are rendered by `ToneRenderer` on the
   chosen speaker, so the knock chime follows the user's output device.
 
-A failed speaker never fails a join: `connect` still publishes and reports the
-playback error.
+A speaker error remains visible in the audio state while entry and publication can
+still proceed. During held entry, capture can warm up before `audio_open_entry`
+allows publication.
 
 ## Device watcher (`devices.rs`)
 

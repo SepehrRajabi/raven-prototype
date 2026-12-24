@@ -543,6 +543,9 @@ function RoomLabelsSection({ data }: { data: RavenShellData }) {
   );
 }
 
+/** Several people's colours in one swatch. */
+const OWN_COLOURS_SWATCH = `conic-gradient(${["18", "72", "164", "220", "284", "18"].map((hue) => `hsl(${hue} 62% 68%)`).join(", ")})`;
+
 function SpeakingColorSection() {
   const { themes, activeId } = useCustomThemes();
   const themeSetsIt = themes.find((theme) => theme.id === activeId)?.tokens.speaking !== undefined;
@@ -552,13 +555,13 @@ function SpeakingColorSection() {
       description={
         themeSetsIt
           ? "Not in use while your custom theme sets its own speaking colour. Empty it in that theme’s colours to use this again."
-          : "The ring around whoever is talking, and your own mic level. It is kept on this device."
+          : "The light around whoever is talking, and your own mic level: each person’s own colour, or one for everyone. It is kept on this device."
       }
     >
       <SettingsRows>
         <SwatchRow
           label="Speaking colour"
-          swatches={SPEAKING_COLORS.map((color) => ({ id: color.id, label: color.label, background: `hsl(${color.hsl})` }))}
+          swatches={SPEAKING_COLORS.map((color) => ({ id: color.id, label: color.label, background: color.hsl ? `hsl(${color.hsl})` : OWN_COLOURS_SWATCH }))}
           selected={useSpeakingColor()}
           onSelect={writeSpeakingColor}
         />

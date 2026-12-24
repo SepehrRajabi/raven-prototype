@@ -19,7 +19,8 @@ If the two disagree, the manifesto wins; fix the skill.
 **Chrome is graphite. Colour belongs to people.** When nothing is happening the app is
 monochrome. Colour appears only where a person is present, live or speaking. That is
 the manifesto's "alive when people are alive, quiet otherwise" made literal, and it is
-why nothing in the interface glows or competes for attention. A chosen theme (Appearance
+why nothing in the interface competes for attention. One thing glows: a person, while
+they speak. A chosen theme (Appearance
 › Theme) tints the graphite but does not change this: surfaces stay dark and quiet, and
 controls never take on a theme colour.
 
@@ -32,14 +33,14 @@ reachable, what is alive, or what they are about to reveal? If not, it belongs d
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ ‹ ›        [ Search people and trees     Ctrl K ]        ⚙ bell — ☐ ✕│ 40  TopBar
+│ ‹ ›                                                      ⚙ bell — ☐ ✕│ 40  TopBar
 ├─────────────┬────────────────────────────────────────────────────────┤
-│ ◆ Server    │╭──────────────────────────────────────────────────────╮│
-│ Reaching you││ contextual view: Home, Tree lobby, Person, Nest      ││
-│ Trees     + ││ (threshold or stage), Settings page, Mixer           ││
-│ ▾ Design    ││                                                      ││
-│    Standup ●││            the only raised surface                   ││
-│ Friends     │╰──────────────────────────────────────────────────────╯│
+│ ◆ Go to   ⇤ │╭──────────────────────────────────────────────────────╮│
+│ Spaces|People││ contextual view: Home, Tree lobby, Person, Nest     ││
+│ Live        ││ (threshold or stage), Settings page, Mixer           ││
+│ Design 2 ›  ││                                                      ││
+│    Standup  ││            the only raised surface                   ││
+│ New Space   │╰──────────────────────────────────────────────────────╯│
 ├─────────────┴────────────────────────────────────────────────────────┤
 │ (you) presence      [mic▾][cam▾][share][hear▾]    ● Standup [Leave] ≋│ 64  DeviceDock
 └──────────────────────────────────────────────────────────────────────┘
@@ -60,7 +61,8 @@ the cases the rule does not name.
    buttons are the light neutral `primary`. `warning` and `destructive` report states
    (reconnecting, a failure, a cut channel). Never use `live` for a button, link,
    selection, focus ring, icon or progress bar: once the accent decorates chrome it
-   stops meaning "a person is here".
+   stops meaning "a person is here". The one button drawn in it is **Join** on a sidebar
+   or Go to row (`JoinButton`, `SidebarRow.tsx`), which takes you to those people.
 2. **One step of elevation.** Canvas (`background`) → surface (`card`) → floating
    (`popover`). Inside the panel, rows sit bare with a hover fill, or grouped on one
    fill with hairlines (`GroupedList`, `SettingsRows`). Do not put rows in darker
@@ -82,14 +84,20 @@ the cases the rule does not name.
    engine has confirmed as sent (`live`). Read `media.cameraStatus` and
    `media.screenShareStatus`; never infer "on" from confirmation alone.
 5. **Looking is not joining, and the call lives in the dock.** Opening a nest shows a
-   threshold: who is inside, what you will reveal, one Join. Every join goes through
-   `entry.enter(nestId)` (it announces you and counts down); views never call
-   `media.joinMediaSession` themselves. Once in a call, the dock's call chip and Leave
+   its page from outside: who is inside, what you will reveal, one Join. Clicking a name
+   only looks. Join itself is one click from any row, and always goes through
+   `entry.enter(nestId)`: it connects first, tells the people inside only once the
+   connection stands, counts down, then opens your sound both ways. Views never call
+   `media.joinMediaSession` themselves. The page opens first, instead of joining, when the
+   door is knock-first, when you may only listen, or when your camera, screen or shared
+   sound would go in with you. Once in a call, the dock's call chip and Leave
    are there on every view, so do not add a second Leave anywhere.
-6. **Voice first.** People who are only talking are avatars; tiles are for cameras and
-   screens (`partitionStageTiles`). A new per-person state must read in both forms
-   (`VoiceRoom`/`VoiceStrip` and `MediaTile`), and should only be drawn when it is worth
-   noticing: show "muted" and "weak connection", not "camera on" next to a video.
+6. **Voice first, and people are faces.** In a call everyone is the same round picture,
+   with the name below it, whether or not their camera is on. Four views (Drops, Table,
+   Close-up, Voices) are layouts of one engine; each person picks theirs and nobody else
+   sees the choice. No tiles, no frames, no tall rounded capsules. A new per-person state
+   is drawn on the face, so it reads in every view, and only when it is worth noticing:
+   show "muted" and "weak connection", not "camera on" next to a video.
 7. **Simple surface, deep basement.** Dock toggle → chevron popover (device and two or
    three switches) → Mixer view. Advanced or rarely used controls go to the Mixer,
    Settings or a view's `…` menu, not the dock, the stage header or a view header.
@@ -121,7 +129,8 @@ the cases the rule does not name.
 
     It must be brief, soft and quiet. Not allowed:
     - flashing, blinking, bouncing, shaking, pulsing, glowing or looping to catch the
-      eye;
+      eye. The one glow is `raven-voice-glow` around someone who is speaking: it follows
+      their voice, has no edge, and the picture inside it never changes size;
     - decoration that keeps moving while nothing is happening;
     - motion that makes the user wait.
 
@@ -175,7 +184,8 @@ All under `apps/desktop/src`.
 | Sidebar and reachability helpers | `shells/ravenv1/Sidebar.tsx`, `people.ts` |
 | Dock, device popovers, call chip, network readout | `shells/ravenv1/DeviceDock.tsx` |
 | Views and their router | `shells/ravenv1/views/` (`index.tsx` is `MainView`) |
-| Stage: voice room, tiles, layout | `components/media/LiveMediaStage.tsx`, `MediaTile.tsx`, `stageState.ts` |
+| The call: four views, faces, shared screens | `components/media/LiveMediaStage.tsx`, `components/media/stage/`, `stageState.ts` |
+| Chat beside the call | `shells/ravenv1/views/CallChat.tsx` |
 | Settings layout and row atoms | `shells/ravenv1/SettingsScaffold.tsx`, `UserSettings.tsx` |
 | Screen and camera pickers | `components/nest/VideoPickers.tsx` |
 | Text chat: conversation, message list, composer, dialogs | `shells/ravenv1/views/ChatView.tsx`, `components/chat/` |

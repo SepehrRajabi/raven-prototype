@@ -211,6 +211,8 @@ export interface Nest {
   scene?: string | null;
   /** Your own access to a space's room. Absent outside a space and from an older server. */
   access?: RoomAccess;
+  outside?: NestOutsideSettings;
+  outsidePending?: NestOutsideSettings;
   createdAt: string;
   updatedAt: string;
   archivedAt?: string | null;
@@ -222,11 +224,26 @@ export interface Nest {
   httpLink: string;
 }
 
-export interface ParticipantSummary {
+export interface NestOutsideSettings {
+  names: boolean;
+  speaking: boolean;
+  muted: boolean;
+  camera: boolean;
+  screen: boolean;
+}
+
+export type OutsideStateReport = Partial<Omit<NestOutsideSettings, "names">>;
+
+export interface OutsideParticipant extends OutsideStateReport {
   userId: string;
-  username: string;
   displayName: string;
+  /** Rounded down to a minute outside the call. */
   joinedAt: string;
+}
+
+export interface ParticipantSummary extends OutsideParticipant {
+  /** Sent to people in the call. */
+  username: string;
   /** "Back in a bit". Absent on a server that predates the call-state route. */
   away?: boolean;
   deafened?: boolean;
@@ -250,9 +267,12 @@ export interface CallStatePatch {
 }
 
 export interface SessionSummary {
-  id: string;
+  id?: string;
   nestId: string;
-  startedAt: string;
+  startedAt?: string;
+  activeParticipantCount?: number;
+  /** Room-wide screen state when screen sharing is shown without names. */
+  screenSharing?: boolean;
   endedAt?: string | null;
   durationSeconds?: number | null;
   status: "active" | "ended";
@@ -262,6 +282,7 @@ export interface SessionSummary {
 export interface LauncherNest extends Nest {
   active: boolean;
   activeParticipantCount: number;
+  screenSharing?: boolean;
   currentParticipants: ParticipantSummary[];
   currentSessionStartedAt?: string | null;
   currentSessionId?: string | null;
@@ -552,7 +573,7 @@ export interface EventNotice {
 export interface TreeDetails {
   tree: Tree;
   members: TreeMember[];
-  activeNests: Nest[];
+  activeNests: (Nest | LauncherNest)[];
   inactiveNests: Nest[];
   joinRequests: TreeJoinRequest[];
   rules: TreeRule[];
@@ -625,7 +646,7 @@ export interface ServerProperties {
   description: string;
   avatar: string;
   rtcServerUrl: string;
-  properties: Record<string, unknown>;
+  properties: Record<string, unknown> & { outsideView?: boolean };
 }
 
 export interface ServerCompatibility {
@@ -1486,7 +1507,7 @@ export class ApiClient {
     return this.request<void>(`/v1/nests/${nestId}/archive`, { method: "POST" });
   }
 
-  updateNestSettings(nestId: string, settings: { name?: string; door?: NestDoor; scene?: string }) {
+  updateNestSettings(nestId: string, settings: { name?: string; door?: NestDoor; scene?: string; outside?: NestOutsideSettings }) {
     return this.request<{ nest: Nest }>(`/v1/nests/${nestId}/settings`, {
       method: "POST",
       body: JSON.stringify(settings),
@@ -1565,8 +1586,15 @@ export class ApiClient {
     });
   }
 
+  reportOutsideState(nestId: string, outside: OutsideStateReport) {
+    return this.request<void>(`/v1/nests/${nestId}/session/state`, {
+      method: "POST",
+      body: JSON.stringify({ outside }),
+    });
+  }
+
   moderateVoice(nestId: string, userId: string, patch: { muted?: boolean; deafened?: boolean }) {
-    return this.request<{ serverMuted: boolean; serverDeafened: boolean }>(`/v1/nests/${nestId}/participants/${userId}/voice`, {
+    return this.request<{ serverMuted?: boolean; serverDeafened?: boolean }>(`/v1/nests/${nestId}/participants/${userId}/voice`, {
       method: "POST",
       body: JSON.stringify(patch),
     });
@@ -1581,13 +1609,17 @@ export class ApiClient {
   }
 
   /** Tell the people inside a Nest that you are about to enter. Returns how long to wait. */
-  announceNestEntry(nestId: string) {
-    return this.request<{ notified: number; delaySeconds: number }>(`/v1/nests/${nestId}/entry-notice`, { method: "POST" });
+  announceNestEntry(nestId: string, held = false) {
+    return this.request<{ notified: number; delaySeconds: number }>(`/v1/nests/${nestId}/entry-notice${held ? "?held=1" : ""}`, { method: "POST" });
   }
 
   /** Withdraw a pending entry announcement. */
-  cancelNestEntry(nestId: string) {
-    return this.request<{ notified: number; delaySeconds: number }>(`/v1/nests/${nestId}/entry-notice`, { method: "DELETE" });
+  cancelNestEntry(nestId: string, held = false) {
+    return this.request<void>(`/v1/nests/${nestId}/entry-notice${held ? "?held=1" : ""}`, { method: "DELETE" });
+  }
+
+  openNestEntry(nestId: string) {
+    return this.request<void>(`/v1/nests/${nestId}/enter`, { method: "POST" });
   }
 
   activeSession(nestId: string) {
@@ -1598,8 +1630,11 @@ export class ApiClient {
     return this.request<NestHistory>(`/v1/nests/${nestId}/history`);
   }
 
-  liveKitToken(nestId: string, identity?: "audio" | "video") {
-    const query = identity ? `?identity=${identity}` : "";
+  liveKitToken(nestId: string, identity?: "audio" | "video", held = false) {
+    const params = new URLSearchParams();
+    if (identity) params.set("identity", identity);
+    if (held) params.set("held", "1");
+    const query = params.size ? `?${params}` : "";
     return this.request<LiveKitTokenResponse>(`/v1/nests/${nestId}/livekit-token${query}`, {
       method: "POST",
     });
@@ -1767,7 +1802,30 @@ export class ApiClient {
       if (response.status === 426 && error.compatibility) this.setUpdateRequired(error.compatibility);
       throw error;
     }
+    completeOutsideParticipants(path, payload);
     return payload as T;
+  }
+}
+
+// Existing call views expect a string username fallback. Keep it empty when
+// the outside wire format supplies only the display name.
+function completeOutsideParticipants(path: string, payload: Record<string, unknown>) {
+  type ParticipantWire = OutsideParticipant & { username?: string };
+  type NestWire = { currentParticipants?: ParticipantWire[] };
+  const complete = (participants?: ParticipantWire[]) => {
+    for (const participant of participants ?? []) {
+      participant.username ??= "";
+    }
+  };
+
+  if (path === "/v1/home" || path === "/v1/nests/launcher" || /^\/v1\/trees\/[^/]+$/.test(path)) {
+    const lists = [payload.nests, payload.activeNests, payload.temporaryNests];
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const nest of list as NestWire[]) complete(nest.currentParticipants);
+    }
+  } else if (/^\/v1\/nests\/[^/]+\/session(?:\/|$)/.test(path)) {
+    complete((payload.session as { participants?: ParticipantWire[] } | null)?.participants);
   }
 }
 

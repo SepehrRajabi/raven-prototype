@@ -81,7 +81,7 @@ export function AttachmentTray({
   // The original goes, so whatever the camera wrote into it goes too.
   const imagesAsFiles = files.some((item) => couldBePhoto(item) || fileFamily(trayFileName(item)) === "image");
   return (
-    <div className="mb-1.5 rounded-control bg-secondary/60 px-2.5 py-2">
+    <div className="rounded-[14px] bg-foreground/[0.05] px-2.5 py-2">
       {photos.length ? (
         <>
           <ul className="flex gap-2.5 overflow-x-auto pb-0.5 pr-1.5 pt-1.5" aria-label="Images to send">

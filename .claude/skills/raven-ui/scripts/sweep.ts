@@ -85,9 +85,9 @@ const RULES: Rule[] = [
     why: "Only media overlays sit on arbitrary video and may use black/white.",
     pattern: /\b(?:text|bg|border)-(?:white|black)(?:\/\d+)?\b|#[0-9a-fA-F]{6}\b/g,
     allowed: (file, line) =>
-      inFile(file, "MediaTile.tsx", "LiveMediaStage.tsx", "VoiceOverlayWindow.tsx", "PictureInPictureWindow.tsx", "HandMark.tsx") ? "label over video"
+      inFile(file, "SharedScreen.tsx", "VoiceOverlayWindow.tsx", "PictureInPictureWindow.tsx") ? "label over video"
         : inFile(file, "SatelliteCluster.tsx") && line.includes("bg-black/") ? "audio-source chips drawn over a video tile"
-        : inFile(file, "dialog.tsx", "drawer.tsx") && line.includes("bg-black/") ? "modal scrim"
+        : inFile(file, "dialog.tsx", "drawer.tsx", "SidebarGoTo.tsx") && line.includes("bg-black/") ? "modal scrim"
         : line.includes("#c42b1c") ? "Windows close-button convention"
         : line.includes('presence === "dnd"') ? "do-not-disturb bar"
         : line.includes("ring-white/") ? "crop frame over an image"
@@ -105,9 +105,12 @@ const RULES: Rule[] = [
     why: "The live colour means someone is live or speaking. It is never a button, link, selection or accent.",
     pattern: /\b(?:bg|text|border|outline|ring)-live\b/g,
     allowed: (file, line) =>
-      inFile(file, "atoms.tsx", "Sidebar.tsx", "SidebarLive.tsx", "SidebarTreeNests.tsx", "DeviceDock.tsx", "LiveMediaStage.tsx", "badge.tsx", "VoiceOverlayWindow.tsx")
-        ? "live dot, you-are-here, mic level, speaking"
+      inFile(file, "atoms.tsx", "SidebarLive.tsx", "SidebarTreeNests.tsx", "SidebarPeople.tsx", "SidebarRail.tsx", "SidebarGoTo.tsx", "DeviceDock.tsx", "badge.tsx", "VoiceOverlayWindow.tsx")
+        ? "live dot or glyph, you-are-here, the room someone is in, mic level, speaking"
+        : inFile(file, "SidebarRow.tsx", "DockEntry.tsx") ? "Join, the one button in the live colour, and the count that follows it"
         : inFile(file, "TreeNestsSection.tsx") && line.includes('NestGlyph kind="voice" live') ? "glyph of a nest with people in it"
+        : inFile(file, "TreeNestsSection.tsx") && line.includes("bg-live/[0.13]") ? "a live room on the space page, lit where it stands"
+        : inFile(file, "NestView.tsx") && line.includes("min-w-48") ? "Join on a room's outside page, while people are in it"
         : null,
   },
   {
@@ -126,8 +129,9 @@ const RULES: Rule[] = [
     why: "The global focus ring is how keyboard users see where they are. Only floating surfaces and the search input drop it.",
     pattern: /(?:focus(?:-visible)?:)?outline-none/g,
     allowed: (file, line) =>
-      inFile(file, "dialog.tsx", "drawer.tsx", "popover.tsx", "dropdown-menu.tsx", "image-viewer.tsx") ? "floating surface, focus moves inside it"
-        : inFile(file, "TopBar.tsx", "SettingsSearchField.tsx") && line.includes("bg-transparent") ? "search input; its container shows focus"
+      inFile(file, "dialog.tsx", "drawer.tsx", "popover.tsx", "dropdown-menu.tsx", "image-viewer.tsx") || (inFile(file, "SidebarGoTo.tsx") && line.includes("bg-popover")) ? "floating surface, focus moves inside it"
+        : inFile(file, "SidebarGoTo.tsx", "SettingsSearchField.tsx") && line.includes("bg-transparent") ? "search input; its container shows focus"
+        : inFile(file, "Composer.tsx") && line.includes("bg-transparent") ? "message field; the box around it shows focus"
         : inFile(file, "AudioMixerPanel.tsx") ? "inline rename field with its own focus style"
         : null,
   },

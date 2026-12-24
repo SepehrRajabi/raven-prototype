@@ -18,7 +18,7 @@ export function UnreadCount({ count, className }: { count: number; className?: s
   const label = unreadLabel(count);
   if (!label) return null;
   return (
-    <span aria-label={`${label} unread`} className={cn("shrink-0 rounded-full bg-accent px-1.5 text-caption font-medium tabular-nums text-foreground", className)}>
+    <span aria-label={`${label} unread`} className={cn("grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-foreground px-1.5 text-caption font-semibold tabular-nums text-background", className)}>
       {label}
     </span>
   );
@@ -59,7 +59,7 @@ export function MutedIndicator({ conversation }: { conversation?: ChatConversati
 export function SavedAvatar({ userId, name, className }: { userId: string; name: string; className?: string }) {
   return (
     <span className="relative shrink-0">
-      <Avatar name={name} src={api.userAvatarUrl(userId)} className={className} />
+      <Avatar name={name} person={userId} src={api.userAvatarUrl(userId)} className={className} />
       <span className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-secondary text-foreground outline outline-2 outline-background">
         <Bookmark className="h-2.5 w-2.5" aria-hidden />
       </span>
@@ -89,7 +89,7 @@ export function ConversationAvatar({ conversation, me, className }: { conversati
     );
   }
   if (conversation.kind === "dm" && conversation.peer) {
-    return <Avatar name={conversation.name} src={api.userAvatarUrl(conversation.peer.id)} className={className} />;
+    return <Avatar name={conversation.name} person={conversation.peer.id} src={api.userAvatarUrl(conversation.peer.id)} className={className} />;
   }
   return <Avatar name={conversation.name} className={cn("rounded-control", className)} />;
 }

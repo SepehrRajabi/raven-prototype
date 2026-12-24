@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type KeyboardEvent } from "react";
 import { ArrowUp, BarChart3, CornerUpLeft, ImagePlus, Paperclip, Pencil, Smile, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { EmojiPicker } from "./EmojiPicker";
@@ -12,7 +12,6 @@ import { loadEmoji, searchEmoji, withTone, type EmojiData } from "@/lib/emoji/da
 import { recordEmoji, skinTone } from "@/lib/emoji/prefs";
 import { shortcodeQuery, completedShortcode } from "@/lib/emoji/shortcodes";
 import { Button } from "@/components/ui/button";
-import { fieldClassName } from "@/components/ui/input";
 import { Tooltip } from "@/components/ui/tooltip";
 import { messageExcerpt, summaryOf } from "@/lib/chat/attachments";
 import { bytesIntoTray, chatTray, pasteIntoTray, pickIntoTray } from "@/lib/chat/composerTray";
@@ -26,17 +25,22 @@ import { cn } from "@/lib/utils";
 import { AttachmentTray } from "./AttachmentTray";
 import { Avatar } from "@/components/ui/avatar";
 import { api } from "@/lib/api";
+import { personStyle } from "@/lib/personColor";
 import { filterCandidates, fromTokens, mentionQuery, mentionsAsText, mentionToken, toTokens, type MentionCandidate, type MentionResolver, type PickedMention } from "@/lib/chat/mentions";
 import { NestGlyph } from "@/shells/ravenv1/atoms";
 
 /** The server refuses anything longer. */
 const MAX_LENGTH = 4096;
 const COUNT_FROM = MAX_LENGTH - 300;
-const MAX_HEIGHT = 188;
-
+const LINE_HEIGHT = 22;
+const MAX_LINES = 8;
 
 export interface ComposerProps {
   conversationId: string;
+  /** Its conversation is the one on screen: it takes the focus when that begins. */
+  active?: boolean;
+  /** Leaves the name out of the placeholder, where the box is too narrow for it. */
+  brief?: boolean;
   /** For the placeholder: who or where this goes. */
   name: string;
   replyingTo: ChatMessage | null;
@@ -70,7 +74,7 @@ const NO_CANDIDATES: MentionCandidate[] = [];
 const NO_PROBLEMS: ReadonlyMap<string, FileProblem> = new Map();
 
 /** Where a message is written. Enter sends it; Shift+Enter starts a new line. */
-export function Composer({ conversationId, name, replyingTo, editing, onCancelReply, onCancelEdit, onSend, onSaveEdit, onTyping, onEditLast, limits, onOpenFileSettings, mentionCandidates = NO_CANDIDATES, mentionResolver, nestHeading = "", library = null, onSendLibrary, onCreatePoll }: ComposerProps) {
+export function Composer({ conversationId, active = true, brief = false, name, replyingTo, editing, onCancelReply, onCancelEdit, onSend, onSaveEdit, onTyping, onEditLast, limits, onOpenFileSettings, mentionCandidates = NO_CANDIDATES, mentionResolver, nestHeading = "", library = null, onSendLibrary, onCreatePoll }: ComposerProps) {
   const [text, setText] = useState(() => drafts.get(conversationId) ?? "");
   const picked = useRef<PickedMention[]>(draftMentions.get(conversationId) ?? []);
   const pickedBeforeEdit = useRef<PickedMention[]>([]);
@@ -116,8 +120,8 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
   }, [editing?.id]);
 
   useEffect(() => {
-    field.current?.focus();
-  }, [conversationId, replyingTo?.id]);
+    if (active) field.current?.focus();
+  }, [conversationId, active, replyingTo?.id]);
 
   useEffect(() => {
     if (editing) return;
@@ -127,16 +131,32 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
     draftMentions.set(conversationId, picked.current);
   }, [conversationId, text, editing]);
 
-  // The box grows with what is written, up to a few lines, then scrolls.
-  useLayoutEffect(() => {
+  // The box takes the height its words need, up to a few lines, then scrolls. It is laid out
+  // at that height at once; the pane's motion makes the way there (see sheetMotion).
+  const fit = useCallback(() => {
     const element = field.current;
     if (!element) return;
-    element.style.height = "auto";
-    // scrollHeight leaves out the border, and the box is sized border and all.
-    const wanted = element.scrollHeight + (element.offsetHeight - element.clientHeight);
-    element.style.height = `${Math.min(wanted, MAX_HEIGHT)}px`;
-    element.style.overflowY = wanted > MAX_HEIGHT ? "auto" : "hidden";
-  }, [text]);
+    const scrolled = element.scrollTop;
+    element.style.height = "0px";
+    const wanted = Math.max(LINE_HEIGHT, element.scrollHeight);
+    element.style.height = `${Math.min(wanted, LINE_HEIGHT * MAX_LINES)}px`;
+    element.style.overflowY = wanted > LINE_HEIGHT * MAX_LINES ? "auto" : "hidden";
+    element.scrollTop = scrolled;
+  }, []);
+  useLayoutEffect(fit, [fit, text]);
+  // A narrower window breaks the same words into more lines.
+  useEffect(() => {
+    const element = field.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    let width = element.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (element.clientWidth === width) return;
+      width = element.clientWidth;
+      fit();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [fit]);
 
   const token = shortcodeQuery(text, caret);
   const tokenKey = token ? `${token.start}:${token.query}` : null;
@@ -303,153 +323,186 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
   };
 
   const context = editing
-    ? { icon: <Pencil className="h-4 w-4" />, title: "Editing message", text: mentionsAsText(excerptOf(editing.body), mentionResolver), cancel: onCancelEdit, label: "Stop editing" }
+    ? { icon: Pencil, title: "Editing message", person: undefined, text: mentionsAsText(excerptOf(editing.body), mentionResolver), cancel: onCancelEdit, label: "Stop editing" }
     : replyingTo
-      ? { icon: <CornerUpLeft className="h-4 w-4" />, title: `Replying to ${replyingTo.senderName}`, text: mentionsAsText(messageExcerpt(excerptOf(replyingTo.body), summaryOf(replyingTo)), mentionResolver), cancel: onCancelReply, label: "Cancel reply" }
+      ? { icon: CornerUpLeft, title: `Replying to ${replyingTo.senderName}`, person: replyingTo.senderId, text: mentionsAsText(messageExcerpt(excerptOf(replyingTo.body), summaryOf(replyingTo)), mentionResolver), cancel: onCancelReply, label: "Cancel reply" }
       : null;
+  // Send keeps its place while there is nothing to send. The buttons beside it stand over
+  // that place and step aside, so the words never get narrower or wider.
+  const sendable = !empty || hasAttached || Boolean(editing);
+  const aside = cn(
+    "flex shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none",
+    "[&>button:hover]:bg-transparent [&>button:hover]:text-foreground [&>button]:h-12 [&>button]:w-9",
+    !sendable && "translate-x-[42px]",
+  );
+  const tool = "h-12 w-9 hover:bg-transparent hover:text-foreground";
 
   return (
-    <div className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-4">
-      {context ? (
-        <div className="mb-1.5 flex items-center gap-2.5 rounded-control bg-secondary/60 py-1.5 pl-3 pr-1.5 text-small">
-          <span className="shrink-0 text-subtle">{context.icon}</span>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-caption font-medium"><bdi>{context.title}</bdi></div>
-            {/* Persian text keeps its reading order but stays under the title, as in a reply quote. */}
-            <div dir="auto" className="truncate text-caption text-muted-foreground [text-align:match-parent]">{context.text}</div>
-          </div>
-          <button type="button" aria-label={context.label} onClick={context.cancel} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-subtle transition-colors hover:bg-accent hover:text-foreground">
-            <X className="h-4 w-4" />
-          </button>
+    <div className="mx-auto w-full max-w-3xl px-[var(--chat-gutter,24px)] pb-4">
+      <div data-composer className="group/box relative">
+        <div data-foot-plate aria-hidden className="absolute inset-0 rounded-[22px] bg-[var(--input-fill,hsl(var(--secondary)))] ring-inset ring-foreground/20 group-has-[textarea:focus-visible]/box:ring-1" />
+        <div data-foot-rider className="absolute inset-x-0 top-0 z-50">
+          {keywordChoices > 0 ? <div id={suggestionsId} role="listbox" aria-label={libraryMatches.length > 0 ? "Emoji, GIFs and stickers" : "Emoji suggestions"} className="absolute bottom-full left-0 z-50 mb-2 w-[280px] rounded-card border bg-popover p-1 text-popover-foreground shadow-raised">
+            {suggestions.map((entry, index) => <div key={entry.emoji} id={`${suggestionsId}-${index}`} role="option" aria-selected={index === activeSuggestion} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSuggestion(index)} className={cn("flex h-8 cursor-pointer items-center gap-2 rounded-control px-2 text-small text-muted-foreground hover:bg-secondary", index === activeSuggestion && "bg-secondary")}>
+              <span className="text-[20px] leading-none">{withTone(entry, skinTone())}</span>
+              <span>:{entry.shortcodes.find((code) => code.startsWith(token!.query))}:</span>
+            </div>)}
+            {libraryMatches.length > 0 ? <PlaybackScopeProvider cap={PICKER_CAP} mode="hover">
+              <div role="presentation" className="px-2 pb-1 pt-1.5 text-caption text-subtle">GIFs and stickers</div>
+              <div role="presentation" className="flex flex-wrap gap-1 px-1 pb-1">
+                {libraryMatches.map((item, at) => {
+                  const index = suggestions.length + at;
+                  return <div key={item.id} id={`${suggestionsId}-${index}`} role="option" aria-selected={index === activeSuggestion} aria-label={item.title || (item.kind === "gif" ? "GIF" : "Sticker")} onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setSuggestionIndex(index)} onClick={() => chooseLibrary(at)} className={cn("flex h-14 w-14 cursor-pointer items-center justify-center rounded-control hover:bg-secondary", index === activeSuggestion && "bg-secondary ring-1 ring-inset ring-foreground/25")}>
+                    <LibraryMedia media={item} width={48} height={48} active={index === activeSuggestion} className="pointer-events-none" />
+                  </div>;
+                })}
+              </div>
+            </PlaybackScopeProvider> : null}
+          </div> : mentionOpen ? <div id={suggestionsId} role="listbox" aria-label="People and places to mention" className="absolute bottom-full left-0 z-50 mb-2 w-[280px] animate-pop-in rounded-card border bg-popover p-1 text-popover-foreground shadow-raised">
+            {mentionList.length === 0 ? <p className="px-2 py-1.5 text-small text-muted-foreground">Nobody here by that name</p> : null}
+            {mentionList.map((candidate, index) => <div key={`${candidate.target}:${candidate.id}`} role="presentation">
+              {index === mentionPeople.length && mentionNests.length > 0 ? <div role="presentation" className="px-2 pb-1 pt-1.5 text-caption text-subtle">{nestHeading}</div> : null}
+              <div id={`${suggestionsId}-${index}`} role="option" aria-selected={index === activeSuggestion} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseMention(index)} className={cn("flex h-8 cursor-pointer items-center gap-2 rounded-control px-2 text-small hover:bg-secondary", index === activeSuggestion && "bg-secondary")}>
+                {candidate.target === "user"
+                  ? <Avatar name={candidate.name} person={candidate.id} src={api.userAvatarUrl(candidate.id)} className="h-5 w-5" />
+                  : <span className="flex h-5 w-5 shrink-0 items-center justify-center text-subtle"><NestGlyph kind={candidate.target === "nest" ? "voice" : "text"} /></span>}
+                <bdi className="min-w-0 truncate text-foreground">{candidate.name}</bdi>
+                {candidate.username && candidate.username !== candidate.name ? <bdi className="min-w-0 truncate text-caption text-subtle">{candidate.username}</bdi> : null}
+              </div>
+            </div>)}
+          </div> : null}
         </div>
-      ) : null}
-      {attached && limits ? (
-        <AttachmentTray
-          tray={attached}
-          limits={limits}
-          problems={problems}
-          onSendAs={(ids, as) => chatTray.sendAs(conversationId, ids, as)}
-          onRename={(id, typed) => chatTray.rename(conversationId, id, typed)}
-          onOpenSettings={onOpenFileSettings}
-          onRemove={(id) => chatTray.remove(conversationId, id)}
-          onFullQualityChange={(fullQuality) => chatTray.setFullQuality(conversationId, fullQuality)}
-        />
-      ) : null}
-      <div className="relative flex items-end gap-2">
-        {keywordChoices > 0 ? <div id={suggestionsId} role="listbox" aria-label={libraryMatches.length > 0 ? "Emoji, GIFs and stickers" : "Emoji suggestions"} className="absolute bottom-full left-0 z-50 mb-2 w-[280px] rounded-card border bg-popover p-1 text-popover-foreground shadow-raised">
-          {suggestions.map((entry, index) => <div key={entry.emoji} id={`${suggestionsId}-${index}`} role="option" aria-selected={index === activeSuggestion} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseSuggestion(index)} className={cn("flex h-8 cursor-pointer items-center gap-2 rounded-control px-2 text-small text-muted-foreground hover:bg-secondary", index === activeSuggestion && "bg-secondary")}>
-            <span className="text-[20px] leading-none">{withTone(entry, skinTone())}</span>
-            <span>:{entry.shortcodes.find((code) => code.startsWith(token!.query))}:</span>
-          </div>)}
-          {libraryMatches.length > 0 ? <PlaybackScopeProvider cap={PICKER_CAP} mode="hover">
-            <div role="presentation" className="px-2 pb-1 pt-1.5 text-caption text-subtle">GIFs and stickers</div>
-            <div role="presentation" className="flex flex-wrap gap-1 px-1 pb-1">
-              {libraryMatches.map((item, at) => {
-                const index = suggestions.length + at;
-                return <div key={item.id} id={`${suggestionsId}-${index}`} role="option" aria-selected={index === activeSuggestion} aria-label={item.title || (item.kind === "gif" ? "GIF" : "Sticker")} onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setSuggestionIndex(index)} onClick={() => chooseLibrary(at)} className={cn("flex h-14 w-14 cursor-pointer items-center justify-center rounded-control hover:bg-secondary", index === activeSuggestion && "bg-secondary ring-1 ring-inset ring-foreground/25")}>
-                  <LibraryMedia media={item} width={48} height={48} active={index === activeSuggestion} className="pointer-events-none" />
-                </div>;
-              })}
+        <div data-foot-clip className="relative">
+          {context ? (
+            <div className="flex items-center gap-2 pe-2 ps-3 pt-2">
+              <context.icon className="h-4 w-4 shrink-0 text-subtle" aria-hidden />
+              <div className={cn("min-w-0 flex-1 rounded-chip border-s-[3px] bg-foreground/[0.06] py-1 pe-2.5 ps-2", context.person ? "raven-person raven-person-edge" : "border-subtle")} style={context.person ? personStyle(context.person) : undefined}>
+                <div className={cn("truncate text-caption font-semibold", context.person && "raven-person-name")}><bdi>{context.title}</bdi></div>
+                {/* Persian text keeps its reading order but stays under the title, as in a reply quote. */}
+                <div dir="auto" className="truncate text-small text-muted-foreground [text-align:-webkit-match-parent]">{context.text || "\u00a0"}</div>
+              </div>
+              <button type="button" aria-label={context.label} onClick={context.cancel} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-subtle transition-colors hover:bg-foreground/[0.08] hover:text-foreground">
+                <X className="h-4 w-4" />
+              </button>
             </div>
-          </PlaybackScopeProvider> : null}
-        </div> : mentionOpen ? <div id={suggestionsId} role="listbox" aria-label="People and places to mention" className="absolute bottom-full left-0 z-50 mb-2 w-[280px] animate-pop-in rounded-card border bg-popover p-1 text-popover-foreground shadow-raised">
-          {mentionList.length === 0 ? <p className="px-2 py-1.5 text-small text-muted-foreground">Nobody here by that name</p> : null}
-          {mentionList.map((candidate, index) => <div key={`${candidate.target}:${candidate.id}`} role="presentation">
-            {index === mentionPeople.length && mentionNests.length > 0 ? <div role="presentation" className="px-2 pb-1 pt-1.5 text-caption text-subtle">{nestHeading}</div> : null}
-            <div id={`${suggestionsId}-${index}`} role="option" aria-selected={index === activeSuggestion} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseMention(index)} className={cn("flex h-8 cursor-pointer items-center gap-2 rounded-control px-2 text-small hover:bg-secondary", index === activeSuggestion && "bg-secondary")}>
-              {candidate.target === "user"
-                ? <Avatar name={candidate.name} src={api.userAvatarUrl(candidate.id)} className="h-5 w-5" />
-                : <span className="flex h-5 w-5 shrink-0 items-center justify-center text-subtle"><NestGlyph kind={candidate.target === "nest" ? "voice" : "text"} /></span>}
-              <bdi className="min-w-0 truncate text-foreground">{candidate.name}</bdi>
-              {candidate.username && candidate.username !== candidate.name ? <bdi className="min-w-0 truncate text-caption text-subtle">{candidate.username}</bdi> : null}
+          ) : null}
+          {attached && hasAttached && limits ? (
+            <div className="px-2 pt-2">
+              <AttachmentTray
+                tray={attached}
+                limits={limits}
+                problems={problems}
+                onSendAs={(ids, as) => chatTray.sendAs(conversationId, ids, as)}
+                onRename={(id, typed) => chatTray.rename(conversationId, id, typed)}
+                onOpenSettings={onOpenFileSettings}
+                onRemove={(id) => chatTray.remove(conversationId, id)}
+                onFullQualityChange={(fullQuality) => chatTray.setFullQuality(conversationId, fullQuality)}
+              />
             </div>
-          </div>)}
-        </div> : null}
-        {limits?.file && limits.mayFile && !editing ? (
-          <Tooltip label="Add files">
-            <Button size="icon" variant="ghost" title="" aria-label="Add files" onClick={() => void pickIntoTray(conversationId, limits).finally(() => field.current?.focus())}>
-              <Paperclip className="h-4 w-4" />
-            </Button>
-          </Tooltip>
-        ) : limits?.images && !editing ? (
-          <>
-            <Tooltip label="Add images">
-              <Button size="icon" variant="ghost" title="" aria-label="Add images" onClick={() => picker.current?.click()}>
-                <ImagePlus className="h-4 w-4" />
-              </Button>
-            </Tooltip>
-            <input
-              ref={picker}
-              type="file"
-              accept="image/*"
-              multiple
-              hidden
-              tabIndex={-1}
-              onChange={(event) => {
-                void bytesIntoTray(conversationId, Array.from(event.currentTarget.files ?? []), limits);
-                // The same file can be picked again after being removed.
-                event.currentTarget.value = "";
-                field.current?.focus();
+          ) : null}
+          <div className="flex items-end pe-1.5 ps-2">
+            {limits?.file && limits.mayFile && !editing ? (
+              <Tooltip label="Add files">
+                <Button size="icon" variant="ghost" title="" aria-label="Add files" className={tool} onClick={() => void pickIntoTray(conversationId, limits).finally(() => field.current?.focus())}>
+                  <Paperclip className="h-4 w-4" />
+                </Button>
+              </Tooltip>
+            ) : limits?.images && !editing ? (
+              <>
+                <Tooltip label="Add images">
+                  <Button size="icon" variant="ghost" title="" aria-label="Add images" className={tool} onClick={() => picker.current?.click()}>
+                    <ImagePlus className="h-4 w-4" />
+                  </Button>
+                </Tooltip>
+                <input
+                  ref={picker}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  hidden
+                  tabIndex={-1}
+                  onChange={(event) => {
+                    void bytesIntoTray(conversationId, Array.from(event.currentTarget.files ?? []), limits);
+                    // The same file can be picked again after being removed.
+                    event.currentTarget.value = "";
+                    field.current?.focus();
+                  }}
+                />
+              </>
+            ) : null}
+            {onCreatePoll && !editing ? (
+              <Tooltip label="Create a poll">
+                <Button size="icon" variant="ghost" title="" aria-label="Create a poll" className={tool} onClick={onCreatePoll}>
+                  <BarChart3 className="h-4 w-4" />
+                </Button>
+              </Tooltip>
+            ) : null}
+            <textarea
+              ref={field}
+              dir="auto"
+              rows={1}
+              value={text}
+              aria-label={hasAttached ? "Caption" : `Message ${name}`}
+              placeholder={hasAttached ? "Add a caption" : brief ? "Message" : `Message ${name}`}
+              aria-invalid={tooLong}
+              aria-autocomplete="list"
+              aria-controls={suggestions.length || mentionOpen ? suggestionsId : undefined}
+              aria-activedescendant={choices ? `${suggestionsId}-${activeSuggestion}` : undefined}
+              onSelect={(event) => {
+                const element = event.currentTarget;
+                selection.current = { start: element.selectionStart, end: element.selectionEnd };
+                setCaret(element.selectionStart);
               }}
+              onChange={(event) => {
+                const element = event.currentTarget;
+                selection.current = { start: element.selectionStart, end: element.selectionEnd };
+                setCaret(element.selectionStart); setSuggestionIndex(0); setDismissed(null);
+                typedColon.current = element.value.length === text.length + 1 && element.value[element.selectionStart - 1] === ":";
+                if (element.value.includes(":")) void loadEmoji().then(setEmojiData);
+                setText(element.value);
+                if (event.currentTarget.value.trim() && !editing) onTyping();
+              }}
+              onKeyDown={onKeyDown}
+              onPaste={onPaste}
+              // The box around it shows the focus, so it has no ring of its own.
+              className="my-[13px] block h-[22px] min-w-0 flex-1 resize-none bg-transparent px-1.5 text-[15px] leading-[22px] text-foreground outline-none [overflow-wrap:anywhere] placeholder:truncate placeholder:text-subtle"
             />
-          </>
+            <div className={aside}>
+              <Popover open={emojiOpen} onOpenChange={setEmojiOpen}>
+                <Tooltip label="Emoji"><PopoverTrigger asChild><Button size="icon" variant="ghost" title="" aria-label="Emoji"><Smile className="h-4 w-4" /></Button></PopoverTrigger></Tooltip>
+                <PopoverContent side="top" align="end" className="w-auto p-0" onCloseAutoFocus={(event) => { event.preventDefault(); field.current?.focus(); }}>
+                  <EmojiPicker autoFocus onPick={(emoji) => insertEmoji(emoji)} />
+                </PopoverContent>
+              </Popover>
+              {library && onSendLibrary && !editing ? (
+                <ComposerLibraryButton conversationId={conversationId} context={library} replyToMessageId={replyingTo?.id} onSend={onSendLibrary} onClosed={() => field.current?.focus()} />
+              ) : null}
+            </div>
+            <span className="ms-1.5 flex h-12 w-9 shrink-0 items-center">
+              <Tooltip label={editing ? "Save" : "Send"} shortcut="Enter">
+                <Button
+                  size="icon"
+                  title=""
+                  aria-label={editing ? "Save changes" : "Send message"}
+                  disabled={blocked}
+                  tabIndex={sendable ? undefined : -1}
+                  aria-hidden={!sendable}
+                  onClick={submit}
+                  className={cn("h-[34px] w-[34px] rounded-full transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none", !sendable && "pointer-events-none scale-50 !opacity-0")}
+                >
+                  <ArrowUp className="h-[18px] w-[18px]" />
+                </Button>
+              </Tooltip>
+            </span>
+          </div>
+        </div>
+        {length > COUNT_FROM ? (
+          // In the space under the box, so it takes none of its own.
+          <p className={cn("absolute end-3 top-full whitespace-nowrap text-caption tabular-nums", tooLong ? "text-destructive" : "text-subtle")} role={tooLong ? "alert" : undefined}>
+            {tooLong ? `${length - MAX_LENGTH} too many. Messages can be up to ${MAX_LENGTH} characters.` : `${MAX_LENGTH - length} left`}
+          </p>
         ) : null}
-        {onCreatePoll && !editing ? (
-          <Tooltip label="Create a poll">
-            <Button size="icon" variant="ghost" title="" aria-label="Create a poll" onClick={onCreatePoll}>
-              <BarChart3 className="h-4 w-4" />
-            </Button>
-          </Tooltip>
-        ) : null}
-        <textarea
-          ref={field}
-          dir="auto"
-          rows={1}
-          value={text}
-          aria-label={hasAttached ? "Caption" : `Message ${name}`}
-          placeholder={hasAttached ? "Add a caption" : `Message ${name}`}
-          aria-invalid={tooLong}
-          aria-autocomplete="list"
-          aria-controls={suggestions.length || mentionOpen ? suggestionsId : undefined}
-          aria-activedescendant={choices ? `${suggestionsId}-${activeSuggestion}` : undefined}
-          onSelect={(event) => {
-            const element = event.currentTarget;
-            selection.current = { start: element.selectionStart, end: element.selectionEnd };
-            setCaret(element.selectionStart);
-          }}
-          onChange={(event) => {
-            const element = event.currentTarget;
-            selection.current = { start: element.selectionStart, end: element.selectionEnd };
-            setCaret(element.selectionStart); setSuggestionIndex(0); setDismissed(null);
-            typedColon.current = element.value.length === text.length + 1 && element.value[element.selectionStart - 1] === ":";
-            if (element.value.includes(":")) void loadEmoji().then(setEmojiData);
-            setText(element.value);
-            if (event.currentTarget.value.trim() && !editing) onTyping();
-          }}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-          className={cn(fieldClassName, "raven-chat-text min-h-9 flex-1 resize-none px-3 py-2 leading-5")}
-        />
-        <Popover open={emojiOpen} onOpenChange={setEmojiOpen}>
-          <Tooltip label="Emoji"><PopoverTrigger asChild><Button size="icon" variant="ghost" title="" aria-label="Emoji"><Smile className="h-4 w-4" /></Button></PopoverTrigger></Tooltip>
-          <PopoverContent side="top" align="end" className="w-auto p-0" onCloseAutoFocus={(event) => { event.preventDefault(); field.current?.focus(); }}>
-            <EmojiPicker autoFocus onPick={(emoji) => insertEmoji(emoji)} />
-          </PopoverContent>
-        </Popover>
-        {library && onSendLibrary && !editing ? (
-          <ComposerLibraryButton conversationId={conversationId} context={library} replyToMessageId={replyingTo?.id} onSend={onSendLibrary} onClosed={() => field.current?.focus()} />
-        ) : null}
-        <Tooltip label={editing ? "Save" : "Send"} shortcut="Enter">
-          <Button size="icon" title="" aria-label={editing ? "Save changes" : "Send message"} disabled={blocked} onClick={submit}>
-            <ArrowUp className="h-4 w-4" />
-          </Button>
-        </Tooltip>
       </div>
-      {length > COUNT_FROM ? (
-        <p className={cn("mt-1 text-right text-caption tabular-nums", tooLong ? "text-destructive" : "text-subtle")} role={tooLong ? "alert" : undefined}>
-          {tooLong ? `${length - MAX_LENGTH} too many. Messages can be up to ${MAX_LENGTH} characters.` : `${MAX_LENGTH - length} left`}
-        </p>
-      ) : null}
     </div>
   );
 }

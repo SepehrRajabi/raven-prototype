@@ -11,6 +11,8 @@ const person = (reader: ChatSeenReader) => reader.displayName || reader.username
  * Under the conversation's last message: who has seen it. In a direct message that is a time,
  * in a group or nest a few faces that open the names and times. Direct messages show it only
  * under your own last message, since the other reader there is you.
+ *
+ * It stands on the line kept under the list, so it never makes a message taller or shorter.
  */
 export function SeenBy({ direct, readers, fallbackAt, onOpenPerson }: { direct: boolean; readers: ChatSeenReader[]; fallbackAt?: string; onOpenPerson?: (userId: string) => void }) {
   const first = readers[0];
@@ -18,17 +20,15 @@ export function SeenBy({ direct, readers, fallbackAt, onOpenPerson }: { direct: 
     const at = first?.at ?? fallbackAt;
     if (!at) return null;
     return (
-      <div className="mt-0.5 flex justify-end pr-1 text-caption text-subtle">
-        <span title={fullTime(at)} className="tabular-nums">Seen {clockTime(at)}</span>
-      </div>
+      <span title={fullTime(at)} className="shrink-0 animate-fade-in text-caption tabular-nums text-subtle">Seen {clockTime(at)}</span>
     );
   }
   if (readers.length === 0) return null;
   return (
-    <div className="mt-0.5 flex justify-end pr-1">
+    <span className="shrink-0 animate-fade-in">
       <Popover>
         <PopoverTrigger asChild>
-          <button type="button" aria-label={`Seen by ${readers.map(person).join(", ")}`} className="flex items-center gap-1.5 rounded-full py-0.5 pl-1.5 pr-0.5 text-caption text-subtle transition-colors hover:text-foreground">
+          <button type="button" aria-label={`Seen by ${readers.map(person).join(", ")}`} className="-my-0.5 flex h-6 items-center gap-1.5 rounded-control ps-1.5 text-caption text-subtle transition-colors hover:text-foreground">
             <span>Seen</span>
             <AvatarStack people={readers.map((reader) => ({ id: reader.userId, name: person(reader) }))} max={4} surface="canvas" />
           </button>
@@ -46,7 +46,7 @@ export function SeenBy({ direct, readers, fallbackAt, onOpenPerson }: { direct: 
                     aria-label={`Open ${person(reader)}’s profile`}
                     className="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-start transition-colors enabled:hover:bg-secondary"
                   >
-                    <Avatar name={person(reader)} src={api.userAvatarUrl(reader.userId)} className="h-6 w-6" />
+                    <Avatar name={person(reader)} person={reader.userId} src={api.userAvatarUrl(reader.userId)} className="h-6 w-6" />
                     <span className="min-w-0 flex-1 truncate text-small">{person(reader)}</span>
                     <time dateTime={reader.at} title={fullTime(reader.at)} className="text-caption tabular-nums text-subtle">{clockTime(reader.at)}</time>
                   </button>
@@ -56,6 +56,6 @@ export function SeenBy({ direct, readers, fallbackAt, onOpenPerson }: { direct: 
           </ul>
         </PopoverContent>
       </Popover>
-    </div>
+    </span>
   );
 }

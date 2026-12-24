@@ -5,6 +5,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { api, type KnockReply } from "@/lib/api";
 import { overlayAnswers, overlayRemoveHint } from "@/shells/ravenv1/knockReplies";
 import { cn } from "@/lib/utils";
+import { personStyle } from "@/lib/personColor";
 import { speakingGlowStyle } from "@/lib/speakingActivity";
 import { splitWatcherStack, watchersTooltip, type WatchPerson } from "@/components/media/watchers";
 import { mediaHotkeyCommands } from "@/lib/mediaHotkeys";
@@ -1099,7 +1100,7 @@ function ShareMark({ watchers, isLocal, avatarSize, shadow }: { watchers: WatchP
               className={cn("rounded-full ring-1 ring-black/60", index > 0 && "-ml-1")}
               style={{ width: face, height: face }}
             >
-              <Avatar name={watcher.displayName} src={api.userAvatarUrl(watcher.participantId) ?? undefined} className="h-full w-full text-[9px]" />
+              <Avatar name={watcher.displayName} person={watcher.participantId} src={api.userAvatarUrl(watcher.participantId) ?? undefined} className="h-full w-full text-[9px]" />
             </span>
           ))}
           {extra > 0 ? (
@@ -1203,13 +1204,13 @@ function ParticipantAvatar({ participant, size }: { participant: VoiceOverlayPar
   return (
     <div
       className={cn(
-        "rounded-full p-0.5",
+        "raven-person rounded-full p-0.5",
         participant.speaking ? "raven-overlay-speaking" : "ring-1 ring-white/10",
       )}
-      style={speakingGlowStyle(participant.speakingLevel / 100, "avatar")}
+      style={{ ...personStyle(participant.userId), ...speakingGlowStyle(participant.speakingLevel / 100, "avatar") }}
     >
       <div style={{ width: size, height: size }}>
-        <Avatar name={participant.displayName} src={participant.avatarUrl ?? undefined} className="h-full w-full text-caption" />
+        <Avatar name={participant.displayName} person={participant.userId} src={participant.avatarUrl ?? undefined} className="h-full w-full text-caption" />
       </div>
     </div>
   );

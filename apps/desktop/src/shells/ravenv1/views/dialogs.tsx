@@ -131,7 +131,7 @@ export function AddTreeMemberDialog({
                   onClick={() => setUsername(friend.username)}
                   className="flex h-10 w-full items-center gap-2.5 rounded-control px-2 text-left transition-colors hover:bg-secondary/60"
                 >
-                  <Avatar name={friend.displayName || friend.username} src={api.userAvatarUrl(friend.userId)} className="h-7 w-7" />
+                  <Avatar name={friend.displayName || friend.username} person={friend.userId} src={api.userAvatarUrl(friend.userId)} className="h-7 w-7" />
                   <span className="min-w-0 flex-1 truncate text-body"><bdi>{friend.displayName || friend.username}</bdi></span>
                   <span className="shrink-0 truncate text-small text-muted-foreground">@<bdi>{friend.username}</bdi></span>
                 </button>

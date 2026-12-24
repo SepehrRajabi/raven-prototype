@@ -1,112 +1,6 @@
-export type StageTileCandidate = {
-  key: string;
-  source: "camera" | "screenshare";
-  speaking: boolean;
-  isLocal?: boolean;
-  streamUrl?: string;
-  shareStartedAt?: number;
-};
-
-export function newestScreenShareKey(tiles: StageTileCandidate[]) {
-  return tiles
-    .filter((tile) => tile.source === "screenshare")
-    .sort((left, right) => (right.shareStartedAt ?? 0) - (left.shareStartedAt ?? 0))[0]?.key ?? null;
-}
-
-/**
- * Which visual tiles take the main area; the rest go to the filmstrip. An empty list
- * means the plain grid.
- *
- * A pin always wins. Otherwise watched screen shares come forward: one takes focus, two
- * or more share the main area equally (or just the newest in focus mode). Your own
- * share preview never comes forward by itself. `tiles` is expected to hold only what
- * the user is watching, minus any shares they sent back to the grid.
- */
-export function resolveStageFocusKeys({
-  tiles,
-  manualPinKey,
-  focusMode,
-}: {
-  tiles: StageTileCandidate[];
-  manualPinKey: string | null;
-  focusMode: boolean;
-}): string[] {
-  if (manualPinKey && tiles.some((tile) => tile.key === manualPinKey)) return [manualPinKey];
-  const shares = tiles.filter((tile) => tile.source === "screenshare" && !tile.isLocal);
-  if (shares.length) {
-    if (focusMode || shares.length === 1) return [newestScreenShareKey(shares)!];
-    return shares.map((tile) => tile.key);
-  }
-  if (!focusMode) return [];
-  const best = tiles.find((tile) => tile.speaking && tile.streamUrl) ?? tiles.find((tile) => tile.streamUrl) ?? tiles[0];
-  return best ? [best.key] : [];
-}
-
-/**
- * Columns that show the most of each 16:9 picture: the score is the area a 16:9 frame
- * covers once fitted into a tile, less a little for each empty cell and each extra row
- * (so two shares sit side by side unless stacking is clearly bigger).
- */
-export function bestGridColumns(count: number, width: number, height: number) {
-  if (count <= 1) return 1;
-  let best = 1;
-  let bestScore = Number.NEGATIVE_INFINITY;
-  const maxColumns = Math.min(count, width < 640 ? 2 : 5);
-  for (let columns = 1; columns <= maxColumns; columns += 1) {
-    const rows = Math.ceil(count / columns);
-    const tileWidth = Math.max(1, width - (columns - 1) * 8) / columns;
-    const tileHeight = Math.max(1, height - (rows - 1) * 8) / rows;
-    const pictureWidth = Math.min(tileWidth, tileHeight * (16 / 9));
-    const usableArea = pictureWidth * pictureWidth * (9 / 16);
-    const emptyCells = rows * columns - count;
-    const score = usableArea * (1 - emptyCells * 0.12 - (rows - 1) * 0.12);
-    if (score > bestScore) {
-      best = columns;
-      bestScore = score;
-    }
-  }
-  return best;
-}
-
-export type StageTileMedia = {
-  source: "camera" | "screenshare";
-  cameraEnabled: boolean;
-  /** For a share: whether you chose to see it (Watch, or Preview for your own). */
-  watching?: boolean;
-  streamUrl?: string;
-  loading?: boolean;
-  mediaError?: string;
-};
-
-/**
- * A tile earns stage space only when it has, or is about to have, something to look at.
- * A share does once someone chooses to watch it; until then it is a card.
- */
-export function isVisualTile(tile: StageTileMedia) {
-  if (tile.source === "screenshare") return Boolean(tile.watching);
-  return tile.cameraEnabled || Boolean(tile.streamUrl) || Boolean(tile.loading) || Boolean(tile.mediaError);
-}
-
 /** Whether a person's one mark says they are listening: hearing nothing says more than only hearing. */
 export function showsListening(person: { listenOnly?: boolean; serverDeafened?: boolean; deafened?: boolean; connecting?: boolean }) {
   return Boolean(person.listenOnly) && !person.serverDeafened && !person.deafened && !person.connecting;
-}
-
-/**
- * Split the room into video tiles, shares nobody here is watching yet (cards), and
- * people present by voice only, keeping order. A voice-first room with nobody on
- * camera and no watched share has no tiles at all.
- */
-export function partitionStageTiles<T extends StageTileMedia>(tiles: T[]) {
-  const visual: T[] = [];
-  const cards: T[] = [];
-  const voice: T[] = [];
-  for (const tile of tiles) {
-    if (isVisualTile(tile)) visual.push(tile);
-    else if (tile.source === "screenshare") cards.push(tile);
-    else voice.push(tile);
-  }
-  return { visual, cards, voice };
 }
 
 /**
@@ -133,4 +27,48 @@ export function sharePausedText(tile: { isLocal: boolean; displayName: string; s
   return tile.isLocal
     ? `Sharing is paused while ${tile.shareAppName || "the app"} is minimized.`
     : `${tile.displayName} minimized the app. Sharing is paused.`;
+}
+
+export type StageShare = { key: string; isLocal: boolean; shareStartedAt?: number; receiving: boolean };
+
+/**
+ * The one screen on the stage. The share you picked last, while you still watch it; else
+ * the newest one you watch; else your own, if you asked for a preview. A share in its own
+ * window is not drawn twice, so it leaves the stage to the people.
+ */
+export function shareOnStage(shares: readonly StageShare[], pickedKey: string | null, inWindow: (key: string) => boolean): string | null {
+  const watched = shares.filter((share) => share.receiving && !inWindow(share.key));
+  const picked = watched.find((share) => share.key === pickedKey);
+  if (picked) return picked.key;
+  const remote = watched.filter((share) => !share.isLocal).sort((a, b) => (b.shareStartedAt ?? 0) - (a.shareStartedAt ?? 0));
+  return remote[0]?.key ?? watched[0]?.key ?? null;
+}
+
+/** Watched shares that are neither on the stage nor in a window: nobody sees them, so they should stop. */
+export function unseenShares<T extends StageShare>(shares: readonly T[], onStageKey: string | null, inWindow: (key: string) => boolean): T[] {
+  const stage = shares.find((share) => share.key === onStageKey);
+  if (!stage || stage.isLocal) return [];
+  return shares.filter((share) => !share.isLocal && share.receiving && share.key !== onStageKey && !inWindow(share.key));
+}
+
+export type PersonState = {
+  connecting?: boolean;
+  connectionQuality: string;
+  away?: boolean;
+  loading?: boolean;
+  mediaError?: string;
+};
+export type PersonNote = { kind: "connecting" | "lost" | "weak" | "turn" | "away" | "starting" | "stopped" | "paused"; text: string };
+
+/** The one line under a name, when something about the person is worth a line. */
+export function personNote(person: PersonState, { yourTurn = false, videoPaused = false }: { yourTurn?: boolean; videoPaused?: boolean } = {}): PersonNote | null {
+  if (person.connecting) return { kind: "connecting", text: "Connecting…" };
+  if (person.connectionQuality === "lost") return { kind: "lost", text: "Connection lost" };
+  if (person.connectionQuality === "poor") return { kind: "weak", text: "Weak connection" };
+  if (yourTurn) return { kind: "turn", text: "Your turn" };
+  if (person.away) return { kind: "away", text: "Back in a bit" };
+  if (person.mediaError) return { kind: "stopped", text: "Camera stopped working" };
+  if (videoPaused) return { kind: "paused", text: "Video paused" };
+  if (person.loading) return { kind: "starting", text: "Starting camera…" };
+  return null;
 }

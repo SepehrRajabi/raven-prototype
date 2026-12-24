@@ -1,30 +1,20 @@
-import { useEffect, useRef, useState } from "react";
-import { AudioLines, AudioWaveform, Mic, MonitorSpeaker, SlidersHorizontal, Volume2, VolumeX } from "lucide-react";
+import { AudioLines, AudioWaveform, Mic, MonitorSpeaker, SlidersHorizontal, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { toast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { AudioSourceType } from "@/lib/audio";
 import { speakingGlowStyle } from "@/lib/speakingActivity";
 import { cn } from "@/lib/utils";
-import {
-  gainDbToVolumePercent,
-  MAX_VOLUME_PERCENT,
-  splitSatellites,
-  volumePercentToGainDb,
-  type AudioSatellite,
-  type SatelliteActions,
-} from "./audioSatellites";
+import { splitSatellites, type AudioSatellite, type SatelliteActions } from "./audioSatellites";
+import { VolumeForYou } from "./VolumeForYou";
 import { motionClass, useStageMotion, type MotionEntry } from "./stageMotion";
 
-type Variant = "room" | "strip" | "tile";
-
-const VOLUME_LIVE_INTERVAL_MS = 60;
+/** On the edge of a picture, or in a line beside a name. */
+type Variant = "face" | "line";
 
 /**
- * The extra audio sources one person sends, drawn beside them: at the avatar in the
- * voice room, inside the pill in the strip, as chips in a tile's corner. Each one
- * rings with its own level, never the person's. Beyond three, the last becomes "+N".
+ * The extra audio sources one person sends, drawn beside them. Each one rings with its own
+ * level, never the person's. Beyond `slots`, the last becomes "+N".
  */
 export function SatelliteCluster({
   satellites,
@@ -32,6 +22,7 @@ export function SatelliteCluster({
   variant,
   armed,
   actions,
+  slots,
   className,
 }: {
   satellites: AudioSatellite[];
@@ -41,17 +32,18 @@ export function SatelliteCluster({
   /** Whether arrivals and departures animate (the stage has settled). */
   armed: boolean;
   actions: SatelliteActions;
+  slots?: number;
   className?: string;
 }) {
   const { sources } = useStageMotion({ sources: satellites }, satelliteKey, armed);
   if (!sources.length) return null;
-  const { shown, overflow } = splitSatellites(sources);
+  const { shown, overflow } = splitSatellites(sources, slots);
   const live = overflow.filter((entry) => entry.phase !== "leave");
   return (
     <span
       className={cn(
         "flex",
-        variant === "room" ? "flex-col gap-1" : "items-center gap-0.5",
+        variant === "face" ? "flex-col gap-1" : "items-center gap-0.5",
         className,
       )}
       onClick={(event) => event.stopPropagation()}
@@ -76,12 +68,8 @@ function satelliteLabel(satellite: AudioSatellite, ownerName: string) {
 
 function dotClass(variant: Variant) {
   return cn(
-    "relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors",
-    variant === "tile"
-      ? "bg-black/65 text-white backdrop-blur-md hover:bg-black/80"
-      : variant === "room"
-        ? "bg-accent text-muted-foreground shadow-[0_0_0_2px_hsl(var(--card))] hover:text-foreground"
-        : "bg-accent text-muted-foreground hover:text-foreground",
+    "relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent text-muted-foreground transition-colors hover:text-foreground",
+    variant === "face" && "shadow-[0_0_0_2px_hsl(var(--card))]",
   );
 }
 
@@ -112,10 +100,7 @@ function SatelliteButton({
       <SourceIcon sourceType={satellite.sourceType} iconUrl={satellite.iconUrl} />
       {silenced ? (
         <span
-          className={cn(
-            "absolute -bottom-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full text-destructive",
-            variant === "tile" ? "bg-black/80" : "bg-card",
-          )}
+          className="absolute -bottom-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-card text-destructive"
           aria-hidden
         >
           <VolumeX className="h-2.5 w-2.5" />
@@ -209,85 +194,13 @@ function SatelliteDetails({ satellite, ownerName, actions }: { satellite: AudioS
           ) : null}
         </div>
       ) : (
-        <RemoteControls satellite={satellite} actions={actions} />
-      )}
-    </div>
-  );
-}
-
-function RemoteControls({ satellite, actions }: { satellite: AudioSatellite; actions: SatelliteActions }) {
-  const percent = gainDbToVolumePercent(satellite.gainDb);
-  const [draft, setDraft] = useState(percent);
-  const draggingRef = useRef(false);
-  const sendRef = useRef<{ timer: number | null; last: number; value: number }>({ timer: null, last: 0, value: percent });
-
-  useEffect(() => {
-    if (!draggingRef.current && sendRef.current.timer === null) setDraft(percent);
-  }, [percent]);
-  useEffect(() => () => {
-    if (sendRef.current.timer !== null) window.clearTimeout(sendRef.current.timer);
-  }, []);
-
-  const fail = (title: string) => (error: unknown) => {
-    toast({ title, description: error instanceof Error ? error.message : typeof error === "string" ? error : undefined, tone: "error" });
-  };
-
-  // Live while dragging, throttled like the Mixer's faders, with the last value always sent.
-  const send = (value: number) => {
-    const pending = sendRef.current;
-    pending.value = value;
-    if (pending.timer !== null) return;
-    const wait = Math.max(0, VOLUME_LIVE_INTERVAL_MS - (Date.now() - pending.last));
-    pending.timer = window.setTimeout(() => {
-      pending.timer = null;
-      pending.last = Date.now();
-      void actions.setVolume(satellite, volumePercentToGainDb(pending.value)).catch(fail("Couldn’t change the volume"));
-    }, wait);
-  };
-
-  const release = () => {
-    draggingRef.current = false;
-  };
-
-  return (
-    <div className="space-y-3">
-      <label className="block space-y-1.5">
-        <span className="flex items-baseline justify-between gap-3 text-caption">
-          <span className="text-muted-foreground">Volume for you</span>
-          <span className="tabular-nums text-muted-foreground">{draft}%</span>
-        </span>
-        <input
-          className="raven-fader"
-          type="range"
-          min={0}
-          max={MAX_VOLUME_PERCENT}
-          step={5}
-          value={draft}
-          aria-valuetext={`${draft}%`}
-          onPointerDown={() => {
-            draggingRef.current = true;
-          }}
-          onPointerUp={release}
-          onPointerCancel={release}
-          onBlur={release}
-          onChange={(event) => {
-            const next = Number(event.target.value);
-            setDraft(next);
-            send(next);
-          }}
+        <VolumeForYou
+          gainDb={satellite.gainDb}
+          mutedForMe={satellite.mutedForMe}
+          onVolume={(gainDb) => actions.setVolume(satellite, gainDb)}
+          onMute={(muted) => actions.setMutedForMe(satellite, muted)}
         />
-      </label>
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-caption text-subtle">Only you hear this change.</span>
-        <Button
-          variant="secondary"
-          size="xs"
-          onClick={() => void actions.setMutedForMe(satellite, !satellite.mutedForMe).catch(fail(satellite.mutedForMe ? "Couldn’t unmute it" : "Couldn’t mute it"))}
-        >
-          {satellite.mutedForMe ? <Volume2 /> : <VolumeX />}
-          {satellite.mutedForMe ? "Unmute for me" : "Mute for me"}
-        </Button>
-      </div>
+      )}
     </div>
   );
 }

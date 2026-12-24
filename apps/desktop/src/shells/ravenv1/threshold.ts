@@ -6,6 +6,38 @@ export function mustKnock({ door, peopleInside, canManage, selfInside }: { door:
   return door === "knock" && peopleInside > 0 && !canManage && !selfInside;
 }
 
+/** Everything that decides whether a one-click Join may go straight in. */
+export interface JoinFacts {
+  door: NestDoor | undefined;
+  /** People in the room besides you, counted even where the room does not send their names. */
+  peopleInside: number;
+  canManage: boolean;
+  selfInside: boolean;
+  /** You may only listen there. */
+  listenOnly: boolean;
+  cameraSupported: boolean;
+  cameraChosen: boolean;
+  joinWithCameraOff: boolean;
+  screenChosen: boolean;
+  joinWithoutScreenSharing: boolean;
+  /** App and computer sound published besides the microphone. */
+  sounds: readonly { muted: boolean }[];
+  /** You are in a call in another room. Leaving it ends your screen share and published sound. */
+  moving: boolean;
+}
+
+/**
+ * Whether a Join button opens the room's page first instead of going straight in: the door
+ * asks for a knock, you may only listen, or your camera, screen or published sound would go
+ * in with you. The microphone is not on this list; being heard is what joining is.
+ */
+export function joinOpensPage(facts: JoinFacts): boolean {
+  if (mustKnock(facts) || facts.listenOnly) return true;
+  if (facts.cameraSupported && facts.cameraChosen && !facts.joinWithCameraOff) return true;
+  if (facts.moving) return false;
+  return (facts.screenChosen && !facts.joinWithoutScreenSharing) || facts.sounds.some((sound) => !sound.muted);
+}
+
 /** What joining will reveal, as the threshold says it under the mic, camera and screen chips. */
 export interface JoinSummaryInput {
   /** The mic will be live on arrival (a microphone exists, it is on, and no "join muted" setting holds it). */

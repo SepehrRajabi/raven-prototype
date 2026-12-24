@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { joinSummary, mustKnock } from "./threshold";
+import { joinOpensPage, joinSummary, mustKnock, type JoinFacts } from "./threshold";
 
 describe("mustKnock", () => {
   const room = { door: "knock" as const, peopleInside: 1, canManage: false, selfInside: false };
@@ -58,4 +58,43 @@ describe("joinSummary", () => {
   test("a temporary nest is seen by the people let in", () => {
     expect(joinSummary({ micOn: true, cameraOn: false, sharing: false }).audience).toBe("People invited or let in will see you arrive.");
   });
+});
+
+describe("joinOpensPage", () => {
+  const quiet: JoinFacts = {
+    door: "open",
+    peopleInside: 2,
+    canManage: false,
+    selfInside: false,
+    listenOnly: false,
+    cameraSupported: true,
+    cameraChosen: false,
+    joinWithCameraOff: false,
+    screenChosen: false,
+    joinWithoutScreenSharing: false,
+    sounds: [],
+    moving: false,
+  };
+  const table: [string, Partial<JoinFacts>, boolean][] = [
+    ["an open room with nothing to reveal", {}, false],
+    ["a room you join muted", { door: "quiet" }, false],
+    ["an older server with no doors", { door: undefined }, false],
+    ["knock-first with someone inside", { door: "knock" }, true],
+    ["knock-first and empty", { door: "knock", peopleInside: 0 }, false],
+    ["knock-first that you run", { door: "knock", canManage: true }, false],
+    ["listening only", { listenOnly: true }, true],
+    ["camera chosen", { cameraChosen: true }, true],
+    ["camera chosen but held off by the setting", { cameraChosen: true, joinWithCameraOff: true }, false],
+    ["camera chosen on a device without one", { cameraChosen: true, cameraSupported: false }, false],
+    ["screen chosen", { screenChosen: true }, true],
+    ["screen chosen but held back by the setting", { screenChosen: true, joinWithoutScreenSharing: true }, false],
+    ["app sound published", { sounds: [{ muted: false }] }, true],
+    ["app sound published but muted", { sounds: [{ muted: true }] }, false],
+    ["moving from a call with a screen share, which ends with that call", { moving: true, screenChosen: true }, false],
+    ["moving from a call with app sound, which ends with that call", { moving: true, sounds: [{ muted: false }] }, false],
+    ["moving from a call with the camera on, which carries over", { moving: true, cameraChosen: true }, true],
+  ];
+  for (const [name, patch, opens] of table) {
+    test(`${name}: ${opens ? "the room's page" : "straight in"}`, () => expect(joinOpensPage({ ...quiet, ...patch })).toBe(opens));
+  }
 });

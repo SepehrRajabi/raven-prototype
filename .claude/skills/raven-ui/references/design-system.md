@@ -34,7 +34,7 @@ of them. Change a neutral token in `styles.css` and in that table together.
 | `--muted-foreground` | `text-muted-foreground` | `36 7% 68%` | Secondary text (7.7:1 on the panel). |
 | `--subtle-foreground` | `text-subtle` | `34 6% 52%` | Captions, placeholders, section labels (4.8:1). |
 | `--primary` | `bg-primary` | `40 16% 93%` | Primary button: light fill, dark text. |
-| `--live` | `bg-live`, `text-live` | `172 42% 60%` | A person is live or speaking. Nothing else. |
+| `--live` | `bg-live`, `text-live` | `172 42% 60%` | A person is live or speaking, and the Join that takes you to them (`SidebarRow.tsx`). Nothing else. |
 | `--destructive` | `text-destructive` | `4 66% 64%` | Error text, a cut channel (muted, deafened). Tint: `bg-destructive/10`. |
 | `--destructive-fill` | `bg-destructive-fill` | `4 56% 46%` | Fill behind white text: Leave, Delete. |
 | `--warning` | `text-warning` | `38 80% 62%` | Reconnecting, weak connection. Tint: `bg-warning/10`. |
@@ -86,8 +86,9 @@ Heights: title bar 40, view header 56 minimum, stage header 48, dock 64. Buttons
 (`xs`), 32 (`sm`), 36 (default), 44 (`lg`); dock controls 44. Sidebar rows 36, list rows
 44, settings rows 48 minimum.
 
-Widths: sidebar 256 (rail 60). Reading columns are narrow on purpose: threshold 420,
-person `max-w-md`, settings 680, Home `max-w-3xl`, lobby `max-w-5xl`. View gutter is
+Widths: sidebar 256 (rail 60). Reading columns are narrow on purpose:
+person `max-w-md`, settings 680, Home `max-w-3xl`. A space page is 1080, a room seen from
+outside 860. View gutter is
 `px-6 py-6`; sections are `space-y-8` apart.
 
 Icons are lucide: 16px in rows and buttons (`h-4 w-4`), 18px in the dock, 14px inside
@@ -234,10 +235,15 @@ The ring's strength follows the voice. `speakingGlowStyle(intensity, variant)` f
 |---|---|
 | `raven-speaking-avatar` | A large avatar on the panel (ring with a gap). |
 | `raven-speaking-ring` | A small avatar in a strip or chip. |
-| `raven-speaking-tile` | A video tile (drawn inside the edge so scrolling parents cannot clip it). |
 | `raven-overlay-speaking` | The voice overlay window. |
+| `raven-voice-glow` | A face in a call: a soft light with no edge. Set `--glow` (0..1) every frame; only opacity moves. |
 
-No blur, no glow, no pulsing. A screen share never gets a speaking ring.
+The colour is `--speaking`. By default that is each person's own (`lib/personColor`): put
+`raven-person` and `personStyle(id)` on the element that carries the speaking class. When
+the user or a custom theme picks one colour, the same classes follow it. `Avatar` takes
+`person={id}` and then draws initials on that colour; always pass it for a person.
+
+The picture never pulses in size. A screen share never gets a speaking ring.
 
 ## Motion
 
@@ -268,7 +274,12 @@ than writing one-off durations in components, so motion stays consistent.
   - Exits are a little quicker than entrances.
 - **Soft.**
   - Entrances decelerate (the curve above); exits ease in.
-  - No overshoot you can see, no bounce, no elastic springs.
+  - No overshoot you can see, no bounce, no elastic springs. Things that follow a moving
+    target (a conversation, faces in a call) use the critically damped spring in
+    `lib/motion/spring.ts`: it keeps its speed when the target changes and sleeps at rest.
+  - A conversation moves as one sheet: lay it out once at its final place, offset it by
+    the measured difference and let that go on the spring. Nothing on screen may first
+    move the wrong way.
 - **Small.**
   - Animate `opacity` and `transform`.
   - Keep scale changes between 0.95 and 1, and translation within about 8 px.

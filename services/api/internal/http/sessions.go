@@ -14,6 +14,7 @@ import (
 )
 
 type ParticipantSummary struct {
+	outside     *OutsideParticipant
 	UserID      string `json:"userId"`
 	Username    string `json:"username"`
 	DisplayName string `json:"displayName"`
@@ -35,13 +36,15 @@ type ParticipantSummary struct {
 }
 
 type SessionSummary struct {
-	ID              string               `json:"id"`
-	NestID          string               `json:"nestId"`
-	StartedAt       string               `json:"startedAt"`
-	EndedAt         *string              `json:"endedAt,omitempty"`
-	DurationSeconds *int64               `json:"durationSeconds,omitempty"`
-	Status          string               `json:"status"`
-	Participants    []ParticipantSummary `json:"participants"`
+	ID                     string               `json:"id,omitempty"`
+	NestID                 string               `json:"nestId"`
+	StartedAt              string               `json:"startedAt,omitempty"`
+	EndedAt                *string              `json:"endedAt,omitempty"`
+	DurationSeconds        *int64               `json:"durationSeconds,omitempty"`
+	Status                 string               `json:"status"`
+	Participants           []ParticipantSummary `json:"participants"`
+	ActiveParticipantCount *int                 `json:"activeParticipantCount,omitempty"`
+	ScreenSharing          *bool                `json:"screenSharing,omitempty"`
 }
 
 type LauncherNest struct {
@@ -51,6 +54,7 @@ type LauncherNest struct {
 	CurrentParticipants     []ParticipantSummary `json:"currentParticipants"`
 	CurrentSessionStartedAt *string              `json:"currentSessionStartedAt,omitempty"`
 	CurrentSessionID        *string              `json:"currentSessionId,omitempty"`
+	ScreenSharing           *bool                `json:"screenSharing,omitempty"`
 }
 
 type NestEvent struct {
@@ -106,28 +110,54 @@ func (s *Server) launcherNestsForUser(userID string) ([]LauncherNest, error) {
 		if err != nil {
 			return nil, err
 		}
-		summary, err := s.activeSessionForNest(nest.ID)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
-		}
-		item := LauncherNest{Nest: nest}
-		if err == nil {
-			item.Active = true
-			item.ActiveParticipantCount = len(summary.Participants)
-			item.CurrentParticipants = summary.Participants
-			item.CurrentSessionID = &summary.ID
-			item.CurrentSessionStartedAt = &summary.StartedAt
-		}
-		items = append(items, item)
+		items = append(items, LauncherNest{Nest: nest, CurrentParticipants: []ParticipantSummary{}})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	rows.Close()
 	nests := make([]*Nest, len(items))
 	for i := range items {
-		nests[i] = &items[i].Nest
+		item := &items[i]
+		nests[i] = &item.Nest
+		var err error
+		*item, err = s.launcherNestForUser(item.Nest, userID)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return items, s.showNestAccess(userID, nests...)
+}
+
+func (s *Server) launcherNestForUser(nest Nest, userID string) (LauncherNest, error) {
+	s.outsideMu.Lock()
+	defer s.outsideMu.Unlock()
+	nest, err := s.findNest(nest.ID)
+	if err != nil {
+		return LauncherNest{}, err
+	}
+	item := LauncherNest{Nest: nest, CurrentParticipants: []ParticipantSummary{}}
+	level, err := s.nestAccess(userID, nest)
+	if err != nil || level < nestAccessMember {
+		return item, err
+	}
+	summary, err := s.activeSessionForNest(nest.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return item, nil
+	}
+	if err != nil {
+		return item, err
+	}
+	item.Active = true
+	item.ActiveParticipantCount = len(summary.Participants)
+	visible := outsideView(nest, sessionHasViewer(summary, userID)).session(summary, s.outsideReports[nest.ID])
+	item.CurrentParticipants = visible.Participants
+	item.ScreenSharing = visible.ScreenSharing
+	if visible.ID != "" {
+		item.CurrentSessionID = &visible.ID
+		item.CurrentSessionStartedAt = &visible.StartedAt
+	}
+	return item, nil
 }
 
 func (s *Server) activeSessionSummary(c *fiber.Ctx) error {
@@ -148,7 +178,7 @@ func (s *Server) activeSessionSummary(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{"session": summary})
+	return s.replyWithSession(c, &summary)
 }
 
 func (s *Server) nestHistory(c *fiber.Ctx) error {
@@ -159,11 +189,14 @@ func (s *Server) nestHistory(c *fiber.Ctx) error {
 		}
 		return fiber.NewError(fiber.StatusForbidden, "not allowed to view this Nest")
 	}
-	sessions, err := s.sessionsForNest(nestID)
+	s.outsideMu.Lock()
+	defer s.outsideMu.Unlock()
+	viewerID := currentUser(c).ID
+	sessions, err := s.sessionsForNest(nestID, viewerID)
 	if err != nil {
 		return err
 	}
-	events, err := s.eventsForNest(nestID)
+	events, err := s.eventsForNest(nestID, viewerID)
 	if err != nil {
 		return err
 	}
@@ -178,6 +211,9 @@ func (s *Server) joinNestPresence(c *fiber.Ctx) error {
 	}
 	if err := s.requireNestEntry(user, nest); err != nil {
 		return err
+	}
+	if s.activeEntryHold(nest.ID, user.ID, time.Now()) != nil {
+		return errEntryPending
 	}
 	if err := s.joinPresence(nest.ID, user.ID); err != nil {
 		return err
@@ -218,11 +254,14 @@ func (s *Server) joinCallSession(c *fiber.Ctx) error {
 	if err := s.requireNestEntry(user, nest); err != nil {
 		return err
 	}
+	if s.activeEntryHold(nest.ID, user.ID, time.Now()) != nil {
+		return errEntryPending
+	}
 	summary, err := s.joinActiveSession(nest, user)
 	if err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{"session": summary})
+	return s.replyWithSession(c, &summary)
 }
 
 func (s *Server) leaveCallSession(c *fiber.Ctx) error {
@@ -241,7 +280,7 @@ func (s *Server) leaveCallSession(c *fiber.Ctx) error {
 	}
 	// Port shares in the call end with the person who shared or used them.
 	s.revalidateWorkshop(user.ID)
-	return c.JSON(fiber.Map{"session": summary})
+	return s.replyWithSession(c, summary)
 }
 
 // setCallState updates the caller's own "Back in a bit", deafened and raised-hand markers,
@@ -256,7 +295,8 @@ func (s *Server) setCallState(c *fiber.Ctx) error {
 		Deafened *bool `json:"deafened"`
 		Hand     *bool `json:"hand"`
 		// Place is a place id in the room's scene; "" stands up.
-		Place *string `json:"place"`
+		Place   *string         `json:"place"`
+		Outside *outsideSignals `json:"outside"`
 	}
 	if err := c.BodyParser(&body); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid call state payload")
@@ -267,6 +307,18 @@ func (s *Server) setCallState(c *fiber.Ctx) error {
 		}
 		return sql.ErrNoRows
 	}
+	if body.Outside != nil {
+		if body.Away != nil || body.Deafened != nil || body.Hand != nil || body.Place != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "Send outside reports separately from call markers")
+		}
+		if err := s.requireJoinRooms(user); err != nil {
+			return err
+		}
+		if err := s.applyOutsideReport(nestID, user.ID, *body.Outside, time.Now()); err != nil {
+			return err
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	}
 	summary, changed, err := s.updateParticipantState(nestID, user.ID, participantStatePatch{Away: body.Away, Deafened: body.Deafened, Hand: body.Hand, Place: body.Place})
 	if err != nil {
 		return err
@@ -274,7 +326,7 @@ func (s *Server) setCallState(c *fiber.Ctx) error {
 	if changed {
 		s.broadcastSessionUpdate(nestID, summary.ID, "participant.state")
 	}
-	return c.JSON(fiber.Map{"session": summary})
+	return s.replyWithSession(c, &summary)
 }
 
 // participantStatePatch holds the markers a person sets for themselves; nil leaves one as it is.
@@ -371,7 +423,7 @@ func (s *Server) disconnectFromNest(c *fiber.Ctx) error {
 	if !inside {
 		summary = nil
 	}
-	return c.JSON(fiber.Map{"session": summary})
+	return s.replyWithSession(c, summary)
 }
 
 func (s *Server) disconnectUserFromNest(nestID, userID, status string, leaveMembership bool) (*SessionSummary, error) {
@@ -552,6 +604,15 @@ func (s *Server) leavePresence(nestID, userID, status string) error {
 }
 
 func (s *Server) joinActiveSession(nest Nest, user User) (SessionSummary, error) {
+	s.outsideMu.Lock()
+	defer s.outsideMu.Unlock()
+	nest, err := s.findNest(nest.ID)
+	if err != nil {
+		return SessionSummary{}, err
+	}
+	if nest.Status != "active" {
+		return SessionSummary{}, fiber.NewError(fiber.StatusGone, "Nest is no longer active")
+	}
 	now := database.Now()
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -561,6 +622,9 @@ func (s *Server) joinActiveSession(nest Nest, user User) (SessionSummary, error)
 	sessionID, started := "", false
 	err = tx.QueryRow(`SELECT id FROM nest_sessions WHERE nest_id = ? AND ended_at IS NULL`, nest.ID).Scan(&sessionID)
 	if errors.Is(err, sql.ErrNoRows) {
+		if err := applyOutsidePending(tx, nest.ID); err != nil {
+			return SessionSummary{}, err
+		}
 		sessionID = auth.NewID()
 		started = true
 		if _, err := tx.Exec(
@@ -580,7 +644,12 @@ func (s *Server) joinActiveSession(nest Nest, user User) (SessionSummary, error)
 	if err != nil {
 		return SessionSummary{}, err
 	}
-	if count, _ := res.RowsAffected(); count == 0 {
+	count, err := res.RowsAffected()
+	if err != nil {
+		return SessionSummary{}, err
+	}
+	joined := count == 0
+	if joined {
 		if err := s.enterThroughDoorTx(tx, user.ID, nest); err != nil {
 			return SessionSummary{}, err
 		}
@@ -611,11 +680,15 @@ func (s *Server) joinActiveSession(nest Nest, user User) (SessionSummary, error)
 	if started {
 		s.broadcastSessionUpdate(nest.ID, sessionID, "session.started")
 	}
-	s.broadcastSessionUpdate(nest.ID, sessionID, "session.changed")
+	if joined {
+		s.broadcastSessionUpdate(nest.ID, sessionID, "session.changed")
+	}
 	return summary, nil
 }
 
 func (s *Server) leaveActiveSession(nestID, userID, status string) (*SessionSummary, error) {
+	s.outsideMu.Lock()
+	defer s.outsideMu.Unlock()
 	now := database.Now()
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -630,20 +703,32 @@ func (s *Server) leaveActiveSession(nestID, userID, status string) (*SessionSumm
 	if err != nil {
 		return nil, err
 	}
-	if count, _ := res.RowsAffected(); count > 0 {
-		eventType := "user.left_session"
-		if status == "disconnected" {
-			eventType = "user.disconnected"
-		}
-		if err := s.appendEventTx(tx, nestID, sessionID, userID, eventType, nil); err != nil {
+	count, err := res.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if count == 0 {
+		if err := tx.Rollback(); err != nil {
 			return nil, err
 		}
+		summary, err := s.activeSessionForNest(nestID)
+		return &summary, err
+	}
+	eventType := "user.left_session"
+	if status == "disconnected" {
+		eventType = "user.disconnected"
+	}
+	if err := s.appendEventTx(tx, nestID, sessionID, userID, eventType, nil); err != nil {
+		return nil, err
 	}
 	var activeCount int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM session_participants WHERE session_id = ? AND left_at IS NULL`, sessionID).Scan(&activeCount); err != nil {
 		return nil, err
 	}
 	if activeCount == 0 {
+		if err := applyOutsidePending(tx, nestID); err != nil {
+			return nil, err
+		}
 		duration := durationSeconds(startedAt, now)
 		if _, err := tx.Exec(`UPDATE nest_sessions SET ended_at = ?, duration_seconds = ?, status = 'ended', updated_at = ? WHERE id = ?`, now, duration, now, sessionID); err != nil {
 			return nil, err
@@ -677,8 +762,12 @@ func (s *Server) leaveActiveSession(nestID, userID, status string) (*SessionSumm
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	delete(s.outsideReports[nestID], userID)
+	if len(s.outsideReports[nestID]) == 0 {
+		delete(s.outsideReports, nestID)
+	}
 	if activeCount == 0 {
-		s.broadcastSessionUpdate(nestID, sessionID, "session.ended")
+		s.broadcastSessionUpdate(nestID, "", "session.ended")
 		s.broadcastNestUpdate(nestID, "nest.changed")
 		return nil, nil
 	}
@@ -714,11 +803,16 @@ func (s *Server) activeSessionForNest(nestID string) (SessionSummary, error) {
 	return summary, nil
 }
 
-func (s *Server) sessionsForNest(nestID string) ([]SessionSummary, error) {
+func (s *Server) sessionsForNest(nestID, viewerID string) ([]SessionSummary, error) {
 	rows, err := s.db.Query(
 		`SELECT id, nest_id, started_at, ended_at, duration_seconds, status
-		 FROM nest_sessions WHERE nest_id = ? ORDER BY started_at DESC LIMIT 50`,
-		nestID,
+		 FROM nest_sessions ns WHERE nest_id = ? AND
+		  EXISTS (
+		    SELECT 1 FROM session_participants me WHERE me.session_id = ns.id AND me.user_id = ?
+		      AND (ns.ended_at IS NOT NULL OR me.left_at IS NULL)
+		  )
+		 ORDER BY started_at DESC LIMIT 50`,
+		nestID, viewerID,
 	)
 	if err != nil {
 		return nil, err
@@ -736,11 +830,9 @@ func (s *Server) sessionsForNest(nestID string) ([]SessionSummary, error) {
 		if duration.Valid {
 			summary.DurationSeconds = &duration.Int64
 		}
-		participants, err := s.activeParticipants(summary.ID)
-		if err != nil {
-			return nil, err
-		}
-		summary.Participants = participants
+		// This history contains session records. The live roster is fetched through
+		// the session endpoint, where current visibility and reports are applied.
+		summary.Participants = []ParticipantSummary{}
 		sessions = append(sessions, summary)
 	}
 	return sessions, rows.Err()
@@ -785,7 +877,7 @@ func (s *Server) activeParticipants(sessionID string) ([]ParticipantSummary, err
 	return participants, nil
 }
 
-func (s *Server) eventsForNest(nestID string) ([]NestEvent, error) {
+func (s *Server) eventsForNest(nestID, viewerID string) ([]NestEvent, error) {
 	rows, err := s.db.Query(
 		`SELECT el.id, el.nest_id, el.session_id, el.user_id, u.username, `+spaceNameSQL("tm", "up", "u")+`, el.event_type, el.metadata_json, el.created_at
 		 FROM nest_event_log el
@@ -793,9 +885,15 @@ func (s *Server) eventsForNest(nestID string) ([]NestEvent, error) {
 		 LEFT JOIN nests en ON en.id = el.nest_id
 		 LEFT JOIN tree_members tm ON tm.tree_id = en.tree_id AND tm.user_id = el.user_id
 		 LEFT JOIN user_preferences up ON up.user_id = u.id
-		 WHERE el.nest_id = ?
+		 WHERE el.nest_id = ? AND EXISTS (
+		   SELECT 1 FROM nest_sessions ns JOIN session_participants me ON me.session_id = ns.id
+		   WHERE ns.id = el.session_id AND me.user_id = ?
+		     AND (ns.ended_at IS NOT NULL OR me.left_at IS NULL)
+		     AND (el.user_id = me.user_id OR
+		          (el.created_at >= me.joined_at AND (me.left_at IS NULL OR el.created_at <= me.left_at)))
+		 )
 		 ORDER BY el.created_at DESC LIMIT 200`,
-		nestID,
+		nestID, viewerID,
 	)
 	if err != nil {
 		return nil, err

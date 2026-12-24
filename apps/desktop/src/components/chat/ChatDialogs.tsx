@@ -48,7 +48,7 @@ function FriendPicker({
               onClick={() => onToggle(friend.id)}
               className={cn("flex h-10 w-full items-center gap-2.5 rounded-control px-2 text-left transition-colors", picked ? "bg-secondary" : "hover:bg-secondary/60")}
             >
-              <Avatar name={friend.name} src={api.userAvatarUrl(friend.id)} className="h-7 w-7" />
+              <Avatar name={friend.name} person={friend.id} src={api.userAvatarUrl(friend.id)} className="h-7 w-7" />
               <span className="min-w-0 flex-1 truncate text-body"><bdi>{friend.name}</bdi></span>
               {picked ? <Check className="h-4 w-4 shrink-0" aria-hidden /> : null}
             </button>
@@ -202,7 +202,7 @@ export function GroupPeopleDialog({
         <div className="max-h-72 space-y-px overflow-y-auto">
           {members.map((member) => (
             <div key={member.id} className="flex h-10 items-center gap-2.5 px-1">
-              <Avatar name={member.displayName} src={api.userAvatarUrl(member.id)} className="h-7 w-7" />
+              <Avatar name={member.displayName} person={member.id} src={api.userAvatarUrl(member.id)} className="h-7 w-7" />
               <span className="min-w-0 flex-1 truncate text-body"><bdi>{member.displayName}</bdi></span>
               <span className="shrink-0 text-caption text-muted-foreground">
                 {[member.id === me ? "You" : null, member.role === "owner" ? "Owner" : null].filter(Boolean).join(" · ")}
