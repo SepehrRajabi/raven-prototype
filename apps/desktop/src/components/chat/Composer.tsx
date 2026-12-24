@@ -39,6 +39,8 @@ export interface ComposerProps {
   conversationId: string;
   /** Its conversation is the one on screen: it takes the focus when that begins. */
   active?: boolean;
+  /** Leaves the name out of the placeholder, where the box is too narrow for it. */
+  brief?: boolean;
   /** For the placeholder: who or where this goes. */
   name: string;
   replyingTo: ChatMessage | null;
@@ -72,7 +74,7 @@ const NO_CANDIDATES: MentionCandidate[] = [];
 const NO_PROBLEMS: ReadonlyMap<string, FileProblem> = new Map();
 
 /** Where a message is written. Enter sends it; Shift+Enter starts a new line. */
-export function Composer({ conversationId, active = true, name, replyingTo, editing, onCancelReply, onCancelEdit, onSend, onSaveEdit, onTyping, onEditLast, limits, onOpenFileSettings, mentionCandidates = NO_CANDIDATES, mentionResolver, nestHeading = "", library = null, onSendLibrary, onCreatePoll }: ComposerProps) {
+export function Composer({ conversationId, active = true, brief = false, name, replyingTo, editing, onCancelReply, onCancelEdit, onSend, onSaveEdit, onTyping, onEditLast, limits, onOpenFileSettings, mentionCandidates = NO_CANDIDATES, mentionResolver, nestHeading = "", library = null, onSendLibrary, onCreatePoll }: ComposerProps) {
   const [text, setText] = useState(() => drafts.get(conversationId) ?? "");
   const picked = useRef<PickedMention[]>(draftMentions.get(conversationId) ?? []);
   const pickedBeforeEdit = useRef<PickedMention[]>([]);
@@ -336,7 +338,7 @@ export function Composer({ conversationId, active = true, name, replyingTo, edit
   const tool = "h-12 w-9 hover:bg-transparent hover:text-foreground";
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-6 pb-4">
+    <div className="mx-auto w-full max-w-3xl px-[var(--chat-gutter,24px)] pb-4">
       <div data-composer className="group/box relative">
         <div data-foot-plate aria-hidden className="absolute inset-0 rounded-[22px] bg-[var(--input-fill,hsl(var(--secondary)))] ring-inset ring-foreground/20 group-has-[textarea:focus-visible]/box:ring-1" />
         <div data-foot-rider className="absolute inset-x-0 top-0 z-50">
@@ -441,7 +443,7 @@ export function Composer({ conversationId, active = true, name, replyingTo, edit
               rows={1}
               value={text}
               aria-label={hasAttached ? "Caption" : `Message ${name}`}
-              placeholder={hasAttached ? "Add a caption" : `Message ${name}`}
+              placeholder={hasAttached ? "Add a caption" : brief ? "Message" : `Message ${name}`}
               aria-invalid={tooLong}
               aria-autocomplete="list"
               aria-controls={suggestions.length || mentionOpen ? suggestionsId : undefined}

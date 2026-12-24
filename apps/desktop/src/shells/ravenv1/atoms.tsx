@@ -263,7 +263,7 @@ export function AvatarStack({
   const ring = { outline: `2px solid hsl(${SURFACE_VAR[surface]})` };
   if (people.length === 0) return null;
   return (
-    <div className="flex shrink-0 -space-x-1.5" title={people.map((person) => person.name).join(", ")}>
+    <div className="flex shrink-0 -space-x-1" title={people.map((person) => person.name).join(", ")}>
       {shown.map((person) => (
         <span key={person.id} className="rounded-full" style={ring}>
           <Avatar name={person.name} person={person.id} src={api.userAvatarUrl(person.id)} className={box} />

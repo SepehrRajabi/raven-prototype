@@ -98,6 +98,7 @@ export function CallChat({ roomId, at, groups, nestId, chat, data, media, entry,
       {/* The room's own header would name it twice. */}
       <div className="raven-call-chat flex min-h-0 flex-1 flex-col">
         <ChatView
+          beside
           conversationId={roomId}
           at={at}
           chat={chat}

@@ -534,6 +534,41 @@ textarea {
 .raven-call-chat > div > div > header {
   display: none;
 }
+/* A narrow panel gives its width to the words. */
+.raven-call-chat {
+  --chat-gutter: 14px;
+  --chat-bubble: 94%;
+}
+/* There is no room beside a message, so its buttons float at its far top corner. */
+.raven-call-chat .raven-message-actions {
+  position: absolute;
+  inset: -6px 0 auto auto;
+  z-index: 1;
+  border-radius: var(--radius);
+  background: hsl(var(--popover));
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.25);
+}
+.raven-call-chat .raven-message-actions[data-mine] {
+  inset: -6px auto auto 0;
+}
+
+/* The call's header beside an open chat: the room's name stays, the rest gives way. */
+.raven-stage-header {
+  container-type: inline-size;
+}
+@container (max-width: 480px) {
+  .raven-stage-aside {
+    display: none;
+  }
+  .raven-stage-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 
 /* Connecting: listed in the room, but nothing from them has arrived yet. Shape
    first (a dashed ring, an open circle), and no colour until they are here:

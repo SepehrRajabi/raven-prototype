@@ -30,7 +30,7 @@ export function ViewMenu({ view, onChange, watchNewShares, onWatchNewSharesChang
       <PopoverTrigger asChild>
         <Button variant="secondary" size="sm">
           <LayoutPanelLeft className="h-4 w-4" />
-          View
+          <span className="raven-stage-label">View</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[376px] p-1.5" aria-label="How you see the room" onOpenAutoFocus={focusPanelOnOpen}>

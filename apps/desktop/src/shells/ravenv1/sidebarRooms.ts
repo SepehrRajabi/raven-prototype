@@ -34,5 +34,7 @@ export function spaceRooms(data: Pick<RavenShellData, "treeDetails" | "activeNes
  */
 export function roomCount(nest: Nest | LauncherNest, data: RavenShellData): number {
   const named = nestPeople(nest, data).length;
-  return "activeParticipantCount" in nest ? Math.max(named, nest.activeParticipantCount) : named;
+  // A room looked up on its own comes without a number; the list of live rooms has it.
+  const counted = ("activeParticipantCount" in nest ? nest.activeParticipantCount : undefined) ?? data.activeNests.find((live) => live.id === nest.id)?.activeParticipantCount ?? 0;
+  return Math.max(named, counted);
 }

@@ -471,7 +471,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
   ) : null;
 
   const actions = (
-    <div className={cn("flex shrink-0 items-center self-center", menuOpen || reactionOpen ? "opacity-100" : "pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100")}>
+    <div data-mine={mine || undefined} className={cn("raven-message-actions flex shrink-0 items-center self-center", menuOpen || reactionOpen ? "opacity-100" : "pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100")}>
       {canReact ? <Popover open={reactionOpen} onOpenChange={setReactionOpen}>
         <Tooltip label="React"><PopoverTrigger asChild>
           <button type="button" aria-label="React" className="flex h-7 w-7 items-center justify-center rounded-control text-subtle transition-colors hover:bg-secondary hover:text-foreground"><SmilePlus className="h-4 w-4" /></button>
@@ -676,7 +676,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
           </span>
         ) : null}
         {bare ? (
-          <div data-bubble className={cn("min-w-0 max-w-[min(34rem,78%)] rounded-control", props.highlighted && MARKED)}>
+          <div data-bubble className={cn("min-w-0 max-w-[min(34rem,var(--chat-bubble,78%))] rounded-control", props.highlighted && MARKED)}>
             {sender}
             {bareEmoji ? <>
               <MessageText body={message.body} mentions={props.mentions} />
@@ -692,7 +692,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
             data-bubble
             dir={wordsOnly ? direction : undefined}
             className={cn(
-              "raven-bubble min-w-0 max-w-[min(34rem,78%)] rounded-panel px-3 pb-2 pt-[7px]",
+              "raven-bubble min-w-0 max-w-[min(34rem,var(--chat-bubble,78%))] rounded-panel px-3 pb-2 pt-[7px]",
               mine ? "raven-bubble-mine bg-bubble-mine" : "bg-bubble-theirs",
               // The last of a run points at whoever wrote it.
               props.last !== false && (mine ? "rounded-br-[5px]" : "rounded-bl-[5px]"),

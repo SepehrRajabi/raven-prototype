@@ -119,7 +119,7 @@ function RoomFaces({
       {seats.map((seat, index) => (
         <span
           key={seat.kind === "person" ? seat.id : "more"}
-          className={cn(index > 0 && "-ml-1", "flex rounded-full")}
+          className={cn(index > 0 && (seat.kind === "person" ? "-ml-1" : "ml-0.5"), "flex rounded-full")}
           style={{ zIndex: FACES - index, ...(seat.speaking ? speakingGlowStyle(seat.intensity, "avatar") : undefined) }}
         >
           {seat.kind === "person" ? (

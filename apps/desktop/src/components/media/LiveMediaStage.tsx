@@ -307,10 +307,10 @@ export function LiveMediaStage({
       aria-label={`${title}, live ${roomLabel.toLowerCase()}`}
       className={cn("raven-media-stage relative flex min-h-0 min-w-0 flex-1 flex-col bg-card text-foreground", className)}
     >
-      <header className="flex h-12 shrink-0 items-center gap-3 pl-5 pr-3">
+      <header className="raven-stage-header flex h-12 shrink-0 items-center gap-3 pl-5 pr-3">
         <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
           <h1 className="truncate text-title-sm font-semibold"><bdi>{title}</bdi></h1>
-          {subtitle ? <span className="hidden truncate text-small text-muted-foreground sm:inline">{subtitle}</span> : null}
+          {subtitle ? <span className="raven-stage-aside min-w-0 shrink-[99] truncate text-small text-muted-foreground">{subtitle}</span> : null}
           {status ? (
             <span className={cn("shrink-0 text-caption", reconnecting && phase !== "leaving" ? "text-warning" : "text-muted-foreground")} role="status">{status}</span>
           ) : callTime ? <span className="shrink-0 text-caption text-muted-foreground">{callTime}</span> : null}

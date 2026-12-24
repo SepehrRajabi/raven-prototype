@@ -67,6 +67,8 @@ interface ChatViewProps {
   entry: NestEntryController;
   onNavigate: (view: RavenView) => void;
   onBack: () => void;
+  /** Read beside a call, in a narrow panel. */
+  beside?: boolean;
 }
 
 /** One conversation: a direct message, a group, or a text nest. */
@@ -192,6 +194,7 @@ function OpenConversation({
   entry,
   onNavigate,
   onBack,
+  beside,
   onLeave,
 }: KeptChatProps & {
   conversation: ConversationState;
@@ -662,13 +665,14 @@ function OpenConversation({
               onCancel={() => setSelection(null)}
             />
           ) : summary.kind === "raven" ? (
-            <p className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-5 text-center text-small text-muted-foreground">
+            <p className="mx-auto w-full max-w-3xl shrink-0 px-[var(--chat-gutter,24px)] pb-5 text-center text-small text-muted-foreground">
               {"Raven can't read replies. Messages here come from Raven and your server's admin."}
             </p>
           ) : summary.canSend ? (
             <Composer
               conversationId={id}
               active={active}
+              brief={beside}
               name={summary.kind === "saved" ? "yourself" : name}
               replyingTo={replyingTo}
               editing={editing}
@@ -695,9 +699,9 @@ function OpenConversation({
               nestHeading={data.labels.nestPlural}
             />
           ) : summary.kind === "nest" ? (
-            <RoomAccessNote access={{ ...access, level: "view" }} kind="text" now={now} className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-5 text-center" />
+            <RoomAccessNote access={{ ...access, level: "view" }} kind="text" now={now} className="mx-auto w-full max-w-3xl shrink-0 px-[var(--chat-gutter,24px)] pb-5 text-center" />
           ) : (
-            <p className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-5 text-center text-small text-muted-foreground">
+            <p className="mx-auto w-full max-w-3xl shrink-0 px-[var(--chat-gutter,24px)] pb-5 text-center text-small text-muted-foreground">
               {summary.peerDeleted
                 ? "This account was deleted. You can still read your conversation."
                 : `You and ${name} are not friends at the moment. What was said stays here, but new messages can’t be sent.`}

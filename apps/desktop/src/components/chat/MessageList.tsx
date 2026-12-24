@@ -49,7 +49,7 @@ interface ListContext {
 
 function ListHeader({ context }: { context?: ListContext }) {
   return (
-    <div data-sheet-head className="mx-auto w-full max-w-3xl px-6 pt-4">
+    <div data-sheet-head className="mx-auto w-full max-w-3xl px-[var(--chat-gutter,24px)] pt-4">
       {context?.atStart ? (
         context.intro ? <div className="pb-2 pt-6 text-center text-small text-muted-foreground">{context.intro}</div> : null
       ) : (
@@ -71,7 +71,7 @@ function ListHeader({ context }: { context?: ListContext }) {
 function ListFooter({ context }: { context?: ListContext }) {
   return (
     <div data-sheet-foot>
-      <div data-sheet-line className="mx-auto flex h-7 w-full max-w-3xl items-start gap-3 px-6 pt-1.5">
+      <div data-sheet-line className="mx-auto flex h-7 w-full max-w-3xl items-start gap-3 px-[var(--chat-gutter,24px)] pt-1.5">
         <p className="min-w-0 flex-1 truncate text-caption text-muted-foreground" aria-live="polite">
           {context?.typing ? <bdi className="animate-fade-in">{context.typing}</bdi> : null}
         </p>
@@ -473,7 +473,7 @@ export const MessageList = memo(forwardRef<MessageListHandle, MessageListProps>(
           const handlers = rowHandlers(message.id, mine);
           const editable = mine && summary.canSend && !message.origin && !message.poll && !isLibraryMessage(message) && (inSaved || Date.now() - Date.parse(message.createdAt) < EDIT_WINDOW_MS);
           return (
-            <div data-row={row.key} className="mx-auto w-full max-w-3xl px-6">
+            <div data-row={row.key} className="mx-auto w-full max-w-3xl px-[var(--chat-gutter,24px)]">
               <MessageRow
                 message={message}
                 pending={waiting}

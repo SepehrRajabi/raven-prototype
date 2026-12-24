@@ -167,7 +167,7 @@ export function NestView({
             {callChat.first ? (
               <Button variant={besideKnown ? "default" : "secondary"} size="sm" aria-pressed={besideKnown} onClick={() => setBeside(besideKnown ? null : { id: callChat.first! })}>
                 <MessageSquare className="h-4 w-4" />
-                Chat
+                <span className="raven-stage-label">Chat</span>
               </Button>
             ) : null}
             <RoomMenu nest={nest} data={data} here showing />
