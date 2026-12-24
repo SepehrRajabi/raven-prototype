@@ -90,8 +90,8 @@ in words (`peopleTabWords`, `spacesTabWords`).
 
 **People** (`SidebarPeople`, `peopleSections` in `friendsAndGroups.ts`): by person; no list
 of rooms.
-- "Reaching you" (`PendingList compact`), only when there are entries. Then Saved messages
-  and Raven's messages.
+- "Reaching you" (`PendingList compact`), only when there are entries. Saved messages
+  and Raven's messages come after Groups: they are not somebody waiting.
 - **New**: anyone with unread messages, with the last message. A chat opened from here
   stays until you leave it (`nextHeld`), so it does not move from under the pointer.
 - **In a room**: the room's name in `live`, Join on hover and keyboard focus.

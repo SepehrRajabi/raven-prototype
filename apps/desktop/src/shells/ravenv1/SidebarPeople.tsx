@@ -147,9 +147,6 @@ export function SidebarPeople({
           <PendingList data={data} onNavigate={onNavigate} surface="canvas" compact />
         </section>
       ) : null}
-      {chat && data.user ? <SavedRow chat={chat} data={data} view={view} onNavigate={onNavigate} /> : null}
-      {raven && !ravenIsNew ? <RavenRow conversation={raven} active={raven.id === activeConversationId} onOpen={() => onNavigate({ kind: "chat", id: raven.id })} /> : null}
-
       {sections.fresh.length ? (
         <section aria-label="New">
           <SidebarLabel>New</SidebarLabel>
@@ -173,6 +170,13 @@ export function SidebarPeople({
           <SidebarLabel>Groups</SidebarLabel>
           {sections.groups.map((row) => groupRow(row.conversation))}
         </section>
+      ) : null}
+      {/* Yours and Raven's, not somebody waiting, so they come after the people who are here. */}
+      {(chat && data.user) || (raven && !ravenIsNew) ? (
+        <div className="mt-3">
+          {chat && data.user ? <SavedRow chat={chat} data={data} view={view} onNavigate={onNavigate} /> : null}
+          {raven && !ravenIsNew ? <RavenRow conversation={raven} active={raven.id === activeConversationId} onOpen={() => onNavigate({ kind: "chat", id: raven.id })} /> : null}
+        </div>
       ) : null}
       {sections.away.length ? (
         <section aria-label="Away">
