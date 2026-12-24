@@ -59,6 +59,7 @@ import {
   localVideoStatus,
   type LocalVideoStatus,
   microphonesToMuteBeforeJoin,
+  independentAudioSources,
   sourcesToMuteOnDeafen,
   sourcesToRestoreAfterDeafen,
 } from "./mediaState";
@@ -188,6 +189,11 @@ export interface RavenMediaAdapterState {
   /** While deafened, your own shared system and app audio keeps playing for others. */
   deafenKeepsMySatellites: boolean;
   deafenSupported: boolean;
+  /** Undeafening will also turn your microphone back on, because deafening turned it off. */
+  deafenRestoresMic: boolean;
+  /** Sound you send besides your mic and screen share. It stops when you leave the call. */
+  sharedAudio: { id: string; name: string; muted: boolean }[];
+  stopSharedAudio: (sourceId: string) => Promise<void>;
   outputMuteSupported: boolean;
   /** The user has picked something to share. Outside a call nothing is captured or sent. */
   screenSharing: boolean;
@@ -364,6 +370,11 @@ export function useRavenMediaAdapter(
   deafenRef.current = { deafened, mode: deafenMode, hearsSatellites: deafenHearsSatellites };
   /** The local sources your own deafen muted, unmuted again on undeafen. Mutes live in the engine, so this outlives a reconnect. */
   const deafenMutedSourcesRef = useRef<string[]>([]);
+  const [deafenMutedSources, setDeafenMutedSourcesState] = useState<string[]>([]);
+  const setDeafenMutedSources = useCallback((sourceIds: string[]) => {
+    deafenMutedSourcesRef.current = sourceIds;
+    setDeafenMutedSourcesState(sourceIds);
+  }, []);
   const reconnectLoopRef = useRef<Promise<void> | null>(null);
   const mediaLossRef = useRef(false);
   const audioLostRef = useRef(false);
@@ -598,6 +609,14 @@ export function useRavenMediaAdapter(
   const windowSharing = screenSource?.kind === "window";
   const screenSharePause = localSharePause(screenSource);
   const sharedAppName = windowSharing ? screenSource?.displayName || null : null;
+  const sharedAudio = useMemo(() => {
+    const linked = new Set((videoState?.localSources ?? []).flatMap((source) => source.linkedAudioSourceId ? [source.linkedAudioSourceId] : []));
+    return independentAudioSources(audioState?.localSources ?? [], linked).map((source) => ({
+      id: source.id,
+      name: source.sourceType === "systemAudio" ? "your computer" : source.displayName,
+      muted: source.channelStrip.mute.muted,
+    }));
+  }, [audioState?.localSources, videoState?.localSources]);
   const appAudioCapturing = (audioState?.localSources ?? []).some(
     (source) => source.sourceType === "appAudio" && source.enabled && source.runtime.status !== "error",
   );
@@ -777,6 +796,23 @@ export function useRavenMediaAdapter(
   const registerSessionRef = useRef(registerSession);
   registerSessionRef.current = registerSession;
 
+  /** Stop sending app and computer sound: one source, or all of them. It stays in the Mixer. */
+  const unpublishSharedAudio = useCallback(async (sourceId?: string) => {
+    let state = await audioCommands.getState();
+    for (const source of independentAudioSources(state.localSources, new Set())) {
+      if (sourceId === undefined || source.id === sourceId) state = await audioCommands.unpublishAudioSource(source.id);
+    }
+    setAudioState(state);
+  }, []);
+
+  const stopSharedAudio = useCallback(async (sourceId: string) => {
+    try {
+      await unpublishSharedAudio(sourceId);
+    } catch (err) {
+      setNonFatalError(messageFromError(err, "That sound could not be stopped"), "publish_failure", "Stop it in the Mixer.");
+    }
+  }, [setNonFatalError, unpublishSharedAudio]);
+
   const leaveMediaSession = useCallback(() => {
     if (leavingRef.current) return leavingRef.current;
     const nestId = activeNestRef.current;
@@ -789,7 +825,12 @@ export function useRavenMediaAdapter(
       setActiveNestId(null);
       resetSharedCallState();
       try {
+        // Muted by deafening in this call: undeafening later must not switch it back on.
+        setDeafenMutedSources([]);
         await cleanupMediaOnly();
+        // What you chose to share with these people does not follow you to the next ones.
+        // If this fails, the next room's threshold still lists it before you join.
+        await unpublishSharedAudio().catch(() => undefined);
         // Media is already down. If the goodbye does not reach the API (offline, signed
         // out), the server times this client out of the Nest on its own.
         await api.disconnectFromNest(nestId).catch(() => undefined);
@@ -807,7 +848,7 @@ export function useRavenMediaAdapter(
     };
     void operation.then(clearLeave, clearLeave);
     return operation;
-  }, [cleanupMediaOnly, nestLabel, onStateChanged, refreshNativeState, resetSharedCallState, setNonFatalError]);
+  }, [cleanupMediaOnly, nestLabel, onStateChanged, refreshNativeState, resetSharedCallState, setDeafenMutedSources, setNonFatalError, unpublishSharedAudio]);
 
   /** The server will not let this person back in: end the call here and say so, once. */
   const leaveRefused = useCallback((nestId: string, refusal: unknown) => {
@@ -997,6 +1038,8 @@ export function useRavenMediaAdapter(
       const work = (async () => {
         setPhase("joining");
         setError("");
+        // A new call: what the threshold promised decides the mic, not an older deafen.
+        if (activeNestRef.current !== nestId) setDeafenMutedSources([]);
         try {
           if (activeNestRef.current && activeNestRef.current !== nestId) {
             await guard(leaveMediaSession());
@@ -1069,7 +1112,7 @@ export function useRavenMediaAdapter(
       work.catch(() => undefined);
       return Promise.race([work, aborted]);
     },
-    [applyVideoJoinDefaults, callHost, cleanupMediaOnly, connectMedia, leaveMediaSession, muteLocalMicrophones, nestLabel, onStateChanged, refreshMediaDevices, refreshNativeState, resetSharedCallState, setNonFatalError],
+    [applyVideoJoinDefaults, callHost, cleanupMediaOnly, connectMedia, leaveMediaSession, muteLocalMicrophones, nestLabel, onStateChanged, refreshMediaDevices, refreshNativeState, resetSharedCallState, setDeafenMutedSources, setNonFatalError],
   );
 
   const cancelMediaJoin = useCallback(() => {
@@ -1446,21 +1489,29 @@ export function useRavenMediaAdapter(
     let state = await audioCommands.getState();
     const muted = sourcesToMuteOnDeafen(state.localSources, deafenKeepsMySatellites);
     for (const sourceId of muted) state = await audioCommands.setLocalChannelMute(sourceId, true);
-    deafenMutedSourcesRef.current = muted;
+    setDeafenMutedSources(muted);
     setAudioState(state);
-  }, [deafenKeepsMySatellites]);
+  }, [deafenKeepsMySatellites, setDeafenMutedSources]);
 
   /** Undeafening puts back what the deafen muted, and nothing you muted yourself. */
   const restoreAfterDeafen = useCallback(async () => {
     const mutedByDeafen = deafenMutedSourcesRef.current;
-    deafenMutedSourcesRef.current = [];
+    setDeafenMutedSources([]);
     if (!mutedByDeafen.length) return;
     let state = await audioCommands.getState();
     for (const sourceId of sourcesToRestoreAfterDeafen(state.localSources, mutedByDeafen, state.session.publishRevoked)) {
       state = await audioCommands.setLocalChannelMute(sourceId, false);
     }
     setAudioState(state);
-  }, []);
+  }, [setDeafenMutedSources]);
+
+  // A mute you undid, or one a moderator has taken over, is no longer deafen's to undo.
+  useEffect(() => {
+    const tracked = deafenMutedSourcesRef.current;
+    if (!tracked.length || !audioState) return;
+    const still = sourcesToRestoreAfterDeafen(audioState.localSources, tracked, audioState.session.publishRevoked);
+    if (still.length !== tracked.length) setDeafenMutedSources(still);
+  }, [audioState, setDeafenMutedSources]);
 
   const toggleDeafen = useCallback(async () => {
     if (serverDeafened) return;
@@ -1861,6 +1912,9 @@ export function useRavenMediaAdapter(
     deafenHearsSatellites,
     deafenKeepsMySatellites,
     deafenSupported: true,
+    deafenRestoresMic: deafened && micSources.some((source) => deafenMutedSources.includes(source.id)),
+    sharedAudio,
+    stopSharedAudio,
     outputMuteSupported: false,
     screenSharing,
     screenShareStatus,

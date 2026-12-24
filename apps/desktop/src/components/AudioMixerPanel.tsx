@@ -49,8 +49,10 @@ import {
   audioCommands,
   subscribeAudioMeterChanged,
   subscribeAudioStateChanged,
+  type AudioConnectionStatus,
 } from "@/lib/audio";
 import { setAutoLevel } from "@/lib/autoLevelPreference";
+import { publishState } from "@/lib/mixerPublish";
 import {
   commitOutputVolume,
   OUTPUT_VOLUME_MAX_DB,
@@ -593,13 +595,17 @@ export function AudioMixerPanel({ deafen }: { deafen?: { deafened: boolean; onTo
         </Dialog>
         <MixerSection
           title="What you send"
-          description="Each source has its own level and processing, and is sent separately."
+          description={mixerState.session.connectionStatus === "disconnected"
+            ? "You’re not in a call, so nothing is being sent. Each source has its own level and processing."
+            : "Each source has its own level and processing, and is sent separately."}
           emptyText="No microphone is set up. Add a source to send sound."
         >
           {mixerState.localSources.map((source) => (
             <ChannelStrip
               key={source.id}
               strip={localSourceToStrip(source, appAudioSources, outputDevices, inputDevices)}
+              connection={mixerState.session.connectionStatus}
+              publishRevoked={mixerState.session.publishRevoked}
               presets={presets}
               inputDevices={inputDevices}
               outputDevices={outputDevices}
@@ -1315,8 +1321,13 @@ function ChannelStrip({
   onProcessorParameterChange,
   onProcessorParameterCommit,
   draftProcessorParams = {},
+  connection = "disconnected",
+  publishRevoked = false,
 }: {
   supportsMonitoring?: boolean;
+  /** For your own sources: what the call connection is doing with them. */
+  connection?: AudioConnectionStatus;
+  publishRevoked?: boolean;
   strip: ChannelStripView;
   presets: AudioPresetDefinition[];
   inputDevices: AudioInputDevice[];
@@ -1360,6 +1371,9 @@ function ChannelStrip({
   ) => void;
   draftProcessorParams?: Record<string, AudioParameterValue>;
 }) {
+  const publish = strip.mode === "local"
+    ? publishState({ chosen: Boolean(strip.publishedTrack), connection, muted: strip.muted, revoked: publishRevoked && strip.sourceType === "microphone", inputFailed: strip.runtime?.status === "error" })
+    : null;
   const [editingName, setEditingName] = useState(strip.title);
   const [toolsOpen, setToolsOpen] = useState(false);
   const gainDb = draftGainDb ?? strip.gainDb;
@@ -1495,7 +1509,7 @@ function ChannelStrip({
         )}
         {/* Status dots — publish + health, right of the name */}
         <div className="flex shrink-0 items-center gap-1 pl-0.5">
-          {strip.mode === "local" ? <PublishDot live={Boolean(strip.publishedTrack)} /> : null}
+          {publish ? <PublishDot live={publish.live} detail={publish.detail} /> : null}
           <LiveHealthDot strip={strip} />
         </div>
       </div>
@@ -1645,14 +1659,15 @@ function ChannelStrip({
           variant="ghost"
           className={cn(
             "mt-2 h-8 w-full gap-1.5",
-            strip.publishedTrack ? "text-primary hover:text-primary" : "text-muted-foreground hover:text-foreground",
+            publish?.live ? "text-primary hover:text-primary" : "text-muted-foreground hover:text-foreground",
           )}
+          title={publish?.detail}
           disabled={busy}
           onClick={() => (strip.publishedTrack ? onUnpublish?.(strip.id) : onPublish?.(strip.id))}
-          aria-label={strip.publishedTrack ? "Stop publishing to call" : "Publish to call"}
+          aria-label={strip.publishedTrack ? `${publish?.label}. Stop publishing to call` : "Publish to call"}
         >
-          <span className={cn("h-1.5 w-1.5 rounded-full", strip.publishedTrack ? "bg-primary" : "bg-muted-foreground/50")} />
-          {strip.publishedTrack ? "Live" : "Publish"}
+          <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", publish?.live ? "bg-primary" : "bg-muted-foreground/50")} />
+          <span className="truncate">{publish?.label}</span>
         </Button>
       ) : (
         <AutoLevelLine
@@ -3258,12 +3273,12 @@ function meterClipping(health: ChannelHealthState) {
   return health.recentClipping || health.clipping || health.nearClipping;
 }
 
-function PublishDot({ live }: { live: boolean }) {
+function PublishDot({ live, detail }: { live: boolean; detail: string }) {
   return (
     <span
-      className={cn("h-2 w-2 shrink-0 rounded-full", live ? "animate-pulse bg-primary" : "bg-muted-foreground/40")}
-      title={live ? "Live — publishing to call" : "Off-air"}
-      aria-label={live ? "Live" : "Off-air"}
+      className={cn("h-2 w-2 shrink-0 rounded-full", live ? "bg-primary" : "bg-muted-foreground/40")}
+      title={detail}
+      aria-label={detail}
     />
   );
 }

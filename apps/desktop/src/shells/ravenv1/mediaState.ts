@@ -56,6 +56,17 @@ export function sourcesToRestoreAfterDeafen(sources: AudioSourceState[], mutedBy
     .map((source) => source.id);
 }
 
+/**
+ * Sound you send besides your microphone that you chose yourself: an app, or the whole
+ * computer. A screen share's own sound is left out, since it goes and comes with the share.
+ */
+export function independentAudioSources(sources: AudioSourceState[], linkedToShares: ReadonlySet<string>) {
+  return sources.filter((source) => source.sourceType !== "microphone"
+    && source.sourceType !== "screenAudio"
+    && source.publishedTrack != null
+    && !linkedToShares.has(source.id));
+}
+
 export function isConfirmedVideoSourceActive(source: VideoSourceState | null) {
   return source != null
     && source.enabled

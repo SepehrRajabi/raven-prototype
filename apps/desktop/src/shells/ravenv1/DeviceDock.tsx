@@ -102,6 +102,7 @@ import {
   type SendQuality,
   type SendQualityReading,
 } from "./sendQuality";
+import type { NestEntryController } from "./useNestEntry";
 
 const SIGNED_OUT_CALL_SNAPSHOT = {
   signedIn: false,
@@ -132,6 +133,7 @@ const TRAY_PRESENCES = SELECTABLE_PRESENCES.map((id) => ({ id, label: PRESENCE[i
 export function DeviceDock({
   data,
   media,
+  entry,
   chat,
   view,
   onNavigate,
@@ -139,6 +141,7 @@ export function DeviceDock({
 }: {
   data: RavenShellData;
   media: RavenMediaAdapterState;
+  entry: NestEntryController;
   chat: ChatStore | null;
   view: RavenView;
   onNavigate: (view: RavenView) => void;
@@ -186,6 +189,10 @@ export function DeviceDock({
   const networkActivity = useNetworkActivity(media.activeNestId != null, media.networkActivity);
   const sendQuality = useSendQuality(media.phase === "connected" && media.activeNestId != null);
   const connected = media.phase === "connected" && media.activeNestId != null;
+  // A join that has not landed yet. It can be called off from here on any page.
+  const pendingNestId = entry.enteringNestId !== media.activeNestId ? entry.enteringNestId : null;
+  const pendingName = pendingNestId ? data.getNest(pendingNestId)?.name ?? data.labels.nestSingular : "";
+  const secondsLeft = pendingNestId && entry.pending?.nestId === pendingNestId ? entry.pending.secondsLeft : null;
 
   // A soft note when someone else raises their hand. Lowering is silent, and hands already
   // up when you arrive are not news.
@@ -832,8 +839,24 @@ export function DeviceDock({
         <div className="flex min-w-0 items-center justify-end gap-2 justify-self-end">
           {media.lastError ? <MediaErrorChip media={media} /> : null}
           {sendQuality.quality === "choppy" ? <SendQualityChip quality={sendQuality.quality} reading={sendQuality.reading} /> : null}
+          {pendingNestId ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigate({ kind: "nest", id: pendingNestId })}
+                className="flex h-9 min-w-0 items-center rounded-control px-2 text-left text-small transition-colors hover:bg-secondary"
+              >
+                <span className="truncate">
+                  {secondsLeft === null ? "Joining " : `Joining in ${secondsLeft}… `}
+                  <bdi className="font-medium">{pendingName}</bdi>
+                </span>
+              </button>
+              <Button variant="secondary" size="sm" onClick={entry.cancel}>Cancel</Button>
+            </>
+          ) : null}
           {media.activeNestId ? (
             <>
+              {pendingNestId ? null : (
               <Tooltip label={`Return to ${activeNest?.name ?? data.labels.nestSingular}`}>
                 <button
                   type="button"
@@ -851,6 +874,7 @@ export function DeviceDock({
                   </span>
                 </button>
               </Tooltip>
+              )}
               <Button
                 variant="destructive"
                 size="sm"
@@ -1161,7 +1185,7 @@ function DockDeviceControls({
     ),
     hear: (
       <DockControl
-        label={media.localServerDeafened ? "Deafened by a moderator" : media.localDeafened ? "Hear people again" : "Stop hearing people"}
+        label={media.localServerDeafened ? "Deafened by a moderator" : media.deafenRestoresMic ? "Hear people and turn mic back on" : media.localDeafened ? "Hear people again" : "Stop hearing people"}
         description={media.localServerDeafened ? "You can’t hear anyone until they lift it." : media.localDeafened ? "Incoming sound is off. You cannot hear anyone." : undefined}
         shortcut={hotkeyLabel(hotkeys?.deafen)}
         tone={media.localDeafened || media.localServerDeafened ? "cut" : "neutral"}

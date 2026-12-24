@@ -14,6 +14,8 @@ export interface JoinSummaryInput {
   pushToTalkKey?: string | null;
   cameraOn: boolean;
   sharing: boolean;
+  /** Apps (or "your computer") whose sound goes out on arrival, besides your mic. */
+  sounds?: readonly string[];
   /** The tree the nest belongs to; a temporary nest has none. */
   treeName?: string;
   /** Sound, camera and screen are all held off here. */
@@ -24,7 +26,7 @@ export interface JoinSummaryInput {
   nestLabel?: string;
 }
 
-export function joinSummary({ micOn, pushToTalkKey, cameraOn, sharing, treeName, listenOnly, limited, nestLabel }: JoinSummaryInput): { reveal: string; audience: string } {
+export function joinSummary({ micOn, pushToTalkKey, cameraOn, sharing, sounds = [], treeName, listenOnly, limited, nestLabel }: JoinSummaryInput): { reveal: string; audience: string } {
   const hear = micOn ? (pushToTalkKey ? `hear you while you hold ${pushToTalkKey}` : "hear you") : null;
   const see = cameraOn && sharing ? "see you and your screen" : cameraOn ? "see you" : sharing ? "see your screen" : null;
   let reveal: string;
@@ -33,6 +35,10 @@ export function joinSummary({ micOn, pushToTalkKey, cameraOn, sharing, treeName,
   else if (hear) reveal = `People will ${hear}.`;
   else if (see) reveal = `You’ll join muted. People will ${see}.`;
   else reveal = "You’ll join muted with your camera off.";
+  if (!listenOnly && sounds.length) {
+    const named = sounds.length === 1 ? sounds[0] : `${sounds.slice(0, -1).join(", ")} and ${sounds[sounds.length - 1]}`;
+    reveal += ` They’ll also hear sound from ${named}.`;
+  }
   const audience = treeName && limited ? `Members of ${treeName} who can open this ${nestLabel ?? "room"} will see you arrive.` : treeName ? `Members of ${treeName} will see you arrive.` : "People invited or let in will see you arrive.";
   return { reveal, audience };
 }

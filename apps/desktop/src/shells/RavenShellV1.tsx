@@ -468,7 +468,7 @@ export function RavenShellV1() {
       </ErrorBoundary>
 
       <ErrorBoundary name="dock" fallback={(retry) => <RegionFallback compact onRetry={retry} onLeave={leaveFromFallback} />}>
-        <DeviceDock data={data} media={media} chat={chat} view={view} onNavigate={navigation.navigate} onToggleMixer={toggleMixer} />
+        <DeviceDock data={data} media={media} entry={entry} chat={chat} view={view} onNavigate={navigation.navigate} onToggleMixer={toggleMixer} />
       </ErrorBoundary>
       <RoomKnockToasts data={data} media={media} />
       <WebmProblemNotice />

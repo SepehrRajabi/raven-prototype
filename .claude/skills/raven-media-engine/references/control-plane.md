@@ -89,6 +89,9 @@ return the fresh snapshot; the UI sets state from the return value and from even
 
 ### Leave (`leaveMediaSession`)
 
+A real leave also forgets what deafen muted, and unpublishes app and system audio that
+is not linked to a screen share (`independentAudioSources`). Reconnects keep both.
+
 `cleanupMediaOnly` (both `disconnect_room` commands in parallel, then
 `audio_set_call_active(false)`, which releases local capture) then
 `api.disconnectFromNest`, tolerating an API failure — the server times the client out

@@ -30,6 +30,13 @@ describe("joinSummary", () => {
     expect(joinSummary({ micOn: true, pushToTalkKey: "F8", cameraOn: false, sharing: false }).reveal).toBe("People will hear you while you hold F8.");
   });
 
+  test("app sound is named, whatever the mic does", () => {
+    expect(joinSummary({ micOn: false, cameraOn: false, sharing: false, sounds: ["Spotify"] }).reveal)
+      .toBe("You’ll join muted with your camera off. They’ll also hear sound from Spotify.");
+    expect(joinSummary({ micOn: true, cameraOn: false, sharing: false, sounds: ["Spotify", "your computer"] }).reveal)
+      .toBe("People will hear you. They’ll also hear sound from Spotify and your computer.");
+  });
+
   test("seen but muted, and a screen counts as being seen", () => {
     expect(joinSummary({ micOn: false, cameraOn: true, sharing: false }).reveal).toBe("You’ll join muted. People will see you.");
     expect(joinSummary({ micOn: false, cameraOn: false, sharing: true }).reveal).toBe("You’ll join muted. People will see your screen.");

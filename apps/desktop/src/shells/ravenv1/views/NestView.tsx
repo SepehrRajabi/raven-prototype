@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, ChevronLeft, Ear, Loader2, Mic, MicOff, MonitorUp, Video, VideoOff } from "lucide-react";
+import { AlertCircle, ChevronLeft, Ear, Loader2, Mic, MicOff, MonitorUp, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
 import { pushToTalkKeyLabel } from "@/lib/pushToTalk";
 import { usePushToTalk } from "../usePushToTalk";
 import { groupAudioSatellites, type SatelliteActions } from "@/components/media/audioSatellites";
@@ -273,12 +273,16 @@ function NestThreshold({
   // "Join muted" holds the mic outside a call (`joinMutedHoldsMic`), so the chip shows the setting rather than a choice.
   const micOn = media.audioSupported && !joinsMuted && media.localMicOn;
   const cameraOn = media.cameraSupported && !joinsCameraOff && media.localCameraEnabled;
-  const sharing = media.screenSharing && !data.preferences.joinWithoutScreenSharing;
+  // Leaving a call ends its screen share and any app sound chosen for it, so a move carries neither.
+  const moving = Boolean(media.activeNestId && media.activeNestId !== nest.id);
+  const sharing = !moving && media.screenSharing && !data.preferences.joinWithoutScreenSharing;
+  const sounds = moving || listenOnly ? [] : media.sharedAudio;
   const summary = joinSummary({
     micOn,
     pushToTalkKey: pushToTalk?.supported && pushToTalk.enabled ? pushToTalkKeyLabel(pushToTalk.key) : null,
     cameraOn,
     sharing,
+    sounds: sounds.filter((source) => !source.muted).map((source) => source.name),
     treeName: tree?.name,
     listenOnly,
     limited: access?.limited,
@@ -425,6 +429,16 @@ function NestThreshold({
               {sharing ? (
                 <JoinChip on icon={<MonitorUp />} label="Screen" name="Screen share. Press to stop sharing" onToggle={() => void media.stopScreenShare().catch(() => undefined)} />
               ) : null}
+              {sounds.map((source) => (
+                <JoinChip
+                  key={source.id}
+                  on
+                  icon={source.muted ? <VolumeX /> : <Volume2 />}
+                  label={source.name === "your computer" ? "Computer sound" : source.name}
+                  name={`Sound from ${source.name}. Press to stop sharing`}
+                  onToggle={() => void media.stopSharedAudio(source.id)}
+                />
+              ))}
             </div>
           )}
           <p className="mt-3 text-small text-muted-foreground">
@@ -440,6 +454,7 @@ function NestThreshold({
           {otherNest && !waiting ? (
             <p role="status" className="mt-6 text-small text-muted-foreground">
               You’re in <bdi>{otherNest.name}</bdi>. Joining here leaves it.
+              {media.sharedAudio.length ? ` It also stops sharing sound from ${media.sharedAudio.map((source) => source.name).join(", ")}.` : null}
             </p>
           ) : null}
 
