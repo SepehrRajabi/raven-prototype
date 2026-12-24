@@ -140,3 +140,80 @@ export function filterPeople({
 export function rowUnread(row: FriendsAndGroupsRow): number {
   return row.conversation?.unreadCount ?? 0;
 }
+
+/** The room someone is in, where this client is told. `rank` is its place in the owner's order. */
+export interface PersonRoom {
+  id: string;
+  name: string;
+  rank: number;
+}
+
+type PersonRow = Extract<FriendsAndGroupsRow, { kind: "person" }>;
+/** A row under New: a person, a group, or Raven's own messages. */
+export type NewRow = FriendsAndGroupsRow | { kind: "raven"; conversation: ChatConversation };
+
+export interface PeopleSections {
+  /** Who wrote to you, newest first. */
+  fresh: NewRow[];
+  inRoom: { row: PersonRow; room: PersonRoom }[];
+  around: PersonRow[];
+  groups: Extract<FriendsAndGroupsRow, { kind: "group" }>[];
+  away: PersonRow[];
+}
+
+const lastMessageAt = (row: FriendsAndGroupsRow) => (row.conversation?.lastMessage ? row.conversation.lastActivityMs : 0);
+
+/**
+ * The People tab: New, In a room, Around, Away, and the groups with nothing new. `rows` is
+ * what `friendsAndGroups` kept. `heldId` is the conversation you opened while it was new:
+ * it stays under New until you leave it, so it does not move from under the pointer.
+ */
+export function peopleSections({
+  rows,
+  raven,
+  heldId,
+  activeId,
+  roomOf,
+}: {
+  rows: readonly FriendsAndGroupsRow[];
+  /** Raven's own messages, when there are any. */
+  raven?: ChatConversation | null;
+  heldId: string;
+  /** The conversation on screen. Its unread count alone does not move it to New. */
+  activeId: string;
+  roomOf: (person: ShellPerson) => PersonRoom | null;
+}): PeopleSections {
+  const isNew = (conversation?: ChatConversation) =>
+    Boolean(conversation) && (conversation!.id === heldId || (conversation!.unreadCount > 0 && conversation!.id !== activeId));
+  const sections: PeopleSections = { fresh: [], inRoom: [], around: [], groups: [], away: [] };
+  if (raven && isNew(raven)) sections.fresh.push({ kind: "raven", conversation: raven });
+  for (const row of rows) {
+    if (isNew(row.conversation)) sections.fresh.push(row);
+    else if (row.kind === "group") sections.groups.push(row);
+    // Someone who is no longer a friend is listed only for what they wrote.
+    else if (row.former) continue;
+    else {
+      const room = roomOf(row.person);
+      if (room) sections.inRoom.push({ row, room });
+      else if (reachRank(row.person) < OFFLINE_RANK) sections.around.push(row);
+      else sections.away.push(row);
+    }
+  }
+  const byRecency = (a: FriendsAndGroupsRow, b: FriendsAndGroupsRow) =>
+    lastMessageAt(b) - lastMessageAt(a) || (a.kind === "person" && b.kind === "person" ? a.person.name.localeCompare(b.person.name) : 0);
+  sections.fresh.sort((a, b) => b.conversation!.lastActivityMs - a.conversation!.lastActivityMs);
+  sections.inRoom.sort((a, b) => a.room.rank - b.room.rank || a.row.person.name.localeCompare(b.row.person.name));
+  sections.around.sort(byRecency);
+  sections.away.sort(byRecency);
+  return sections;
+}
+
+/**
+ * Which conversation is held under New. It is decided only when you move to another
+ * conversation: one that was unread as you opened it stays until you leave, and a message
+ * arriving in the one you are reading does not move its row.
+ */
+export function nextHeld(previous: { activeId: string; heldId: string }, activeId: string, unread: (id: string) => boolean): { activeId: string; heldId: string } {
+  if (activeId === previous.activeId) return previous;
+  return { activeId, heldId: activeId && unread(activeId) ? activeId : "" };
+}
