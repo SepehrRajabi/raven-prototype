@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, ChevronLeft, Ear, Loader2, Mic, MicOff, MonitorUp, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
+import { AlertCircle, Ear, Loader2, Mic, MicOff, MonitorUp, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
 import { pushToTalkKeyLabel } from "@/lib/pushToTalk";
 import { usePushToTalk } from "../usePushToTalk";
 import { groupAudioSatellites, type SatelliteActions } from "@/components/media/audioSatellites";
@@ -17,7 +17,7 @@ import type { StageScene } from "@/lib/scenes/types";
 import { canModerateVoice } from "@/lib/permissions";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { AvatarStack, GroupedList, LiveDot, SectionLabel } from "../atoms";
+import { GroupedList, SectionLabel } from "../atoms";
 import { reachRank } from "../people";
 import { entryLine, refusedForKnock } from "../entryWords";
 import { joinSummary, mustKnock } from "../threshold";
@@ -35,7 +35,11 @@ import type { TreeLabel } from "@/lib/chat/types";
 import { listenOnlyIn, ownVoiceAccess } from "../ownAccess";
 import { useChatSelector } from "../useChat";
 import { useNow } from "../useNow";
-import { DoorwayHeader, DoorwayPage, namesSentence, nestPeople, treeNameFor } from "./shared";
+import { nestPeople, treeNameFor } from "./shared";
+import { RoomFace } from "./RoomFace";
+import { RoomMenu } from "./RoomMenu";
+import { outsideLine, peopleInside, roomParticipants, roomSharesScreen } from "../roomSettings";
+import { roomCount } from "../sidebarRooms";
 import { ReachableRow } from "./HomeView";
 
 /**
@@ -205,7 +209,10 @@ export function NestView({
   return <NestThreshold nest={nest} data={data} media={media} entry={entry} access={access} labels={labels} now={now} onNavigate={onNavigate} onBack={onBack} />;
 }
 
-/** Before you enter: who is inside, what you will reveal, and one way in. */
+/**
+ * A room from outside: a smaller, dimmed window into it, your own empty place beside the
+ * people in it, what joining will reveal, and one way in. Nothing here reaches the room.
+ */
 function NestThreshold({
   nest,
   data,
@@ -233,6 +240,12 @@ function NestThreshold({
   const selfId = data.user?.id;
   const everyone = nestPeople(nest, data);
   const people = everyone.filter((person) => person.id !== selfId);
+  // A room that keeps names to itself sends none, only how many are inside.
+  const count = Math.max(people.length, roomCount(nest, data) - (everyone.length - people.length));
+  const session = data.getActiveSession(nest.id);
+  const participants = roomParticipants(nest, session);
+  const fullNames = new Map(everyone.map((person) => [person.id, person.name]));
+  const seen = outsideLine(nest, Boolean(data.serverProperties.properties.outsideView), nestLabel);
   const enteringHere = entry.enteringNestId === nest.id;
   const pending = entry.pending?.nestId === nest.id ? entry.pending : null;
   const countdown = pending?.phase === "counting" ? pending : null;
@@ -243,7 +256,7 @@ function NestThreshold({
   const quiet = nest.door === "quiet";
   // The server said to knock even though this client thought it could walk in.
   const [refused, setRefused] = useState(false);
-  useEffect(() => setRefused(false), [nest.id, people.length]);
+  useEffect(() => setRefused(false), [nest.id, count]);
   const joinRoom = () => {
     void entry
       .enter(nest.id, { muted: quiet })
@@ -257,7 +270,7 @@ function NestThreshold({
   const roomKnock = useRoomKnock(nest.id, selfId, joinRoom);
   const knockFirst = roomKnock.phase !== "admitted" && !enteringHere && (refused || mustKnock({
     door: nest.door,
-    peopleInside: people.length,
+    peopleInside: count,
     canManage: treeCan(nest.treeId ? data.getTreeDetails(nest.treeId) : undefined, "rooms.manage"),
     selfInside: everyone.length > people.length,
   }));
@@ -349,211 +362,242 @@ function NestThreshold({
             ? "Move here"
             : `Join ${nest.name}`;
 
+  const toSpace = () => (tree ? onNavigate({ kind: "tree", id: tree.id }) : onBack());
+  const you = (
+    <div className="flex w-24 min-w-0 flex-col items-center" data-rv="your-place">
+      <span aria-hidden className="h-16 w-16 rounded-full border-[1.5px] border-dashed border-muted-foreground/70" />
+      <span className="mt-1.5 block w-full text-center text-caption text-muted-foreground">You, if you join</span>
+      <span aria-hidden className="h-4" />
+    </div>
+  );
+
   return (
-    <DoorwayPage>
-      <DoorwayHeader
-        context={
-          tree ? (
-            <button
-              type="button"
-              onClick={() => onNavigate({ kind: "tree", id: tree.id })}
-              className="inline-flex min-w-0 items-center gap-0.5 rounded-chip transition-colors hover:text-foreground"
-            >
-              <ChevronLeft className="h-3.5 w-3.5 shrink-0" aria-hidden />
-              <bdi className="truncate">{tree.name}</bdi>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex min-h-14 shrink-0 items-center gap-3 px-6 py-2">
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-title-sm font-semibold">
+            <bdi dir="auto">{nest.name}</bdi>
+          </h1>
+          {tree ? (
+            <button type="button" onClick={toSpace} className="block max-w-full truncate rounded-chip text-left text-caption text-muted-foreground transition-colors hover:text-foreground">
+              <bdi>{tree.name}</bdi>
             </button>
           ) : (
-            <span className="truncate">
+            <p className="truncate text-caption text-muted-foreground">
               {data.labels.temporaryNest}
               {nest.expiresAt && !closed ? ` · closes ${formatRelativeTime(nest.expiresAt)}` : ""}
-            </span>
-          )
-        }
-        title={nest.name}
-        meta={boundary || labels.length || until ? (
-          <>
-            {boundary || until ? <span className="min-w-0 truncate">{[boundary, until].filter(Boolean).join(" · ")}</span> : null}
-            <RoomMeta kind="voice" labels={labels} focusable className="max-w-[45%] shrink-0" />
-          </>
-        ) : undefined}
-      />
-
-      <div className="mt-4 flex min-h-7 items-center gap-3">
-        {people.length ? (
-          <>
-            <AvatarStack people={people} max={5} size="md" />
-            <span className="flex min-w-0 items-center gap-2 text-small text-muted-foreground">
-              <LiveDot />
-              <span className="truncate">{namesSentence(people.map((person) => person.name), 3)} {people.length === 1 ? "is" : "are"} here</span>
-            </span>
-          </>
-        ) : (
-          <span className="text-small text-muted-foreground">{closed ? `This ${nestLabel} has closed.` : "Nobody is here yet. You would be the first."}</span>
-        )}
-      </div>
-
-      <HouseRulesLine rules={treeDetails?.rules ?? []} />
-
-      {closed ? (
-        <div className="mt-6">
-          <Button size="lg" variant="secondary" onClick={() => (tree ? onNavigate({ kind: "tree", id: tree.id }) : onBack())}>
-            {tree ? <>Back to <bdi className="truncate">{tree.name}</bdi></> : "Back"}
-          </Button>
+            </p>
+          )}
         </div>
-      ) : (
-        <>
-          {listenOnly ? (
-            <div className="mt-6 flex items-start gap-3 rounded-card bg-secondary/60 px-3.5 py-3 text-small">
-              <Ear className="mt-px h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-              <div className="min-w-0">
-                <p>{summary.reveal}</p>
-                {accessReason(access, now) ? <p className="mt-0.5 text-muted-foreground">{accessReason(access, now)}</p> : null}
-              </div>
+        <RoomMenu nest={nest} data={data} showing />
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
+        <div className="mx-auto flex w-full max-w-[860px] flex-col items-center text-center">
+          <h2 className="max-w-full text-display font-semibold">
+            {closed ? <>This {nestLabel} has closed</> : <>You’re outside <bdi dir="auto">{nest.name}</bdi></>}
+          </h2>
+          {closed ? null : <p className="text-body text-muted-foreground">{count ? "You can’t hear them and they can’t hear you." : "Nobody is in it."}</p>}
+          {boundary || labels.length || until ? (
+            <div className="mt-1 flex max-w-full items-baseline justify-center gap-2 text-small text-muted-foreground">
+              {boundary || until ? <span className="min-w-0 truncate">{[boundary, until].filter(Boolean).join(" · ")}</span> : null}
+              <RoomMeta kind="voice" labels={labels} focusable className="max-w-[45%] shrink-0" />
+            </div>
+          ) : null}
+
+          {closed ? (
+            <div className="mt-6">
+              <Button variant="secondary" onClick={toSpace}>
+                {tree ? <>Back to <bdi className="truncate">{tree.name}</bdi></> : "Back"}
+              </Button>
             </div>
           ) : (
-            <div className="mt-6 flex flex-wrap gap-2" role="group" aria-label="What you will share">
-              <JoinChip
-                on={micOn}
-                icon={micOn ? <Mic /> : <MicOff />}
-                label="Mic"
-                name="Microphone"
-                disabled={!media.audioSupported || joinsMuted || media.busy}
-                onToggle={() => void media.toggleMic().catch(() => undefined)}
-              />
-              <JoinChip
-                on={cameraOn}
-                icon={cameraOn ? <Video /> : <VideoOff />}
-                label="Camera"
-                name="Camera"
-                disabled={!media.cameraSupported || joinsCameraOff || media.busy}
-                onToggle={() => void media.toggleCamera().catch(() => undefined)}
-              />
-              {sharing ? (
-                <JoinChip on icon={<MonitorUp />} label="Screen" name="Screen share. Press to stop sharing" onToggle={() => void media.stopScreenShare().catch(() => undefined)} />
-              ) : null}
-              {sounds.map((source) => (
-                <JoinChip
-                  key={source.id}
-                  on
-                  icon={source.muted ? <VolumeX /> : <Volume2 />}
-                  label={source.name === "your computer" ? "Computer sound" : source.name}
-                  name={`Sound from ${source.name}. Press to stop sharing`}
-                  onToggle={() => void media.stopSharedAudio(source.id)}
-                />
-              ))}
-            </div>
-          )}
-          <p className="mt-3 text-small text-muted-foreground">
-            {listenOnly ? null : `${summary.reveal} `}{summary.audience}
-          </p>
-          {settingNote ? (
-            <p className="mt-1 text-small text-muted-foreground">
-              {settingNote} {media.audioSupported ? settingsLink : null}
-            </p>
-          ) : null}
-          {quiet && !listenOnly ? <p className="mt-1 text-small text-muted-foreground">You'll join muted. Unmute when you want to talk.</p> : null}
-
-          {otherNest && !waiting ? (
-            <p role="status" className="mt-6 text-small text-muted-foreground">
-              You’re in <bdi>{otherNest.name}</bdi>. Joining here leaves it.
-              {media.sharedAudio.length ? ` It also stops sharing sound from ${media.sharedAudio.map((source) => source.name).join(", ")}.` : null}
-            </p>
-          ) : null}
-
-          <div className={cn("flex items-center gap-2", otherNest && !waiting ? "mt-2" : "mt-6")}>
-            <Button
-              ref={joinRef}
-              size="lg"
-              className="relative min-w-0 flex-1 overflow-hidden"
-              disabled={busyElsewhere || enteringHere || (knockFirst && knockSent)}
-              aria-disabled={countdown ? true : undefined}
-              onClick={knockFirst ? roomKnock.knock : waiting ? undefined : joinRoom}
-            >
-              {countdown && countdownFrom ? (
-                <span
-                  aria-hidden
-                  className="absolute inset-0 origin-left bg-primary-foreground/10 motion-reduce:hidden"
-                  style={{ animation: `raven-fill ${countdownFrom}s linear forwards` }}
-                />
-              ) : null}
-              {enteringHere ? <Loader2 className="relative h-4 w-4 animate-spin" /> : null}
-              <span className="relative truncate" aria-live="polite">{joinLabel}</span>
-            </Button>
-            {knockFirst && knockSent ? (
-              <Button size="lg" variant="ghost" onClick={roomKnock.cancel}>Cancel</Button>
-            ) : waiting ? (
-              <Button size="lg" variant="ghost" onClick={entry.cancel}>Cancel</Button>
-            ) : (
-              <Button size="lg" variant="ghost" onClick={onBack}>Back</Button>
-            )}
-          </div>
-
-          {/* Room for one notice under the button, so it appearing does not move the page. */}
-          <div className="mt-3 min-h-10">
-            {failed ? (
-              <div role="alert" className="flex items-start gap-2.5 rounded-card bg-destructive/10 px-3.5 py-3 text-small">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-                <div className="min-w-0">
-                  {votedOut ? (
-                    <>
-                      <div className="font-medium">You were voted out of this call.</div>
-                      <p className="mt-0.5 text-muted-foreground">{votedOut}</p>
-                    </>
-                  ) : (
-                    <>
-                      <div className="font-medium">Couldn’t connect. You are not in the {nestLabel}.</div>
-                      {/* A device or connection failure says what to do; the raw engine text stays out of it. A refusal from the server is already written for people. */}
-                      <p className="mt-0.5 text-muted-foreground">{media.lastError ? media.lastError.action : media.error}</p>
-                    </>
-                  )}
+            <>
+              <div data-rv="outside-window" className="mt-5 flex min-h-64 w-full flex-col items-center justify-center gap-4 rounded-panel border border-border bg-background px-6 py-8">
+                {count && !participants.some((person) => person.userId !== selfId) ? (
+                  <p className="flex items-center gap-2 text-title-sm text-muted-foreground">
+                    {peopleInside(count)}
+                    {roomSharesScreen(nest, session) ? (
+                      <>
+                        <MonitorUp className="h-4 w-4" aria-hidden />
+                        <span className="sr-only">A screen is being shared</span>
+                      </>
+                    ) : null}
+                  </p>
+                ) : null}
+                <div className="flex w-full flex-wrap items-start justify-center gap-x-2 gap-y-4">
+                  {participants
+                    .filter((person) => person.userId !== selfId)
+                    .map((person) => (
+                      <RoomFace
+                        key={person.userId}
+                        id={person.userId}
+                        name={fullNames.get(person.userId) ?? person.displayName}
+                        size="lg"
+                        dim
+                        speaking={person.speaking}
+                        muted={person.muted}
+                        camera={person.camera}
+                        screen={person.screen}
+                      />
+                    ))}
+                  {you}
                 </div>
               </div>
-            ) : knockFirst ? (
-              knockSent ? null : (
-                <p role="status" className="text-small text-muted-foreground">
-                  {roomKnock.phase === "declined" ? "Not now. Try again later." : "Someone inside lets you in. They see your name."}
+              {seen ? (
+                <p className="mt-2 max-w-prose text-caption text-muted-foreground">
+                  {seen.now}
+                  {seen.pending ? ` ${seen.pending}` : null}
                 </p>
-              )
-            ) : requested && !enteringHere ? (
-              <p role="status" className="text-small text-muted-foreground">You asked to join. Someone inside needs to let you in.</p>
-            ) : pending ? (
-              <p role="status" className="text-small tabular-nums text-muted-foreground">{entryLine(pending)}</p>
-            ) : people.length ? (
-              <p className="text-small text-muted-foreground">People inside get a few seconds’ notice before you enter.</p>
-            ) : null}
-          </div>
+              ) : null}
 
-          {!people.length && askable ? (
-            <section className="mt-4">
-              <SectionLabel className="mb-1">Ask someone to join</SectionLabel>
-              {askable.length ? (
-                <GroupedList>
-                  {askable.map((person) => (
-                    <ReachableRow key={person.id} person={person} data={data} onNavigate={onNavigate} />
-                  ))}
-                </GroupedList>
-              ) : (
-                <p className="text-small text-muted-foreground">Nobody is reachable right now. They’ll see it come alive when you join.</p>
-              )}
-            </section>
-          ) : null}
-        </>
-      )}
-    </DoorwayPage>
+              <HouseRulesLine rules={treeDetails?.rules ?? []} />
+
+              {listenOnly ? (
+                <div className="mt-5 flex w-full max-w-[520px] items-start gap-3 rounded-card bg-secondary px-3.5 py-3 text-left text-small">
+                  <Ear className="mt-px h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                  <div className="min-w-0">
+                    <p>{summary.reveal}</p>
+                    {accessReason(access, now) ? <p className="mt-0.5 text-muted-foreground">{accessReason(access, now)}</p> : null}
+                  </div>
+                </div>
+              ) : null}
+
+              {otherNest && !waiting ? (
+                <p role="status" className="mt-5 text-small text-muted-foreground">
+                  You’re in <bdi>{otherNest.name}</bdi>. Joining here leaves it.
+                  {media.sharedAudio.length ? ` It also stops sharing sound from ${media.sharedAudio.map((source) => source.name).join(", ")}.` : null}
+                </p>
+              ) : null}
+
+              <div data-rv="lookbar" className={cn("flex flex-wrap items-center justify-center gap-2", otherNest && !waiting ? "mt-2" : "mt-5")} role="group" aria-label="What you will share, and joining">
+                {listenOnly ? null : (
+                  <>
+                    <JoinChip
+                      on={micOn}
+                      icon={micOn ? <Mic /> : <MicOff />}
+                      label={micOn ? "Microphone on" : "Microphone off"}
+                      disabled={!media.audioSupported || joinsMuted || media.busy}
+                      onToggle={() => void media.toggleMic().catch(() => undefined)}
+                    />
+                    <JoinChip
+                      on={cameraOn}
+                      icon={cameraOn ? <Video /> : <VideoOff />}
+                      label={cameraOn ? "Camera on" : "Camera off"}
+                      disabled={!media.cameraSupported || joinsCameraOff || media.busy}
+                      onToggle={() => void media.toggleCamera().catch(() => undefined)}
+                    />
+                    {sharing ? <JoinChip on icon={<MonitorUp />} label="Screen" name="Screen share. Press to stop sharing" onToggle={() => void media.stopScreenShare().catch(() => undefined)} /> : null}
+                    {sounds.map((source) => (
+                      <JoinChip
+                        key={source.id}
+                        on
+                        icon={source.muted ? <VolumeX /> : <Volume2 />}
+                        label={source.name === "your computer" ? "Computer sound" : source.name}
+                        name={`Sound from ${source.name}. Press to stop sharing`}
+                        onToggle={() => void media.stopSharedAudio(source.id)}
+                      />
+                    ))}
+                  </>
+                )}
+                <Button
+                  ref={joinRef}
+                  className={cn("relative h-11 min-w-48 max-w-64 overflow-hidden rounded-full px-6 text-body font-semibold", count && !knockFirst ? "bg-live text-live-foreground hover:bg-live hover:brightness-110" : null)}
+                  disabled={busyElsewhere || enteringHere || (knockFirst && knockSent)}
+                  aria-disabled={countdown ? true : undefined}
+                  onClick={knockFirst ? roomKnock.knock : waiting ? undefined : joinRoom}
+                >
+                  {countdown && countdownFrom ? (
+                    <span aria-hidden className="absolute inset-0 origin-left bg-current opacity-15 motion-reduce:hidden" style={{ animation: `raven-fill ${countdownFrom}s linear forwards` }} />
+                  ) : null}
+                  {enteringHere ? <Loader2 className="relative h-4 w-4 animate-spin" /> : null}
+                  <span className="relative min-w-0 truncate" aria-live="polite">{joinLabel}</span>
+                </Button>
+                {knockFirst && knockSent ? (
+                  <Button variant="ghost" className="h-11 rounded-full px-5" onClick={roomKnock.cancel}>Cancel</Button>
+                ) : waiting ? (
+                  <Button variant="ghost" className="h-11 rounded-full px-5" onClick={entry.cancel}>Cancel</Button>
+                ) : null}
+              </div>
+
+              <p className="mt-3 max-w-prose text-small text-muted-foreground">
+                {listenOnly ? null : `${summary.reveal} `}
+                {summary.audience}
+              </p>
+              {settingNote ? (
+                <p className="mt-1 text-small text-muted-foreground">
+                  {settingNote} {media.audioSupported ? settingsLink : null}
+                </p>
+              ) : null}
+              {quiet && !listenOnly ? <p className="mt-1 text-small text-muted-foreground">You’ll join muted. Unmute when you want to talk.</p> : null}
+
+              {/* Room for one notice, so it appearing does not move what is above or below. */}
+              <div className="mt-3 flex min-h-10 w-full max-w-[520px] flex-col items-center">
+                {failed ? (
+                  <div role="alert" className="flex w-full items-start gap-2.5 rounded-card bg-destructive/10 px-3.5 py-3 text-left text-small">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+                    <div className="min-w-0">
+                      {votedOut ? (
+                        <>
+                          <div className="font-medium">You were voted out of this call.</div>
+                          <p className="mt-0.5 text-muted-foreground">{votedOut}</p>
+                        </>
+                      ) : (
+                        <>
+                          <div className="font-medium">Couldn’t connect. You are not in the {nestLabel}.</div>
+                          {/* A device or connection failure says what to do; the raw engine text stays out of it. A refusal from the server is already written for people. */}
+                          <p className="mt-0.5 text-muted-foreground">{media.lastError ? media.lastError.action : media.error}</p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ) : knockFirst ? (
+                  knockSent ? null : (
+                    <p role="status" className="text-small text-muted-foreground">
+                      {roomKnock.phase === "declined" ? "Not now. Try again later." : "Someone inside lets you in. They see your name."}
+                    </p>
+                  )
+                ) : requested && !enteringHere ? (
+                  <p role="status" className="text-small text-muted-foreground">You asked to join. Someone inside needs to let you in.</p>
+                ) : pending ? (
+                  <p role="status" className="text-small tabular-nums text-muted-foreground">{entryLine(pending)}</p>
+                ) : count ? (
+                  <p className="text-small text-muted-foreground">People inside get a few seconds’ notice before you enter.</p>
+                ) : null}
+              </div>
+
+              {!count && askable ? (
+                <section className="mt-4 w-full max-w-[520px] text-left">
+                  <SectionLabel className="mb-1">Ask someone to join</SectionLabel>
+                  {askable.length ? (
+                    <GroupedList>
+                      {askable.map((person) => (
+                        <ReachableRow key={person.id} person={person} data={data} onNavigate={onNavigate} />
+                      ))}
+                    </GroupedList>
+                  ) : (
+                    <p className="text-small text-muted-foreground">Nobody is reachable right now. They’ll see it come alive when you join.</p>
+                  )}
+                </section>
+              ) : null}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 
 /** A choice made before joining. Pressed shows the choice, not what the engine sends: that is only known inside. */
-function JoinChip({ on, icon, label, name, disabled, onToggle }: { on: boolean; icon: ReactNode; label: string; name: string; disabled?: boolean; onToggle: () => void }) {
+function JoinChip({ on, icon, label, name, disabled, onToggle }: { on: boolean; icon: ReactNode; label: string; name?: string; disabled?: boolean; onToggle: () => void }) {
   return (
     <Button
-      size="sm"
-      variant={on ? "outline" : "ghost"}
+      variant={on ? "secondary" : "outline"}
       aria-pressed={on}
       aria-label={name}
       disabled={disabled}
       onClick={onToggle}
-      className={cn(!on && "text-muted-foreground")}
+      className={cn("h-11 gap-2 rounded-full px-4 text-body", !on && "text-muted-foreground")}
     >
       <span className="[&>svg]:h-4 [&>svg]:w-4" aria-hidden>{icon}</span>
       {label}
