@@ -176,3 +176,11 @@ Things to know:
   is outside the ranges in `RAVEN_TRUSTED_PROXIES` (default: private ranges). Set it in the
   `api` environment to the proxy's address.
 - **Logs**: `docker compose logs -f api`.
+
+## Voice room visibility
+
+The API migration sets existing rooms to show names to people who can enter.
+Speaking, microphone mute, camera and screen sharing start off. No host
+configuration is needed. Optional live reports stay in the API process and
+clear as people leave. The room's settings persist in the database. The host
+can always read the server's memory and traffic.
