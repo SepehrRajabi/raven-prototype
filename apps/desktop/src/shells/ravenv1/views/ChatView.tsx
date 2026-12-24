@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Archive, ArchiveRestore, Bell, BellOff, Eraser, Hand, LogIn, LogOut, MoreHorizontal, Paperclip, Pencil, Trash2, Users } from "lucide-react";
 import { GroupPeopleDialog, RenameDialog } from "@/components/chat/ChatDialogs";
@@ -6,6 +6,7 @@ import { ForwardDialog } from "@/components/chat/ForwardDialog";
 import { PollDialog } from "@/components/chat/PollDialog";
 import { SelectionBar } from "@/components/chat/SelectionBar";
 import { ImageViewer } from "@/components/chat/ImageViewer";
+import { ChatFoot, ChatPane } from "@/components/chat/ChatPane";
 import { Composer } from "@/components/chat/Composer";
 import { ConversationAvatar, SystemBadge } from "@/components/chat/ConversationRow";
 import { MessageList, type MessageListHandle } from "@/components/chat/MessageList";
@@ -32,14 +33,15 @@ import { useNow } from "../useNow";
 import { excerptOf, textNestsOfTree } from "@/lib/chat/reducer";
 import type { MentionCandidate, MentionResolver, MentionTarget } from "@/lib/chat/mentions";
 import type { ChatStore } from "@/lib/chat/store";
-import type { ChatAttachment, ChatMember, ChatMessage, ChatPollDraft, ConversationState, PreparedAttachment } from "@/lib/chat/types";
+import type { ChatAttachment, ChatMember, ChatMessage, ChatPollDraft, ChatState, ConversationState, PreparedAttachment } from "@/lib/chat/types";
+import { cn } from "@/lib/utils";
 import { EmptyState, PersonAvatar, PresenceLine } from "../atoms";
 import { personNestAction, personStatus } from "../people";
 import { displayNameFor, PRESENCE, type RavenShellData, type RavenView, type ShellPerson } from "../state";
 import type { NestEntryController } from "../useNestEntry";
 import { useProfileKnock } from "../useProfileKnock";
 import type { RavenMediaAdapterState } from "../useRavenMediaAdapter";
-import { useChatSelector, useChatState, useConversation, useWindowActive } from "../useChat";
+import { useChatSelector, useConversation, useWindowActive } from "../useChat";
 import { ViewHeader } from "./shared";
 import { PortsControl } from "@/components/workshop/PortsPanel";
 
@@ -51,17 +53,10 @@ type Confirmation =
   | { kind: "delete" }
   | { kind: "remove-member"; member: ChatMember };
 
-/** One conversation: a direct message, a group, or a text nest. */
-export function ChatView({
-  conversationId,
-  at,
-  chat,
-  data,
-  media,
-  entry,
-  onNavigate,
-  onBack,
-}: {
+/** This many conversations stay drawn, so going back to one shows it at once, where it was left. */
+const KEPT_CHATS = 8;
+
+interface ChatViewProps {
   conversationId: string;
   /** The seq of a message to open at. */
   at?: number;
@@ -71,7 +66,11 @@ export function ChatView({
   entry: NestEntryController;
   onNavigate: (view: RavenView) => void;
   onBack: () => void;
-}) {
+}
+
+/** One conversation: a direct message, a group, or a text nest. */
+export function ChatView(props: ChatViewProps) {
+  const { conversationId, chat, onNavigate } = props;
   const conversation = useConversation(chat, conversationId);
   const listLoaded = useChatSelector(chat, (state) => state.listLoaded, false);
 
@@ -81,21 +80,96 @@ export function ChatView({
     return () => chat.closeConversation(conversationId);
   }, [chat, conversationId]);
 
+  const known = Boolean(conversation);
+  const [kept, setKept] = useState<{ chat: ChatStore | null; ids: string[] }>({ chat, ids: [] });
+  const ids = kept.chat === chat ? kept.ids : [];
+  if (known && ids[ids.length - 1] !== conversationId) {
+    // The last one is the one on screen; the first is the one left longest ago.
+    setKept({ chat, ids: [...ids.filter((id) => id !== conversationId), conversationId].slice(-KEPT_CHATS) });
+  }
+
   if (!chat) {
     return (
       <Unavailable title="Messages aren’t available here" text="The server you are connected to does not have text chat." onNavigate={onNavigate} />
     );
   }
-  if (!conversation) {
-    if (!listLoaded) {
-      return <div className="flex min-h-0 flex-1 items-center justify-center text-small text-muted-foreground" role="status">Loading…</div>;
-    }
+  if (!known && !listLoaded) {
+    return <div className="flex min-h-0 flex-1 items-center justify-center text-small text-muted-foreground" role="status">Loading…</div>;
+  }
+  if (!known) {
     return (
       <Unavailable title="This conversation isn’t available" text="It may have been deleted, or you may no longer be part of it." onNavigate={onNavigate} />
     );
   }
-  return <OpenConversation key={conversationId} conversation={conversation} at={at} chat={chat} data={data} media={media} entry={entry} onNavigate={onNavigate} onBack={onBack} />;
+  return (
+    <div className="relative min-h-0 flex-1 overflow-hidden">
+      {/* In a fixed order, so changing which one shows never moves a list in the page. */}
+      {[...ids].sort().map((id) => <KeptChat key={id} {...props} conversationId={id} chat={chat} active={id === conversationId} />)}
+    </div>
+  );
 }
+
+/**
+ * The state while the conversation is on screen; the last state seen while it is not. A
+ * conversation kept in the background is not drawn again for what happens elsewhere.
+ */
+function useHeldState<T>(chat: ChatStore, active: boolean, select: (state: ChatState) => T): T {
+  const held = useRef<{ value: T } | null>(null);
+  const subscribe = useCallback((listener: () => void) => (active ? chat.subscribe(listener) : () => undefined), [chat, active]);
+  return useSyncExternalStore(subscribe, () => {
+    if (active || !held.current) held.current = { value: select(chat.getState()) };
+    return held.current.value;
+  });
+}
+
+type KeptChatProps = Omit<ChatViewProps, "chat"> & { chat: ChatStore; active: boolean };
+
+/** A conversation that stays as it was left while another one is on screen. */
+const KeptChat = memo(function KeptChat(props: KeptChatProps) {
+  const { conversationId, chat, active } = props;
+  const live = useHeldState(chat, active, (state) => state.conversations[conversationId]);
+  // The store lets go of messages nobody has open. What was drawn stays until they are back.
+  const drawn = useRef<ConversationState | undefined>(undefined);
+  const reading = useRef<number | null>(null);
+  const wasActive = useRef(false);
+  const waiting = Boolean(live && !live.loaded && drawn.current);
+  // Someone reading further back than the newest page is brought back to that part.
+  const elsewhere = Boolean(live?.loaded && drawn.current && reading.current !== null && !live.messages.some((message) => message.seq === reading.current));
+  if (live && !waiting && !elsewhere) drawn.current = live;
+  useEffect(() => {
+    if (!active || !elsewhere || reading.current === null) return;
+    const seq = reading.current;
+    let current = true;
+    void chat.jumpTo(conversationId, seq).finally(() => {
+      // It may be gone. Then the newest messages are what there is to show.
+      if (current && !chat.getState().conversations[conversationId]?.messages.some((message) => message.seq === seq)) reading.current = null;
+    });
+    return () => {
+      current = false;
+    };
+  }, [active, chat, conversationId, elsewhere]);
+  useEffect(() => {
+    // The place matters only for the way back; from then on the person moves freely.
+    if (active && !waiting && !elsewhere) reading.current = null;
+    wasActive.current = active;
+  }, [active, waiting, elsewhere]);
+  const onLeave = useCallback((seq: number | null) => {
+    reading.current = seq;
+  }, []);
+
+  if (!drawn.current) return null;
+  return (
+    <div
+      // Out of sight rather than taken out of layout: the list keeps its scroll position,
+      // and what is outside the clip plays no GIFs and loads no pictures.
+      className={cn("absolute inset-0 flex flex-col", !active && "invisible -translate-x-[200vw]")}
+      inert={!active}
+      aria-hidden={!active || undefined}
+    >
+      <OpenConversation {...props} conversation={drawn.current} onLeave={onLeave} />
+    </div>
+  );
+}, (before, after) => !before.active && !after.active);
 
 function Unavailable({ title, text, onNavigate }: { title: string; text: string; onNavigate: (view: RavenView) => void }) {
   return (
@@ -109,6 +183,7 @@ function Unavailable({ title, text, onNavigate }: { title: string; text: string;
 
 function OpenConversation({
   conversation,
+  active,
   at,
   chat,
   data,
@@ -116,20 +191,16 @@ function OpenConversation({
   entry,
   onNavigate,
   onBack,
-}: {
+  onLeave,
+}: KeptChatProps & {
   conversation: ConversationState;
-  at?: number;
-  chat: ChatStore;
-  data: RavenShellData;
-  media: RavenMediaAdapterState;
-  entry: NestEntryController;
-  onNavigate: (view: RavenView) => void;
-  onBack: () => void;
+  /** Another conversation takes the screen: the seq being read, or null at the end. */
+  onLeave: (seq: number | null) => void;
 }) {
   const { summary } = conversation;
   const id = summary.id;
   const me = data.user?.id ?? "";
-  const windowActive = useWindowActive();
+  const windowActive = useWindowActive() && active;
   const connection = useChatSelector(chat, (state) => state.connection, "connecting");
   const sharesReadStatus = useChatSelector(chat, (state) => state.settings.readDm, true);
   const list = useRef<MessageListHandle>(null);
@@ -137,10 +208,10 @@ function OpenConversation({
   // Opened at a message: go there once the list has something to show.
   const loaded = conversation.loaded;
   useEffect(() => {
-    if (at === undefined || !loaded) return;
+    if (at === undefined || !loaded || !active) return;
     const frame = requestAnimationFrame(() => list.current?.goTo(at));
     return () => cancelAnimationFrame(frame);
-  }, [at, loaded]);
+  }, [at, loaded, active]);
 
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [editing, setEditing] = useState<ChatMessage | null>(null);
@@ -156,8 +227,19 @@ function OpenConversation({
   const [writingPoll, setWritingPoll] = useState(false);
   const [dropping, setDropping] = useState(false);
   const limits = useSendLimits(data);
+  // What was open over this conversation does not wait for it to come back.
+  useEffect(() => {
+    if (active) return;
+    setSelection(null);
+    setForwarding(null);
+    setViewing(null);
+    setConfirming(null);
+    setPeopleOpen(false);
+    setRenameOpen(false);
+    setWritingPoll(false);
+  }, [active]);
   // Things can be dropped only where something can be sent, and not while editing a message.
-  const takesDrops = summary.canSend && limits && !editing ? limits : null;
+  const takesDrops = active && summary.canSend && limits && !editing ? limits : null;
   const libraryCaps = useMemo(() => libraryCapabilities(data.serverProperties.properties), [data.serverProperties.properties]);
   const library = useMemo(() => (libraryCaps && summary.canSend && me ? { userId: me, inSpace: Boolean(summary.treeId), capabilities: libraryCaps } : null), [libraryCaps, summary.canSend, me, summary.treeId]);
 
@@ -202,7 +284,7 @@ function OpenConversation({
   const tree = summary.treeId ? data.getTree(summary.treeId) : undefined;
   // Who and what a message here can mention, and how a mention is drawn. Nests come from
   // this conversation's own tree only; anything else reads as unknown.
-  const chatState = useChatState(chat);
+  const chatState = useHeldState(chat, active, (state) => state);
   const treeDetails = summary.treeId ? data.getTreeDetails(summary.treeId) : undefined;
   // The labels and your access come with the tree's layout, fetched the first time it is needed.
   const treeId = summary.treeId ?? "";
@@ -292,11 +374,11 @@ function OpenConversation({
 
   const selecting = selection !== null;
   useEffect(() => {
-    if (!selecting || forwarding) return;
+    if (!selecting || forwarding || !active) return;
     const onKey = (event: KeyboardEvent) => setSelection((current) => selectionAfterKey(current, event.key));
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selecting, forwarding]);
+  }, [selecting, forwarding, active]);
   const forwardOne = useCallback((message: ChatMessage) => setForwarding([message.id]), []);
   // Stable, so the list's rows are not all drawn again on every change in the shell.
   const openPerson = useCallback((userId: string) => onNavigate({ kind: "user", id: userId }), [onNavigate]);
@@ -542,9 +624,11 @@ function OpenConversation({
         }
       />
 
-      <div data-chat-pane className="relative flex min-h-0 flex-1 flex-col">
+      <ChatPane active={active}>
         <MessageList
           ref={list}
+          active={active}
+          onLeave={onLeave}
           store={chat}
           reactionLimits={limitsForReactions}
           conversation={conversation}
@@ -568,61 +652,64 @@ function OpenConversation({
           pins={pinsHere}
         />
 
-        {selection ? (
-          <SelectionBar
-            count={selection.ids.size}
-            onForward={() => setForwarding(chosenIds())}
-            onSave={summary.kind === "saved" ? undefined : saveChosen}
-            onCancel={() => setSelection(null)}
-          />
-        ) : summary.kind === "raven" ? (
-          <p className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-5 text-center text-small text-muted-foreground">
-            {"Raven can't read replies. Messages here come from Raven and your server's admin."}
-          </p>
-        ) : summary.canSend ? (
-          <Composer
-            conversationId={id}
-            name={summary.kind === "saved" ? "yourself" : name}
-            replyingTo={replyingTo}
-            editing={editing}
-            onCancelReply={() => setReplyingTo(null)}
-            onCancelEdit={() => setEditing(null)}
-            onSend={send}
-            onSaveEdit={(body) =>
-              chat.edit(id, editing!.id, body).catch((failure) => {
-                report("Couldn’t save the change.")(failure);
-                throw failure;
-              })
-            }
-            onTyping={() => {
-              if (summary.kind !== "saved") chat.typing(id);
-            }}
-            onEditLast={editLast}
-            limits={limits}
-            onOpenFileSettings={openFileSettings}
-            library={library}
-            onSendLibrary={sendLibrary}
-            onCreatePoll={polls ? () => setWritingPoll(true) : undefined}
-            mentionCandidates={mentionCandidates}
-            mentionResolver={mentionResolver}
-            nestHeading={data.labels.nestPlural}
-          />
-        ) : summary.kind === "nest" ? (
-          <RoomAccessNote access={{ ...access, level: "view" }} kind="text" now={now} className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-5 text-center" />
-        ) : (
-          <p className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-5 text-center text-small text-muted-foreground">
-            {summary.peerDeleted
-              ? "This account was deleted. You can still read your conversation."
-              : `You and ${name} are not friends at the moment. What was said stays here, but new messages can’t be sent.`}
-          </p>
-        )}
+        <ChatFoot>
+          {selection ? (
+            <SelectionBar
+              count={selection.ids.size}
+              onForward={() => setForwarding(chosenIds())}
+              onSave={summary.kind === "saved" ? undefined : saveChosen}
+              onCancel={() => setSelection(null)}
+            />
+          ) : summary.kind === "raven" ? (
+            <p className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-5 text-center text-small text-muted-foreground">
+              {"Raven can't read replies. Messages here come from Raven and your server's admin."}
+            </p>
+          ) : summary.canSend ? (
+            <Composer
+              conversationId={id}
+              active={active}
+              name={summary.kind === "saved" ? "yourself" : name}
+              replyingTo={replyingTo}
+              editing={editing}
+              onCancelReply={() => setReplyingTo(null)}
+              onCancelEdit={() => setEditing(null)}
+              onSend={send}
+              onSaveEdit={(body) =>
+                chat.edit(id, editing!.id, body).catch((failure) => {
+                  report("Couldn’t save the change.")(failure);
+                  throw failure;
+                })
+              }
+              onTyping={() => {
+                if (summary.kind !== "saved") chat.typing(id);
+              }}
+              onEditLast={editLast}
+              limits={limits}
+              onOpenFileSettings={openFileSettings}
+              library={library}
+              onSendLibrary={sendLibrary}
+              onCreatePoll={polls ? () => setWritingPoll(true) : undefined}
+              mentionCandidates={mentionCandidates}
+              mentionResolver={mentionResolver}
+              nestHeading={data.labels.nestPlural}
+            />
+          ) : summary.kind === "nest" ? (
+            <RoomAccessNote access={{ ...access, level: "view" }} kind="text" now={now} className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-5 text-center" />
+          ) : (
+            <p className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-5 text-center text-small text-muted-foreground">
+              {summary.peerDeleted
+                ? "This account was deleted. You can still read your conversation."
+                : `You and ${name} are not friends at the moment. What was said stays here, but new messages can’t be sent.`}
+            </p>
+          )}
+        </ChatFoot>
         {dropping && takesDrops ? (
           <div className="pointer-events-none absolute inset-3 z-10 flex animate-fade-in flex-col items-center justify-center gap-2 rounded-card border-2 border-dashed border-input bg-card/90 text-body text-muted-foreground">
             <Paperclip className="h-5 w-5" aria-hidden />
             Drop to add to the message
           </div>
         ) : null}
-      </div>
+      </ChatPane>
 
       {polls ? (
         <PollDialog open={writingPoll && summary.canSend} onOpenChange={setWritingPoll} limits={polls} allowAnonymous={summary.kind !== "dm"} replyingTo={replyingTo?.senderName} onSend={sendPoll} />
@@ -722,6 +809,7 @@ function PersonActions({
   onNavigate: (view: RavenView) => void;
 }) {
   const knock = useProfileKnock(data, person.id);
+  const helpId = useId();
   const where = personNestAction(person, data, { activeNestId: media.activeNestId, entering: Boolean(entry.pending) || media.phase === "joining" });
   // Joining always passes the threshold, so the person sees what they will reveal first.
   const join = (nestId: string) => onNavigate({ kind: "nest", id: nestId });
@@ -738,11 +826,11 @@ function PersonActions({
           <span className="truncate">Go to {where.nest.name}</span>
         </Button>
       ) : null}
-      <Button size="sm" variant="secondary" disabled={knock.disabled} onClick={knock.knock} title={knock.description} aria-describedby="chat-knock-help">
+      <Button size="sm" variant="secondary" disabled={knock.disabled} onClick={knock.knock} title={knock.description} aria-describedby={helpId}>
         <Hand className="h-4 w-4" />
         {knock.label}
       </Button>
-      <span id="chat-knock-help" className="sr-only" role="status">{knock.description}</span>
+      <span id={helpId} className="sr-only" role="status">{knock.description}</span>
     </>
   );
 }

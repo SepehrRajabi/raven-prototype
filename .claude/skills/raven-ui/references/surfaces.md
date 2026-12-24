@@ -314,22 +314,53 @@ stage connects.
 *What was said, and what do I want to say?* One view for a direct message, a group and a
 text nest. A header (who or where, presence or member count, a `…` menu), a centred
 reading column, the composer at the bottom.
-- Messages are quiet graphite: yours on `accent` at the right, other people's on
-  `secondary` at the left. In a group or text nest a run of messages starts with the
-  sender's avatar and name. Never `live`: nobody is "live" in a text message.
-- Status is a shape beside the time: a clock (sending), one tick (sent), two ticks (read,
-  direct messages only), an alert with "Not sent" and **Send again** / **Discard**.
-- Reply and `…` appear on hover or focus; right-click opens the same menu. Edit borrows
-  the composer. Delete for everyone and Remove for me both confirm.
+- Bubbles are `bg-bubble-mine` at the right and `bg-bubble-theirs` at the left. Unless a
+  theme names its own (`--bubble-mine`, `--bubble-theirs`), they are mixed from tokens in
+  `styles.css`, and `lib/customThemes.ts` mixes the same amounts for the editor: change
+  both together. Never `live`: nobody is "live" in a text message.
+- Text is 15/22 (`.raven-chat-text`). In a group or text nest a run starts with the
+  sender's name in their own colour and ends with their 34 px picture and one tighter
+  corner (`last` in `rows.ts`). The picture is out of the flow, so a run that goes on
+  changes no row's height.
+- The time is inside every bubble (`lib/chat/timePlacement.ts`): a float at the end of the
+  last line, which takes a line of its own only when it does not fit. Its side follows the
+  line's direction, worked out from the words. Over a picture it stands on a scrim.
+- Status is one drawing beside the time (`Tick`): a clock (sending), one tick (sent), two
+  ticks (read) move into each other; an alert with "Not sent" and **Send again** /
+  **Discard**. A message being sent is drawn by the same `MessageRow` as a sent one, with
+  the place and height it will keep. Do not give it a look of its own.
+- React, Reply and `…` appear on hover or focus; right-click opens the same menu. React
+  opens the whole `EmojiPicker`, recent emoji first. The menu starts with up to six recent
+  ones, or "React…" when there are none. There is no fixed set of quick reactions.
+  Edit borrows the composer. Delete for everyone and Remove for me both confirm.
+- The composer is one box, 48 px at rest with a 22 px corner; the reply bar and the tray
+  are inside it. Its edges are the message column's, to the pixel: both leave out the
+  scrollbar's room. It grows to eight lines. Send keeps its place when there is nothing to
+  send, so the text never changes width.
+- One line stands under the last message, for who is typing (start) and who has seen it
+  (end). It is always there, so neither moves the messages.
+- **Movement** (`components/chat/sheetMotion.ts`). The list and the box sit in a `ChatPane`,
+  the box in its `ChatFoot`. Every change is laid out once, at its final place; the sheet
+  is then put back where the eye last saw it and let go on the shared spring. Do not
+  scroll the list, animate a height or add a transition to a row yourself: change the
+  layout and `SheetMotion` makes the way there. Use its `toEnd`, `goTo` and `startAt` to go
+  somewhere. All its springs have one stiffness, which is what lets a row whose offsets
+  cancel stand still. Someone reading further up is never moved.
+- Up to eight conversations stay mounted (`KeptChat`), out of sight and inert, so going
+  back shows them at once. Anything in `OpenConversation` that listens to the window, marks
+  things read or opens over the page must look at `active`.
 - Message text can be selected and copied (`.raven-chat-text`); nothing else in the app
   can, so do not spread that class.
 - The list is virtualized (`MessageList.tsx`). Do not render messages any other way: a
   conversation can hold tens of thousands.
-- What a row looks like (day heading, "New messages", sender name and avatar) is decided
-  in `lib/chat/rows.ts` from its own message and the one before it, and nothing else.
+- How tall a row is (day heading, "New messages", sender name) is decided in
+  `lib/chat/rows.ts` from its own message and the one before it, and nothing else. The one
+  after it may change its corner and its picture, never its height.
   Earlier pages are added in front while the person scrolls up; a row that changed its
   look when that happened would change height above what they are reading and the page
-  would slip under them. After any change to rows or the list, run
+  would slip under them. When the store lets go of its oldest messages their rows stay in
+  the list (`lib/chat/rowWindow.ts`): react-virtuoso loses its heights when rows go from
+  the front. After any change to rows or the list, run
   `scripts/scrollprobe.ts` (see verifying.md).
 - While the server is unreachable the header says so and what is written waits; it is
   not an error and gets no toast.

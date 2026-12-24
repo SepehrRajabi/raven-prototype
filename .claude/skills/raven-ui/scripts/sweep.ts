@@ -131,6 +131,7 @@ const RULES: Rule[] = [
     allowed: (file, line) =>
       inFile(file, "dialog.tsx", "drawer.tsx", "popover.tsx", "dropdown-menu.tsx", "image-viewer.tsx") || (inFile(file, "SidebarGoTo.tsx") && line.includes("bg-popover")) ? "floating surface, focus moves inside it"
         : inFile(file, "SidebarGoTo.tsx", "SettingsSearchField.tsx") && line.includes("bg-transparent") ? "search input; its container shows focus"
+        : inFile(file, "Composer.tsx") && line.includes("bg-transparent") ? "message field; the box around it shows focus"
         : inFile(file, "AudioMixerPanel.tsx") ? "inline rename field with its own focus style"
         : null,
   },

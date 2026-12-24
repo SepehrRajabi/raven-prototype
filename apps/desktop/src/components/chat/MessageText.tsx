@@ -8,6 +8,7 @@ import { copyCode, copyInlineCode, sayCopied } from "@/lib/chat/copyCode";
 import { emojiOnlyCount, parseLinks, parseMessage, type Inline } from "@/lib/chat/format";
 import { useHighlightedCode } from "@/lib/chat/highlight";
 import { removedNestText, type MentionResolver, type MentionTarget } from "@/lib/chat/mentions";
+import { lineDirection } from "@/lib/chat/timePlacement";
 import { isWebAddress } from "@/lib/chat/webAddress";
 import { cn } from "@/lib/utils";
 import { NestGlyph, PresenceDot } from "@/shells/ravenv1/atoms";
@@ -197,19 +198,25 @@ function CodeBlock({ text, language }: { text: string; language?: string }) {
 /**
  * The words of a message. Formatting is drawn from a parsed tree, so nothing a person
  * types is ever interpreted as markup.
+ *
+ * `end` stands at the far end of the last line, whichever side that is for its direction,
+ * and takes a line of its own only when it does not fit. It is a float, so the browser
+ * decides that with the real widths and nothing is measured.
  */
-export const MessageText = memo(function MessageText({ body, className, mentions }: { body: string; className?: string; mentions?: MentionContext }) {
+export const MessageText = memo(function MessageText({ body, className, mentions, end }: { body: string; className?: string; mentions?: MentionContext; end?: ReactNode }) {
   const blocks = useMemo(() => parseMessage(body), [body]);
   const jumbo = useMemo(() => emojiOnlyCount(body), [body]);
+  // The words are drawn once; what stands at their end may change (a tick, "edited").
+  const drawn = useMemo(() => blocks.map((block) => (block.type === "code" ? null : renderInline(block.children, "", mentions))), [blocks, mentions]);
   return (
-    <div className={cn("raven-chat-text", ["text-body", "text-emoji-1", "text-emoji-2", "text-emoji-3"][jumbo], className)}>
-      {blocks.map((block, index) =>
-        block.type === "code" ? (
-          <CodeBlock key={index} text={block.text} language={block.language} />
-        ) : (
-          <p key={index} dir="auto">{renderInline(block.children, "", mentions)}</p>
-        ),
-      )}
+    <div className={cn("raven-chat-text", jumbo > 0 && ["", "text-emoji-1", "text-emoji-2", "text-emoji-3"][jumbo], className)}>
+      {blocks.map((block, index) => {
+        if (block.type === "code") return <CodeBlock key={index} text={block.text} language={block.language} />;
+        // The line's direction is worked out here where something stands at its end, so the
+        // words in that (the time, "edited") have no say in it.
+        const last = end && index === blocks.length - 1;
+        return <p key={index} dir={last ? lineDirection(block.children) : "auto"} className={last ? "flow-root" : undefined}>{drawn[index]}{last ? end : null}</p>;
+      })}
     </div>
   );
 });

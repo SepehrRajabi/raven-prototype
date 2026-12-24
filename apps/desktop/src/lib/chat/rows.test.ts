@@ -77,6 +77,37 @@ describe("the rows of a conversation", () => {
     expect(rowsOf(span(1, 4), { pending, hasMoreAfter: true }).map(look)).toEqual(["1:day", "2:+cont", "3:", "4:+cont"]);
   });
 
+  test("an unsent message has the place it will have once sent", () => {
+    // Straight after my own message, a minute later: it continues the run.
+    const sent = { ...message(13, ME), createdAt: "2026-03-02T10:13:00Z" };
+    const pending: PendingMessage = { clientMessageId: sent.clientMessageId, conversationId: "c", body: sent.body, createdAt: sent.createdAt, state: "sending", attempts: 1 };
+    for (const before of [span(8, 9), span(8, 12), span(1, 4)]) {
+      const waiting = rowsOf(before, { pending: [pending] }).at(-1)!;
+      const done = rowsOf([...before, sent]).at(-1)!;
+      const placeOf = ({ key, dayHeading, continuation, last, run }: ChatRow) => ({ key, dayHeading, continuation, last, run });
+      expect(placeOf(waiting)).toEqual(placeOf(done));
+    }
+    // The first message of a new day says so before the server has answered.
+    expect(rowsOf(span(1, 4), { pending: [pending] }).at(-1)!.dayHeading).toBeTruthy();
+    // The server's clock may run ahead of this computer's: it still continues my run.
+    const behind: PendingMessage = { ...pending, createdAt: "2026-03-02T10:08:59.900Z" };
+    expect(rowsOf(span(8, 9), { pending: [behind, { ...behind, clientMessageId: "k14" }] }).map((row) => row.continuation)).toEqual([false, true, true, true]);
+    // And the same unsent message is the same object, so its row is not drawn again.
+    const rows = [1, 2].map(() => rowsOf([], { pending: [pending] })[0]);
+    expect(rows[0].message).toBe(rows[1].message);
+  });
+
+  test("a run ends in one last row, and every row in it knows the run", () => {
+    const ends = (rows: ChatRow[]) => rows.map((row) => row.last);
+    expect(ends(rowsOf(all))).toEqual([false, true, false, true, false, true, true, false, true, false, true, true]);
+    // "New messages" and a new day end the run above them.
+    expect(ends(rowsOf(all, { dividerAfterSeq: 3 })).slice(2, 4)).toEqual([true, true]);
+    const rows = rowsOf(all);
+    expect(rows[1].run).toBe(rows[0].key);
+    expect(rows[8].run).toBe("c:k8");
+    expect(new Set(rows.map((row) => row.run)).size).toBe(7);
+  });
+
   test("my own message keeps the row it had while it was being sent", () => {
     const mine = rowsOf(all).find((row) => row.kind === "message" && row.message.seq === 8)!;
     expect(mine.key).toBe("c:k8");
