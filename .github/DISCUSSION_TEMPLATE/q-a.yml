@@ -15,7 +15,7 @@ body:
     attributes:
       label: Raven version
       description: Shown at the top of Settings › Updates.
-      placeholder: "0.1.12"
+      placeholder: "0.1.13"
     validations:
       required: true
   - type: input
