@@ -158,6 +158,8 @@ member, and when it ends. Nobody but the owner sees another person's rules. Ther
 history of rules and no record of who tried to enter. The account export lists what was set
 for the person.
 
+Held entry checks ordinary call access at token issuance and again before opening media. The current mute, deafen and listen-only restrictions apply when the hold opens.
+
 A hidden room is left out of lists, layouts, presence, events, knocks, codes, invitations,
 mentions, forwarded sources, board events and port shares. Some things remain:
 

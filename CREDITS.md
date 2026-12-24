@@ -14,7 +14,7 @@ Raven is better because of the people below. Anyone whose work has improved Rave
 
 ## Inspiration
 
-- **Soroush Taheri**: the idea of drawing a voice room as a place where people take a seat (scenes, phase 1).
+- **Soroush Taheri**: the idea of drawing a voice room as a place where people take a seat (scenes, phase 1), and the connect-before-announcing call entry design.
 - **isanyonethere.life** ([isanyonethere.life](https://www.isanyonethere.life/)): its drawn room with people as small line figures inspired Raven's scenes.
 - **Poly Haven** ([polyhaven.com](https://polyhaven.com/)): the CC0 models, textures and night sky in the bedroom scene.
 

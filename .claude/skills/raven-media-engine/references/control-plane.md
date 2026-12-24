@@ -37,7 +37,7 @@ Rules that follow from it:
   of reconcile have been applied, so one failing source does not block the others.
 - LiveKit calls run on the engine's own runtime: `handle.spawn(fut).await` for async
   SDK calls, `handle.enter()` / `within_runtime_context` for sync ones.
-- `resync_media` / `resync_video` run the same reconcile with no model change. The
+- `apply_server_voice_limits` / `resync_video` use the normal reconcile path. The
   engine event loops call them after `Reconnected`.
 - Cross-engine work goes audio first, then video, never nested (shared audio for a
   screen share is created before the video state lock is taken).
@@ -72,20 +72,15 @@ return the fresh snapshot; the UI sets state from the return value and from even
 - `src/components/AudioMixerPanel.tsx` — the mixer UI (strips, chains, presets).
 - `src/shells/ravenv1/nestEntry.ts` + `useNestEntry.ts` — the knock countdown.
 
-### Join (`joinMediaSession`)
+### Join (`useNestEntry` and `joinMediaSession`)
 
-1. If already in another Nest, leave it.
-2. Apply join defaults *before* connecting, because the sidecars publish whatever the
-   model says the moment they connect: `applyVideoJoinDefaults` (stop camera / shares
-   if the user chose so) and, with "always join muted", `muteLocalMicrophones`.
-3. `audio_set_call_active(true)`, so a microphone kept from an earlier call opens before
-   its track is published (a device error here never fails the join).
-4. `connectMedia(nestId)`: viewer token and audio token → `audio_connect_room` →
-   re-apply deafen (`setDeafenKeepsSatellites`, `setRemoteAudioReceiving`, `setOutputMuted`) → video token →
-   `video_connect_room(url, videoToken, viewerToken)` → self-preview mode →
-   `api.joinSession`, `api.joinNestPresence`, `api.updatePresence`.
-5. `prepareMicrophone`: make sure a microphone source exists and is published, muted.
-   From then on the mic button only toggles mute (`toggleMic` → `muteMic`).
+1. Complete membership. When switching calls, leave the old room before connecting to the next one.
+2. Apply video and microphone join defaults, open the call host and start eligible local capture.
+3. Get held tokens for the audio, video and viewer roles and run the native connects. Reapply deafen and self-preview preferences. The native engines keep their media paths closed during the hold.
+4. Send the entry notice after all three roles connect, then wait the returned delay if people were told. Cancel closes the connections and withdraws the notice.
+5. Ask the API to open entry and register the session and presence. Then call `audio_open_entry` and `video_open_entry`. The commands wait for the LiveKit permission update and run the normal publication and subscription reconciliation.
+
+Older servers take the original announce-then-connect path. Recovery from a drop takes fresh unheld tokens and skips the notice.
 
 ### Leave (`leaveMediaSession`)
 
@@ -154,6 +149,7 @@ leaving the user as a ghost who is in LiveKit but not in the Nest.
 
 - `POST /v1/nests/:id/livekit-token[?identity=audio|video]` (`server.go`) — requires
   membership state `joined`; returns `url`, `token`, `sessionName`, `identity`.
+- `POST /v1/nests/:id/enter` checks the door, notice, hold and voice limits before opening the connected roles.
 - `POST /v1/presence/heartbeat` — accepts `nestId`, returns `nestActive`
   (`domain.go`). `staleNestActivityTimeout` is 45 s (`sessions.go`).
 - `maintenance.go` — a 10 s ticker expires stale presence and broadcasts
