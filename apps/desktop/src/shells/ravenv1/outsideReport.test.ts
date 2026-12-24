@@ -12,6 +12,8 @@ function rig(fail = false) {
   return { sent, clock, reporter };
 }
 
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 describe("outside reporter", () => {
   test("sends nothing while the room shows nothing about people's state", () => {
     const { sent, reporter } = rig();
@@ -19,9 +21,10 @@ describe("outside reporter", () => {
     expect(sent).toEqual([]);
   });
 
-  test("sends only what is shown, and only when it changes", () => {
+  test("sends only what is shown, and only when it changes", async () => {
     const { sent, reporter } = rig();
     reporter.update({ ...quiet, muted: true, camera: true }, settings({ muted: true }));
+    await settle();
     reporter.update({ ...quiet, muted: true, camera: false }, settings({ muted: true }));
     reporter.update({ ...quiet, muted: false }, settings({ muted: true }));
     expect(sent).toEqual([{ muted: true }, { muted: false }]);
@@ -31,6 +34,7 @@ describe("outside reporter", () => {
     const { sent, clock, reporter } = rig();
     const on = settings({ speaking: true });
     reporter.update({ ...quiet, speaking: true }, on);
+    await settle();
     clock.now = 1095;
     reporter.update({ ...quiet, speaking: false }, on);
     expect(sent).toEqual([{ speaking: true }]);
@@ -43,9 +47,29 @@ describe("outside reporter", () => {
   test("a report that did not arrive is said again with the next change", async () => {
     const { sent, reporter } = rig(true);
     reporter.update({ ...quiet, muted: true }, settings({ muted: true }));
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
     reporter.update({ ...quiet, muted: true, camera: true }, settings({ muted: true, camera: true }));
     expect(sent[1]).toEqual({ muted: true, camera: true });
+    reporter.stop();
+  });
+
+  test("the gap runs from the server's answer, so a slow start cannot swallow the stop", async () => {
+    const sent: OutsideStateReport[] = [];
+    const clock = { now: 0 };
+    let answer = () => {};
+    const reporter = createOutsideReporter((report) => { sent.push(report); return new Promise<void>((resolve) => { answer = resolve; }); }, () => clock.now);
+    const on = settings({ speaking: true });
+    reporter.update({ ...quiet, speaking: true }, on);
+    clock.now = 3000;
+    reporter.update({ ...quiet, speaking: false }, on);
+    expect(sent).toEqual([{ speaking: true }]);
+    answer();
+    await settle();
+    // Answered at 3000: the stop still waits its full gap from there.
+    expect(sent).toEqual([{ speaking: true }]);
+    clock.now = 4100;
+    reporter.update({ ...quiet, speaking: false }, on);
+    expect(sent).toEqual([{ speaking: true }, { speaking: false }]);
+    reporter.stop();
   });
 });
