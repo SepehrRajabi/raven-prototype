@@ -192,6 +192,68 @@ is running, and who will see them here. One Join button that becomes the countdo
 and "Not now". Failures and "you asked to join" appear inline. A closed nest shows
 only that it has closed.
 
+### Nest, inside — `components/media/LiveMediaStage.tsx`, `components/media/stage/`
+*Who is here, who is talking, what is shared?* One 48px header: room name, space, how long
+the call has run (or Reconnecting…), then **View**, **Chat** and full screen. Leave is not
+here; it is in the dock.
+
+Everyone is the same round picture with their name below, camera or not. **View** offers
+four layouts, only for the person choosing:
+- **Drops** (default): faces rest together. A voice lights one and grows it by one steady 10%.
+- **Table**: a seat each, you nearest. The light on the table leans toward the voice.
+- **Close-up**: whoever talks, large, the rest beside it. A click keeps someone there.
+  The large picture never resizes.
+- **Voices**: names in a list with a trace of each voice. Drag a name, or move it with the
+  arrow keys. The order is kept on the device, per room.
+
+A shared screen takes the stage in every view, with one row of equal faces under it. Shares
+are opt-in: "Sara is sharing their screen" and Watch sit at the bottom above the dock, and
+nothing is downloaded until Watch. One share is watched at a time; watching another stops
+the first unless it is in picture in picture. Your own share is a line there (Preview, Stop).
+Never show a shared window's title: it can reveal what someone is doing.
+
+Everything about one person is in their card (`PersonCard.tsx`), opened by a click (in
+Close-up the "…"), a right-click or Enter: Volume for you, Mute for me, Watch their screen,
+Keep large, the whole camera picture, Picture in picture, hide their video, Stream info, then
+what changes the call for them: mute or deafen for everyone, vote to remove.
+
+How it is built:
+- `layouts.ts` is pure: people and a box in, places out, on whole pixels, with a tail when
+  not everyone fits. Change a layout there, with a test.
+- `stageEngine.ts` moves the faces with springs outside React and sleeps when nothing
+  moves. A face is one element for the whole call: a view change moves it and must never
+  remount it, or its video restarts.
+- Voice levels never go through React state (`subscribeVoiceLevels` in
+  `lib/speakingActivity.ts`); the engine sets `--glow` and CSS fades it.
+- Keep a face's own picture at a whole-pixel size and position. `useInitialLift` centres a
+  single Persian or Arabic initial by its ink, not its line box.
+
+Extra audio sources (system audio, one app, a second input) are satellites of their
+person (`SatelliteCluster.tsx`, grouped in `audioSatellites.ts`): on the face, or on the
+name's line in Voices; beyond what fits, a "+N". Each rings with its own level
+(`sourceActivity`), never the person's. Remote ones open Volume for you and Mute for me (the
+receiver strip, the same setting as the Mixer); your own say who hears it and open the
+Mixer. App audio is named after the app, never a shared window's title.
+
+**Chat** opens a 350px panel beside the call (`views/CallChat.tsx`): any text room, the
+call's own space first, picked from the panel's title. It is `ChatView` with its header
+hidden, because the panel names the room. Links to messages open inside the panel.
+
+### Conversation — `views/ChatView.tsx`
+A direct message is the person's home in the main panel, because their sidebar row opens
+it. The avatar and name open their profile (hover underline, tooltip); the subtitle is
+their status; the header offers Join (or "Go to" their nest when you cannot join from
+here, through `personNestAction`) and Knock (`useProfileKnock`). Never a second Leave.
+A group's header keeps its member count and People in the `…` menu.
+
+### Nest, before joining — `views/NestView.tsx` (`NestThreshold`)
+*Am I ready, and do I consent to enter under these conditions?* Tree, nest name, who is
+inside by name, then what the user will reveal: microphone and camera with their real
+state and a switch (or a note when a join preference fixes it), a screen share if one
+is running, and who will see them here. One Join button that becomes the countdown,
+and "Not now". Failures and "you asked to join" appear inline. A closed nest shows
+only that it has closed.
+
 ### Nest, inside — `components/media/LiveMediaStage.tsx`, `MediaTile.tsx`
 *Who is here, what is shared, what am I revealing?* One 48px header: name, tree, how
 many are here (or Reconnecting…); a grid/focus toggle when there are two or more
@@ -299,9 +361,9 @@ one select with the resulting size written under it.
 
 ### Picture in picture — `components/media/PictureInPictureWindow.tsx`
 
-A small window per video, opened only from the `PictureInPicture2` action on a tile. Others'
-cameras and shares and your own camera can open one; your own share cannot. The stage tile
-then shows "In picture in picture" and Bring back, so the video never plays twice.
+A small window per video, opened from a person's card or the action on a shared screen. Others'
+cameras and shares and your own camera can open one; your own share cannot. The stage
+then says it is in its own window and offers to bring it back, so the video never plays twice.
 
 The window never takes focus, so a click leaves the keyboard with the game underneath, and
 everything in it is also on the stage. Dragging is `startDragging` on mouse down, not a
@@ -360,10 +422,11 @@ put it in a popover or the Mixer.
 - Change the icon with the state, not just the colour.
 
 ### Show a new per-person state on the stage
-Add it to `NativeMediaTile` (`useNativeMediaTiles.ts`), then draw it in `VoiceRoom`,
-`VoiceStrip` and the label of `MediaTile`. Draw it only when it deserves attention. If
-it should decide whether someone gets a tile, change `isVisualTile` in `stageState.ts`
-and its tests.
+Add it to `NativeMediaTile` (`useNativeMediaTiles.ts`), then draw it on
+the face: a short note under the name through `personNote` in `stageState.ts` (one note at a
+time, the most useful first), or a mark in `FaceMarks` (`stage/Face.tsx`). Both read in every
+view. Add it to `sameTile` in `useStageFaces.ts`, or the face will not redraw when it
+changes. Draw it only when it deserves attention.
 
 ### Add something that reaches the user (a new pending kind)
 Extend `PendingItem` and `derivePending`, then `pendingSummary` and the actions in

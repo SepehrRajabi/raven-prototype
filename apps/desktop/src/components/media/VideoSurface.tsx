@@ -46,6 +46,24 @@ void main() {
 
 const RETRY_MS = 1000;
 
+/** Draws each canvas's last frame again: WebGL keeps no picture to copy once a frame is shown. */
+const redrawLast = new WeakMap<HTMLCanvasElement, () => void>();
+
+/** A still copy of what a surface inside `host` is showing, or null when there is none. */
+export function snapshotVideo(host: Element): HTMLCanvasElement | null {
+  const surface = host.querySelector<HTMLCanvasElement | HTMLImageElement>("[data-video-surface]");
+  if (!surface) return null;
+  const width = surface instanceof HTMLCanvasElement ? surface.width : surface.naturalWidth;
+  const height = surface instanceof HTMLCanvasElement ? surface.height : surface.naturalHeight;
+  if (!width || !height) return null;
+  const copy = document.createElement("canvas");
+  copy.width = width;
+  copy.height = height;
+  if (surface instanceof HTMLCanvasElement) redrawLast.get(surface)?.();
+  copy.getContext("2d")?.drawImage(surface, 0, 0);
+  return copy;
+}
+
 type Renderer = {
   draw(width: number, height: number, planes: Uint8Array): void;
   dispose(): void;
@@ -156,6 +174,10 @@ export function VideoSurface({ src, className, onFirstFrame, onFrameSize, onStre
     let active = true;
     let abort: AbortController | null = null;
     let retry: number | undefined;
+    let shown: { width: number; height: number; planes: Uint8Array } | null = null;
+    redrawLast.set(canvas, () => {
+      if (shown) renderer.draw(shown.width, shown.height, shown.planes);
+    });
     const onLost = (event: Event) => {
       event.preventDefault();
       setMode("mjpeg");
@@ -183,6 +205,7 @@ export function VideoSurface({ src, className, onFirstFrame, onFrameSize, onStre
           await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
           if (!active) return;
           renderer.draw(frame.width, frame.height, buffer);
+          shown = { width: frame.width, height: frame.height, planes: buffer };
           const next = `${frame.width}x${frame.height}`;
           if (next !== size) {
             size = next;
@@ -204,6 +227,7 @@ export function VideoSurface({ src, className, onFirstFrame, onFrameSize, onStre
     return () => {
       active = false;
       window.clearTimeout(retry);
+      redrawLast.delete(canvas);
       abort?.abort();
       canvas.removeEventListener("webglcontextlost", onLost);
       renderer.dispose();
@@ -214,6 +238,7 @@ export function VideoSurface({ src, className, onFirstFrame, onFrameSize, onStre
   if (mode === "mjpeg") {
     return (
       <img
+        data-video-surface
         src={src}
         alt=""
         draggable={false}
@@ -227,5 +252,5 @@ export function VideoSurface({ src, className, onFirstFrame, onFrameSize, onStre
       />
     );
   }
-  return <canvas ref={canvasRef} className={className} />;
+  return <canvas ref={canvasRef} data-video-surface className={className} />;
 }

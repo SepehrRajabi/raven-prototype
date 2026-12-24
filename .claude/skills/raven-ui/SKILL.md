@@ -184,7 +184,8 @@ All under `apps/desktop/src`.
 | Sidebar and reachability helpers | `shells/ravenv1/Sidebar.tsx`, `people.ts` |
 | Dock, device popovers, call chip, network readout | `shells/ravenv1/DeviceDock.tsx` |
 | Views and their router | `shells/ravenv1/views/` (`index.tsx` is `MainView`) |
-| Stage: voice room, tiles, layout | `components/media/LiveMediaStage.tsx`, `MediaTile.tsx`, `stageState.ts` |
+| The call: four views, faces, shared screens | `components/media/LiveMediaStage.tsx`, `components/media/stage/`, `stageState.ts` |
+| Chat beside the call | `shells/ravenv1/views/CallChat.tsx` |
 | Settings layout and row atoms | `shells/ravenv1/SettingsScaffold.tsx`, `UserSettings.tsx` |
 | Screen and camera pickers | `components/nest/VideoPickers.tsx` |
 | Text chat: conversation, message list, composer, dialogs | `shells/ravenv1/views/ChatView.tsx`, `components/chat/` |

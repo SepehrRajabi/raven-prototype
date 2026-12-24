@@ -201,6 +201,37 @@ export class ParticipantVoiceActivityTracker {
   }
 }
 
+/**
+ * Levels as they are measured, outside React. The maps `useVoiceActivity` returns feed the
+ * whole shell, so they change only when a level has moved enough to matter; the light around
+ * a face follows the voice itself and reads it here, without anything being drawn again.
+ */
+let voiceLevels: ParticipantVoiceActivityMap = {};
+const voiceLevelListeners = new Set<(levels: ParticipantVoiceActivityMap) => void>();
+
+export function publishVoiceLevels(levels: ParticipantVoiceActivityMap) {
+  voiceLevels = levels;
+  for (const listener of voiceLevelListeners) listener(levels);
+}
+
+export function currentVoiceLevels() {
+  return voiceLevels;
+}
+
+export function subscribeVoiceLevels(listener: (levels: ParticipantVoiceActivityMap) => void) {
+  voiceLevelListeners.add(listener);
+  return () => {
+    voiceLevelListeners.delete(listener);
+  };
+}
+
+/** Whether the same people are speaking in both, whatever their levels. */
+export function sameSpeakers(left: ParticipantVoiceActivityMap, right: ParticipantVoiceActivityMap) {
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length
+    && keys.every((key) => right[key] != null && right[key].speaking === left[key].speaking && right[key].meterObserved === left[key].meterObserved);
+}
+
 /** Speaking per person (microphones only) and activity per published track. */
 export function useVoiceActivity(audioState: AudioMixerState | null, localUserId?: string) {
   const trackerRef = useRef(new ParticipantVoiceActivityTracker());
@@ -210,7 +241,9 @@ export function useVoiceActivity(audioState: AudioMixerState | null, localUserId
   audioStateRef.current = audioState;
 
   useEffect(() => {
-    setActivityIfChanged(setParticipants, trackerRef.current.reconcile(audioState, localUserId));
+    const next = trackerRef.current.reconcile(audioState, localUserId);
+    publishVoiceLevels(next);
+    setActivityIfChanged(setParticipants, next);
     setSourcesIfChanged(setSources, trackerRef.current.sources());
   }, [audioState, localUserId]);
 
@@ -225,6 +258,7 @@ export function useVoiceActivity(audioState: AudioMixerState | null, localUserId
         Date.now(),
         localUserId,
       );
+      publishVoiceLevels(next);
       setActivityIfChanged(setParticipants, next);
       setSourcesIfChanged(setSources, trackerRef.current.sources());
     })

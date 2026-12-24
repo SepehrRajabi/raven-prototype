@@ -234,7 +234,6 @@ The ring's strength follows the voice. `speakingGlowStyle(intensity, variant)` f
 |---|---|
 | `raven-speaking-avatar` | A large avatar on the panel (ring with a gap). |
 | `raven-speaking-ring` | A small avatar in a strip or chip. |
-| `raven-speaking-tile` | A video tile (drawn inside the edge so scrolling parents cannot clip it). |
 | `raven-overlay-speaking` | The voice overlay window. |
 | `raven-voice-glow` | A face in a call: a soft light with no edge. Set `--glow` (0..1) every frame; only opacity moves. |
 

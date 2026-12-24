@@ -1,17 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import {
-  bestGridColumns,
-  isVisualTile,
-  newShareKeys,
-  newestScreenShareKey,
-  partitionStageTiles,
-  resolveStageFocusKeys,
-  showsListening,
-  watchNewSharesPreference,
-} from "./stageState";
+import { newShareKeys, personNote, shareOnStage, showsListening, unseenShares, watchNewSharesPreference, type StageShare } from "./stageState";
 
-const camera = (key: string) => ({ key, source: "camera" as const, speaking: false, streamUrl: "http://local/camera.mjpg" });
-const share = (key: string, shareStartedAt: number) => ({ key, source: "screenshare" as const, speaking: false, streamUrl: "http://local/share.mjpg", shareStartedAt });
+const share = (key: string, shareStartedAt: number, receiving = true, isLocal = false): StageShare => ({ key, shareStartedAt, receiving, isLocal });
+const noWindows = () => false;
 
 describe("the listening mark", () => {
   test("stands where muted would, unless they hear nothing or are not here yet", () => {
@@ -23,101 +14,51 @@ describe("the listening mark", () => {
   });
 });
 
-describe("stage focus", () => {
-  test("the newest active screen share has automatic priority", () => {
-    expect(newestScreenShareKey([share("first", 1), share("latest", 3), share("middle", 2)])).toBe("latest");
+describe("the one screen on the stage", () => {
+  test("nothing is shown until a share is watched", () => {
+    expect(shareOnStage([share("sara", 1, false), share("omid", 2, false)], null, noWindows)).toBeNull();
+    expect(shareOnStage([], "gone", noWindows)).toBeNull();
   });
 
-  test("one watched share takes focus", () => {
-    expect(resolveStageFocusKeys({ tiles: [camera("person"), share("sara", 1)], manualPinKey: null, focusMode: false })).toEqual(["sara"]);
+  test("the share you picked stays, and otherwise the newest you watch", () => {
+    const shares = [share("sara", 1), share("omid", 2)];
+    expect(shareOnStage(shares, null, noWindows)).toBe("omid");
+    expect(shareOnStage(shares, "sara", noWindows)).toBe("sara");
+    expect(shareOnStage([share("sara", 1, false), share("omid", 2)], "sara", noWindows)).toBe("omid");
   });
 
-  test("two or more watched shares share the main area, in stage order", () => {
-    const tiles = [camera("person"), share("sara", 2), share("omid", 1), share("ava", 3)];
-    expect(resolveStageFocusKeys({ tiles, manualPinKey: null, focusMode: false })).toEqual(["sara", "omid", "ava"]);
+  test("your own preview gives way to someone else's screen unless you picked it", () => {
+    const shares = [share("me", 5, true, true), share("sara", 1)];
+    expect(shareOnStage(shares, null, noWindows)).toBe("sara");
+    expect(shareOnStage(shares, "me", noWindows)).toBe("me");
+    expect(shareOnStage([share("me", 5, true, true)], null, noWindows)).toBe("me");
   });
 
-  test("pinning one of several shares makes it the only focus", () => {
-    const tiles = [camera("person"), share("sara", 2), share("omid", 1)];
-    expect(resolveStageFocusKeys({ tiles, manualPinKey: "omid", focusMode: true })).toEqual(["omid"]);
+  test("a share in its own window leaves the stage", () => {
+    expect(shareOnStage([share("sara", 1)], "sara", (key) => key === "sara")).toBeNull();
   });
 
-  test("focus mode with several shares shows the newest", () => {
-    expect(resolveStageFocusKeys({ tiles: [share("sara", 2), share("omid", 4)], manualPinKey: null, focusMode: true })).toEqual(["omid"]);
-  });
-
-  test("a manual pin overrides watched shares", () => {
-    expect(resolveStageFocusKeys({ tiles: [camera("person"), share("latest", 8)], manualPinKey: "person", focusMode: false })).toEqual(["person"]);
-  });
-
-  test("a pin that is gone falls back to the shares", () => {
-    expect(resolveStageFocusKeys({ tiles: [share("older", 2), share("newer", 4)], manualPinKey: "gone", focusMode: false })).toEqual(["older", "newer"]);
-  });
-
-  test("your own share preview does not come forward by itself", () => {
-    const own = { ...share("me", 5), isLocal: true };
-    expect(resolveStageFocusKeys({ tiles: [camera("person"), own], manualPinKey: null, focusMode: false })).toEqual([]);
-    expect(resolveStageFocusKeys({ tiles: [own, share("sara", 1)], manualPinKey: null, focusMode: false })).toEqual(["sara"]);
-  });
-
-  test("with no shares, the grid unless focus mode picks one", () => {
-    expect(resolveStageFocusKeys({ tiles: [camera("a"), camera("b")], manualPinKey: null, focusMode: false })).toEqual([]);
-    expect(resolveStageFocusKeys({ tiles: [camera("a"), { ...camera("b"), speaking: true }], manualPinKey: null, focusMode: true })).toEqual(["b"]);
+  test("a watched share nobody sees is stopped; one in a window or behind your preview is not", () => {
+    const shares = [share("sara", 1), share("omid", 2), share("ava", 3)];
+    expect(unseenShares(shares, "sara", (key) => key === "ava").map((each) => each.key)).toEqual(["omid"]);
+    expect(unseenShares([...shares, share("me", 4, true, true)], "me", noWindows)).toEqual([]);
+    expect(unseenShares(shares, null, noWindows)).toEqual([]);
   });
 });
 
-describe("voice, video and share cards on the stage", () => {
-  const voiceOnly = (key: string) => ({ key, source: "camera" as const, cameraEnabled: false });
-  const onCamera = (key: string) => ({ key, source: "camera" as const, cameraEnabled: true, streamUrl: "http://local/camera.mjpg" });
-  const sharing = (key: string, watching: boolean) => ({ key, source: "screenshare" as const, cameraEnabled: false, watching, loading: watching });
-
-  test("a room where nobody is on camera has no video tiles", () => {
-    const { visual, cards, voice } = partitionStageTiles([voiceOnly("a"), voiceOnly("b")]);
-    expect(visual).toEqual([]);
-    expect(cards).toEqual([]);
-    expect(voice.map((tile) => tile.key)).toEqual(["a", "b"]);
+describe("the line under a name", () => {
+  const fine = { connectionQuality: "good" };
+  test("says nothing when there is nothing to say", () => {
+    expect(personNote(fine)).toBeNull();
   });
 
-  test("an unwatched share is a card, a watched one a tile, and order is kept", () => {
-    const { visual, cards, voice } = partitionStageTiles([voiceOnly("a"), onCamera("b"), sharing("c", false), sharing("d", true), voiceOnly("e")]);
-    expect(visual.map((tile) => tile.key)).toEqual(["b", "d"]);
-    expect(cards.map((tile) => tile.key)).toEqual(["c"]);
-    expect(voice.map((tile) => tile.key)).toEqual(["a", "e"]);
-  });
-
-  test("several watched shares and a camera are all tiles", () => {
-    const { visual, cards } = partitionStageTiles([onCamera("cam"), sharing("s1", true), sharing("s2", true), sharing("s3", true)]);
-    expect(visual.map((tile) => tile.key)).toEqual(["cam", "s1", "s2", "s3"]);
-    expect(cards).toEqual([]);
-  });
-
-  test("a share without a watch flag is not received, so it is not a tile", () => {
-    expect(isVisualTile({ source: "screenshare", cameraEnabled: false })).toBe(false);
-  });
-
-  test("a camera that is starting or failed still holds a tile so its state can be shown", () => {
-    expect(isVisualTile({ source: "camera", cameraEnabled: false, loading: true })).toBe(true);
-    expect(isVisualTile({ source: "camera", cameraEnabled: false, mediaError: "Camera capture could not start" })).toBe(true);
-    expect(isVisualTile({ source: "camera", cameraEnabled: false })).toBe(false);
-  });
-
-  test("a hidden camera keeps its place", () => {
-    expect(isVisualTile({ source: "camera", cameraEnabled: true })).toBe(true);
-  });
-});
-
-describe("grid columns", () => {
-  test("two shares sit side by side on a wide stage, and stack when narrow", () => {
-    expect(bestGridColumns(2, 1440, 860)).toBe(2);
-    expect(bestGridColumns(2, 516, 450)).toBe(1);
-  });
-
-  test("three shares on a wide stage use two rows rather than three thin columns", () => {
-    expect(bestGridColumns(3, 1440, 860)).toBe(2);
-  });
-
-  test("four cameras make a two by two grid", () => {
-    expect(bestGridColumns(4, 900, 460)).toBe(2);
+  test("what stops them being heard comes before what they chose", () => {
+    expect(personNote({ ...fine, connecting: true, away: true })?.kind).toBe("connecting");
+    expect(personNote({ connectionQuality: "lost", away: true })?.text).toBe("Connection lost");
+    expect(personNote({ connectionQuality: "poor" })?.kind).toBe("weak");
+    expect(personNote({ ...fine, away: true }, { yourTurn: true })?.kind).toBe("turn");
+    expect(personNote({ ...fine, away: true, loading: true })?.text).toBe("Back in a bit");
+    expect(personNote({ ...fine, loading: true })?.kind).toBe("starting");
   });
 });
 

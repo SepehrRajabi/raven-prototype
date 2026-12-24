@@ -193,7 +193,7 @@ and an app minimized mid-share pauses the share instead of ending it.
   while a published share is paused and `""` (deleted) otherwise; it sends only on change
   and starts empty on each connect. The viewer copies it onto that participant's screen
   share as `RemoteVideoTrackState.pausedReason`. The UI dims the picture and says why
-  (`MediaTile`, the share cards, the dock's share tooltip and icon, one toast).
+  (`SharedScreen`, the share prompts, the dock's share tooltip and icon, one toast).
 
 Linux (portal) and macOS (ScreenCaptureKit) have no watcher: what a minimized window does
 there is untested.

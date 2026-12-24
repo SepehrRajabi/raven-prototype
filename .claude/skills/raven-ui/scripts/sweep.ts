@@ -85,7 +85,7 @@ const RULES: Rule[] = [
     why: "Only media overlays sit on arbitrary video and may use black/white.",
     pattern: /\b(?:text|bg|border)-(?:white|black)(?:\/\d+)?\b|#[0-9a-fA-F]{6}\b/g,
     allowed: (file, line) =>
-      inFile(file, "MediaTile.tsx", "LiveMediaStage.tsx", "VoiceOverlayWindow.tsx", "PictureInPictureWindow.tsx", "HandMark.tsx") ? "label over video"
+      inFile(file, "SharedScreen.tsx", "VoiceOverlayWindow.tsx", "PictureInPictureWindow.tsx") ? "label over video"
         : inFile(file, "SatelliteCluster.tsx") && line.includes("bg-black/") ? "audio-source chips drawn over a video tile"
         : inFile(file, "dialog.tsx", "drawer.tsx", "SidebarGoTo.tsx") && line.includes("bg-black/") ? "modal scrim"
         : line.includes("#c42b1c") ? "Windows close-button convention"
@@ -105,7 +105,7 @@ const RULES: Rule[] = [
     why: "The live colour means someone is live or speaking. It is never a button, link, selection or accent.",
     pattern: /\b(?:bg|text|border|outline|ring)-live\b/g,
     allowed: (file, line) =>
-      inFile(file, "atoms.tsx", "SidebarLive.tsx", "SidebarTreeNests.tsx", "SidebarPeople.tsx", "SidebarRail.tsx", "SidebarGoTo.tsx", "DeviceDock.tsx", "LiveMediaStage.tsx", "badge.tsx", "VoiceOverlayWindow.tsx")
+      inFile(file, "atoms.tsx", "SidebarLive.tsx", "SidebarTreeNests.tsx", "SidebarPeople.tsx", "SidebarRail.tsx", "SidebarGoTo.tsx", "DeviceDock.tsx", "badge.tsx", "VoiceOverlayWindow.tsx")
         ? "live dot or glyph, you-are-here, the room someone is in, mic level, speaking"
         : inFile(file, "SidebarRow.tsx", "DockEntry.tsx") ? "Join, the one button in the live colour, and the count that follows it"
         : inFile(file, "TreeNestsSection.tsx") && line.includes('NestGlyph kind="voice" live') ? "glyph of a nest with people in it"
