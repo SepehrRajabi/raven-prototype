@@ -5,6 +5,7 @@ import type { LauncherNest, Nest } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { AvatarStack, LiveDot, type StackPerson } from "../atoms";
 import { displayNameFor, type RavenShellData, type RavenView } from "../state";
+import type { RoomJoin } from "../useRoomJoin";
 
 /** One quiet row at the top of a view: what this place is and what you can do. */
 export function ViewHeader({
@@ -135,20 +136,23 @@ export function LiveNestCard({
   nest,
   data,
   here,
-  canJoin,
+  offer,
   showTree = true,
   joinVariant = "default",
   onOpen,
+  onJoin,
 }: {
   nest: Nest | LauncherNest;
   data: RavenShellData;
   here: boolean;
-  canJoin: boolean;
+  /** What the Join button does now, from `useRoomJoin`. */
+  offer: ReturnType<RoomJoin["offer"]>;
   showTree?: boolean;
   /** "secondary" where the page already has its one primary button. */
   joinVariant?: "default" | "secondary";
-  /** The card and its Join button are one target: joining always passes the threshold. */
+  /** Clicking the card only looks. */
   onOpen: () => void;
+  onJoin: () => void;
 }) {
   const people = nestPeople(nest, data);
   const selfId = data.user?.id;
@@ -172,7 +176,7 @@ export function LiveNestCard({
         {here ? (
           <Button size="sm" variant="secondary" className="pointer-events-auto relative" onClick={onOpen}>Return</Button>
         ) : (
-          <Button size="sm" variant={joinVariant} className="pointer-events-auto relative" disabled={!canJoin} onClick={onOpen}>Join…</Button>
+          <Button size="sm" variant={joinVariant} className="pointer-events-auto relative" disabled={offer !== "join"} onClick={onJoin}>{offer === "entering" ? "Joining…" : "Join"}</Button>
         )}
       </div>
     </div>

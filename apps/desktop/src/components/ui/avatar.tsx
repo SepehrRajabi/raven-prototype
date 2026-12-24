@@ -3,18 +3,24 @@ import { freshAvatarSrc, useAvatarVersions } from "@/lib/avatarVersions";
 import { personStyle } from "@/lib/personColor";
 import { cn } from "@/lib/utils";
 
+/** Arabic-script letters join, so two initials of a Persian name would read as a word. */
+const JOINING_SCRIPT = /\p{Script=Arabic}/u;
+
+export function initialsOf(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  return words
+    .slice(0, JOINING_SCRIPT.test(words[0] ?? "") ? 1 : 2)
+    .map((word) => [...word][0].toUpperCase())
+    .join("");
+}
+
 export function Avatar({ name, person, src: givenSrc, className, onOpen }: { name: string; /** Whose picture this is. Their initials then sit on their own colour. */ person?: string; src?: string; className?: string; /** Makes the picture, when there is one, a button that opens it. */ onOpen?: () => void }) {
   // A person who changes their picture bumps its version; this swaps a mounted one.
   useAvatarVersions();
   const src = givenSrc ? freshAvatarSrc(givenSrc) : givenSrc;
   const [imageFailed, setImageFailed] = useState(false);
   useEffect(() => setImageFailed(false), [src]);
-  const initials = name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
-    .join("");
+  const initials = initialsOf(name);
   const image = <img src={src} alt="" draggable={false} className="h-full w-full rounded-[inherit] object-cover" onError={() => setImageFailed(true)} />;
   return (
     <div

@@ -80,9 +80,9 @@ export function useRoomJoin({
       .enter(nestId, { muted: nest.door === "quiet" })
       .then((result) => {
         const now = viewRef.current;
-        // A space's page gives way to the room; anything else you are reading stays.
+        // Home and a space's page give way to the room; anything else you are reading stays.
         if (result === "waiting") onNavigate(nestView(nest));
-        else if (result === "joined" && now.kind === "tree" && now.id === nest.treeId) onNavigate({ kind: "nest", id: nestId });
+        else if (result === "joined" && (now.kind === "home" || (now.kind === "tree" && now.id === nest.treeId))) onNavigate({ kind: "nest", id: nestId });
       })
       .catch((failure: unknown) => {
         if (refusedForKnock(failure)) onNavigate(nestView(nest));

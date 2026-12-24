@@ -1246,7 +1246,13 @@ impl AudioEngine {
         // the tracks are published, so a listener knows a screen share's sound when it sees
         // it. Only re-send when it changes (this runs on every mixer mutation, incl. fader
         // ticks) or when a full reconnect replaced it with the token's metadata.
-        if let Some(json) = encode_shared_meta(shared_track_meta(sources)) {
+        // While entry is held LiveKit refuses this; opening it reconciles again.
+        let shared_meta = if self.entry_held {
+            None
+        } else {
+            encode_shared_meta(shared_track_meta(sources))
+        };
+        if let Some(json) = shared_meta {
             if json != self.published_meta || room.local_participant().metadata() != json {
                 let metadata_room = Arc::clone(&room);
                 let metadata = json.clone();

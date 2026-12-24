@@ -417,6 +417,8 @@ function LiveRow({ nest, data, here, offer, onJoin, caption, meta, onNavigate, c
   const people = roomParticipants(nest, session);
   const door = DOOR_WORDS[nest.door ?? "open"];
   const note = [caption, door].filter(Boolean).join(" · ");
+  // A line for marks is kept only where the room shows any.
+  const marks = people.some((person) => person.muted || person.camera || person.screen) || Boolean(nest.outside && (nest.outside.muted || nest.outside.camera || nest.outside.screen));
   return (
     <div
       data-rv="live-room"
@@ -454,6 +456,7 @@ function LiveRow({ nest, data, here, offer, onJoin, caption, meta, onNavigate, c
               id={person.userId}
               name={names.get(person.userId) ?? person.displayName}
               size="sm"
+              marks={marks}
               speaking={here ? Boolean(media.speakingActivity[person.userId]?.speaking) : person.speaking}
               muted={person.muted}
               camera={person.camera}

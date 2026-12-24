@@ -16,6 +16,7 @@ import { PRESENCE, type RavenShellData, type RavenView, type ShellPerson } from 
 import { focusGlobalSearch } from "../searchFocus";
 import { usePendingActions } from "../usePendingActions";
 import { useChatState } from "../useChat";
+import { useRoomJoin } from "../useRoomJoin";
 import type { RavenMediaAdapterState } from "../useRavenMediaAdapter";
 import type { NestEntryController } from "../useNestEntry";
 import { NameDialog } from "./dialogs";
@@ -51,7 +52,7 @@ export function HomeView({
   const openPeople = data.people
     .filter((person) => person.presence === "open" && person.activeNestIds.length === 0)
     .sort((a, b) => reachRank(a) - reachRank(b) || a.name.localeCompare(b.name));
-  const canJoin = !entry.enteringNestId && media.phase !== "joining" && media.phase !== "leaving";
+  const rooms = useRoomJoin({ data, media, entry, chat, view: { kind: "home" }, onNavigate });
 
   const chatState = useChatState(chat);
   const unread = useMemo(() => unreadConversations(chatState ? Object.values(chatState.conversations).map(({ summary }) => summary) : []), [chatState]);
@@ -71,7 +72,6 @@ export function HomeView({
   const firstRun = data.trees.length === 0;
   const nobodyAround = data.pending.length === 0 && liveNests.length === 0 && unread.length === 0 && openPeople.length === 0;
 
-  // Joining always passes the threshold, so the person sees what they will reveal first.
   const open = (nestId: string) => onNavigate({ kind: "nest", id: nestId });
 
   const username = data.user?.username;
@@ -106,7 +106,8 @@ export function HomeView({
                     nest={nest}
                     data={data}
                     here={media.activeNestId === nest.id}
-                    canJoin={canJoin}
+                    offer={rooms.offer(nest)}
+                    onJoin={() => rooms.join(nest.id)}
                     onOpen={() => onNavigate(nestView(nest))}
                   />
                 ))}

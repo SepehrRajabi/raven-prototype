@@ -40,6 +40,7 @@ import { personNestAction, personStatus } from "../people";
 import { displayNameFor, PRESENCE, type RavenShellData, type RavenView, type ShellPerson } from "../state";
 import type { NestEntryController } from "../useNestEntry";
 import { useProfileKnock } from "../useProfileKnock";
+import { useRoomJoin } from "../useRoomJoin";
 import type { RavenMediaAdapterState } from "../useRavenMediaAdapter";
 import { useChatSelector, useConversation, useWindowActive } from "../useChat";
 import { ViewHeader } from "./shared";
@@ -569,7 +570,7 @@ function OpenConversation({
                 onUnpin={unpin}
               />
             ) : null}
-            {peer ? <PersonActions person={peer} data={data} media={media} entry={entry} onNavigate={onNavigate} /> : null}
+            {peer ? <PersonActions person={peer} conversationId={conversation.summary.id} chat={chat} data={data} media={media} entry={entry} onNavigate={onNavigate} /> : null}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button size="icon-sm" variant="ghost" aria-label={`More for ${name}`}>
@@ -797,12 +798,16 @@ function OpenConversation({
  */
 function PersonActions({
   person,
+  conversationId,
+  chat,
   data,
   media,
   entry,
   onNavigate,
 }: {
   person: ShellPerson;
+  conversationId: string;
+  chat: ChatStore;
   data: RavenShellData;
   media: RavenMediaAdapterState;
   entry: NestEntryController;
@@ -811,14 +816,13 @@ function PersonActions({
   const knock = useProfileKnock(data, person.id);
   const helpId = useId();
   const where = personNestAction(person, data, { activeNestId: media.activeNestId, entering: Boolean(entry.pending) || media.phase === "joining" });
-  // Joining always passes the threshold, so the person sees what they will reveal first.
-  const join = (nestId: string) => onNavigate({ kind: "nest", id: nestId });
+  const rooms = useRoomJoin({ data, media, entry, chat, view: { kind: "chat", id: conversationId }, onNavigate });
   return (
     <>
       {where?.action === "join" ? (
-        <Button size="sm" onClick={() => join(where.nest.id)} aria-label={`Join ${where.nest.name}…`} title={`Join ${person.name} in ${where.nest.name}…`}>
+        <Button size="sm" onClick={() => rooms.join(where.nest.id)} aria-label={`Join ${where.nest.name}`} title={`Join ${person.name} in ${where.nest.name}`}>
           <LogIn className="h-4 w-4" />
-          Join…
+          Join
         </Button>
       ) : where?.action === "open" ? (
         <Button size="sm" variant="secondary" className="max-w-48" onClick={() => onNavigate({ kind: "nest", id: where.nest.id })}>

@@ -1,6 +1,6 @@
 import { memo, useCallback, useRef, useState, type CSSProperties } from "react";
 import { Coffee, HeadphoneOff, Loader2, MicOff, MonitorUp, MoreHorizontal, PictureInPicture2, VideoOff, Wifi, WifiOff } from "lucide-react";
-import { Avatar } from "@/components/ui/avatar";
+import { Avatar, initialsOf } from "@/components/ui/avatar";
 import { Tooltip } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { personStyle } from "@/lib/personColor";
@@ -15,7 +15,6 @@ import { ListeningMark, ServerVoiceMark } from "../VoiceModeration";
 import { WatchingMark } from "../WatcherStack";
 import type { StageMode } from "./layouts";
 import { useInitialLift } from "./initialLift";
-import { initialsFrom } from "./names";
 import type { StageEngine } from "./stageEngine";
 import type { FaceActions, StageFace } from "./stageTypes";
 
@@ -84,7 +83,7 @@ export const Face = memo(function Face({
     return () => engine.face(key, null);
   }, [engine, key]);
 
-  const initials = initialsFrom(tile.displayName);
+  const initials = initialsOf(tile.displayName);
   const pictureRef = useRef<HTMLDivElement | null>(null);
   const lift = useInitialLift([...initials].length === 1 ? initials : null, pictureRef);
 
@@ -141,7 +140,7 @@ export const Face = memo(function Face({
             style={lift ? { "--lift": lift } as CSSProperties : undefined}
             className={cn("raven-face-picture", tile.connecting && "raven-connecting-avatar", tile.away && !tile.connecting && "raven-away-avatar")}
           >
-            <Avatar name={initials} person={face.userId} src={api.userAvatarUrl(face.userId)} className="h-full w-full rounded-[inherit] text-[length:inherit]" />
+            <Avatar name={tile.displayName} person={face.userId} src={api.userAvatarUrl(face.userId)} className="h-full w-full rounded-[inherit] text-[length:inherit]" />
             {playing ? (
               <VideoSurface
                 src={tile.streamUrl!}
