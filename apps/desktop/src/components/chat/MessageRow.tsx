@@ -1,5 +1,5 @@
 import { memo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, Bookmark, CalendarClock, Check, CheckCheck, CheckCircle2, CircleStop, Clock, Shield, ChevronDown, Copy, CornerUpLeft, Download, EyeOff, Forward, MoreHorizontal, Pencil, Pin, PinOff, SmilePlus, Trash2, Users } from "lucide-react";
+import { AlertCircle, Bookmark, CalendarClock, Check, CheckCircle2, CircleStop, Shield, Copy, CornerUpLeft, Download, EyeOff, Forward, MoreHorizontal, Pencil, Pin, PinOff, SmilePlus, Trash2, Users } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -8,7 +8,9 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { canShow, messageExcerpt, onlyPictures, summaryOf } from "@/lib/chat/attachments";
 import type { ReactionLimits } from "@/lib/chat/attachments";
-import { QUICK_REACTIONS } from "@/lib/chat/reactions";
+import { personStyle } from "@/lib/personColor";
+import { recentEmoji, recordEmoji } from "@/lib/emoji/prefs";
+import { bodyDirection, timePlace, type Direction, type TimePlace } from "@/lib/chat/timePlacement";
 import { failureText } from "@/lib/chat/errors";
 import { pinActions, pinTooltip } from "@/lib/chat/pins";
 import { libraryApi } from "@/lib/library/libraryApi";
@@ -61,18 +63,21 @@ function Decorations({ dayHeading, newDivider }: { dayHeading?: string; newDivid
 /** The quoted line above a reply. Clicking it goes to the original when there is one to go to. */
 function ReplyQuote({ reply, resolve, onOpen }: { reply: ChatReplyRef; /** Names the people and nests the original mentions. */ resolve?: MentionResolver; onOpen?: () => void }) {
   const text = reply.unavailable ? "Original message isn’t available" : reply.deleted ? "Message deleted" : mentionsAsText(messageExcerpt(reply.excerpt, reply.attachments), resolve);
+  const person = reply.senderId && !reply.unavailable ? reply.senderId : undefined;
   const content = (
     <>
-      {reply.senderName && !reply.unavailable ? <span className="block truncate text-caption font-medium"><bdi>{reply.senderName}</bdi></span> : null}
+      {reply.senderName && !reply.unavailable ? <span className={cn("block truncate text-caption font-semibold", person && "raven-person-name")}><bdi>{reply.senderName}</bdi></span> : null}
       {/* The excerpt reads in its own direction but lines up with the name and the bar, not
           with the far edge: match-parent aligns to the start of the quote, not of the text. */}
-      <span dir="auto" className={cn("block truncate text-caption [text-align:match-parent]", reply.unavailable || reply.deleted ? "italic text-subtle" : "text-muted-foreground")}>{text}</span>
+      <span dir="auto" className={cn("block truncate text-small [text-align:-webkit-match-parent]", reply.unavailable || reply.deleted ? "italic text-subtle" : "raven-bubble-quiet")}>{text}</span>
     </>
   );
-  const className = "mb-1 block w-full min-w-0 border-s-2 border-subtle ps-2 text-start";
-  if (!onOpen || reply.unavailable || !reply.seq) return <div className={className}>{content}</div>;
+  // The bar and the name are in their colour, so a reply shows whose words it answers.
+  const className = cn("mb-1 mt-0.5 block w-full min-w-0 rounded-chip border-s-[3px] bg-foreground/[0.07] py-1 pe-2.5 ps-2 text-start", person ? "raven-person raven-person-edge" : "border-subtle");
+  const style = person ? personStyle(person) : undefined;
+  if (!onOpen || reply.unavailable || !reply.seq) return <div className={className} style={style}>{content}</div>;
   return (
-    <button type="button" onClick={onOpen} aria-label="Go to the original message" className={cn(className, "rounded-e-chip transition-colors hover:bg-foreground/5")}>
+    <button type="button" onClick={onOpen} aria-label="Go to the original message" className={cn(className, "transition-colors hover:bg-foreground/[0.11]")} style={style}>
       {content}
     </button>
   );
@@ -122,10 +127,14 @@ export function ForwardedFrom({ origin, onOpenPerson, onOpenSource }: { origin: 
   );
 }
 
-export type DeliveryStatus = "sent" | "read";
+export type DeliveryStatus = "waiting" | "sent" | "read";
 
 export interface MessageRowProps {
   message: ChatMessage;
+  /** This message has not been acknowledged by the server yet; `message` is made from it. */
+  pending?: PendingMessage;
+  onRetry?: (pending: PendingMessage) => void;
+  onDiscard?: (pending: PendingMessage) => void;
   mine: boolean;
   me: string;
   /** Leave room for avatars: true where more than two people talk. */
@@ -133,6 +142,10 @@ export interface MessageRowProps {
   /** Show who wrote it: on the first message of a run, where there are avatars. */
   showSender: boolean;
   continuation: boolean;
+  /** The last message of a run: it has the run's corner, and the sender's picture beside it. */
+  last?: boolean;
+  /** Names the run, so its picture can stay where it is while the run goes on. */
+  run?: string;
   status?: DeliveryStatus;
   /** The current copy of the message this replies to, when it is loaded. */
   parent?: ChatMessage;
@@ -213,29 +226,39 @@ function PinMark({ pin, me }: { pin: ChatPin; me: string }) {
   );
 }
 
-/** The time, and for my own messages whether it has been read. */
-function MessageMeta({ message, mine, me, deleted, status, overImage, alignStart, className }: { message: ChatMessage; mine: boolean; me: string; deleted: boolean; status?: DeliveryStatus; overImage?: boolean; alignStart?: boolean; className?: string }) {
+const TICK_WORDS: Record<DeliveryStatus, string> = { waiting: "Sending", sent: "Sent", read: "Read" };
+
+/** One drawing whose lines move between the three states, so a message being sent never blinks. */
+function Tick({ status }: { status: DeliveryStatus }) {
   return (
-    <div
-      className={cn(
-        "flex items-center justify-end gap-1 text-caption",
-        alignStart && "justify-start",
-        // Over a picture the colours behind are anyone's guess, so it gets a scrim.
-        overImage ? "pointer-events-none absolute bottom-1.5 right-1.5 rounded-chip bg-black/55 px-1.5 py-0.5 text-white backdrop-blur-md" : "mt-0.5 text-subtle",
-        className,
-      )}
-    >
+    <svg className="raven-tick" data-state={status} viewBox="0 0 16 12" role="img" aria-label={TICK_WORDS[status]}>
+      <path data-part="clock" d="M8 3v3.5l2 1M8 1.2a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 0 0 0-9.6z" />
+      <path data-part="first" pathLength="1" d="m2 6.5 2.5 2.5 5-6" />
+      <path data-part="second" pathLength="1" d="m8 8.5.6.5 5-6" />
+    </svg>
+  );
+}
+
+/** The message just jumped to. The style is spelled out because `cn` takes "outline" and "outline-2" for the same thing and keeps one. */
+const MARKED = "[outline-style:solid] outline-2 outline-ring";
+
+const META_PLACE: Record<TimePlace, string> = {
+  // On the last line of text: 16 px in a line of 22, set down so the two share a baseline.
+  line: "raven-meta float-end ms-2.5 mt-1",
+  below: "raven-meta mt-1 justify-end",
+  // Over a picture the colours behind are anyone's guess, so it gets a scrim.
+  over: "pointer-events-none absolute bottom-1.5 right-1.5 rounded-chip bg-black/55 px-1.5 text-white backdrop-blur-md",
+};
+
+/** The time, and for my own messages how far it has got. Spans, since it stands inside a line of text. */
+function MessageMeta({ message, me, deleted, status, failed, place, dir, className }: { message: ChatMessage; me: string; deleted: boolean; status?: DeliveryStatus; failed?: boolean; place: TimePlace; dir?: Direction; className?: string }) {
+  return (
+    <span dir={dir} className={cn("flex h-4 select-none items-center gap-1 whitespace-nowrap text-caption", META_PLACE[place], className)}>
       {message.pin && !deleted ? <PinMark pin={message.pin} me={me} /> : null}
       {message.editedAt && !deleted ? <span title={`Edited ${fullTime(message.editedAt)}`}>edited</span> : null}
-      <time dateTime={message.createdAt} title={fullTime(message.createdAt)} className="tabular-nums">{clockTime(message.createdAt)}</time>
-      {mine && !deleted ? (
-        status === "read" ? (
-          <CheckCheck className={cn("h-3.5 w-3.5", !overImage && "text-muted-foreground")} aria-label="Read" />
-        ) : (
-          <Check className="h-3.5 w-3.5" aria-label="Sent" />
-        )
-      ) : null}
-    </div>
+      <time dir="ltr" dateTime={message.createdAt} title={fullTime(message.createdAt)} className="tabular-nums">{clockTime(message.createdAt)}</time>
+      {failed ? <AlertCircle className={cn("h-3.5 w-3.5", place !== "over" && "text-destructive")} role="img" aria-label="Not sent" /> : status && !deleted ? <Tick status={status} /> : null}
+    </span>
   );
 }
 
@@ -251,8 +274,8 @@ function RavenMessageRow({ message, dayHeading, newDivider, onOpenSpace }: { mes
     <div>
       <Decorations dayHeading={dayHeading} newDivider={newDivider} />
       <div className="flex items-start gap-2 pt-2.5">
-        <RavenAvatar className="h-7 w-7" />
-        <div className="min-w-0 max-w-[min(100%,34rem)] rounded-card bg-secondary px-3 py-1.5">
+        <RavenAvatar className="h-[34px] w-[34px] self-end" />
+        <div data-bubble className="raven-bubble min-w-0 max-w-[min(100%,34rem)] rounded-panel rounded-bl-[5px] bg-bubble-theirs px-3 pb-2 pt-[7px]">
           <div className="flex items-center gap-1.5 text-caption">
             <span className="font-medium text-muted-foreground">Raven</span>
             <SystemBadge />
@@ -263,12 +286,12 @@ function RavenMessageRow({ message, dayHeading, newDivider, onOpenSpace }: { mes
           ) : admin ? (
             <>
               <p className="pt-0.5 text-caption text-subtle">From the server admin</p>
-              <p dir="auto" className="whitespace-pre-wrap break-words text-body text-foreground">{message.system?.text ?? ""}</p>
+              <p dir="auto" className="whitespace-pre-wrap break-words text-[15px] leading-[22px] text-foreground">{message.system?.text ?? ""}</p>
             </>
           ) : (
             <p className="text-body text-muted-foreground">{UNKNOWN_RAVEN_MESSAGE}</p>
           )}
-          <time className="mt-0.5 block text-caption tabular-nums text-subtle" dateTime={message.createdAt} title={fullTime(message.createdAt)}>{clockTime(message.createdAt)}</time>
+          <time className="raven-meta mt-1 block text-end text-caption tabular-nums" dateTime={message.createdAt} title={fullTime(message.createdAt)}>{clockTime(message.createdAt)}</time>
         </div>
       </div>
     </div>
@@ -301,17 +324,19 @@ function EventInvitation({ system, onOpenSpace }: { system: ChatSystemPayload; o
 
 /** One message in a conversation. */
 export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
-  const { message, mine, showSender, continuation, status, parent } = props;
+  const { message, mine, showSender, continuation, parent } = props;
   const [menuOpen, setMenuOpen] = useState(false);
   // Reply and Edit move to the composer. An open menu keeps focus to itself and hands it to
   // its trigger as it closes, so they wait until it has closed.
   const writeAfterMenu = useRef<(() => void) | null>(null);
   const [reactionOpen, setReactionOpen] = useState(false);
-  const [fullPicker, setFullPicker] = useState(false);
+  // The menu hands over to the drawer once it has closed, so the two never fight over focus.
+  const reactAfterMenu = useRef(false);
+  const { pending } = props;
   const [privacyOpen, setPrivacyOpen] = useState(false);
   // Swipe left to reply, wherever the Reply button would show.
   const swipe = useSwipeToReply({
-    disabled: !props.canReply || message.kind === "system" || Boolean(message.deletedAt) || Boolean(props.selecting),
+    disabled: !props.canReply || Boolean(pending) || message.kind === "system" || Boolean(message.deletedAt) || Boolean(props.selecting),
     onReply: () => props.onReply(message),
   });
 
@@ -334,12 +359,18 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
     ? { id: parent.id, seq: parent.seq, senderId: parent.senderId, senderName: parent.senderName, deleted: Boolean(parent.deletedAt), excerpt: parent.deletedAt ? undefined : excerptOf(parent.body), attachments: parent.deletedAt ? undefined : summaryOf(parent) }
     : message.replyTo;
   const attachments = !deleted ? message.attachments ?? [] : [];
+  const failed = pending?.state === "failed";
+  const waitingFiles = pending?.attachments ?? [];
+  const library = pending?.library;
   const hasText = message.body.trim() !== "";
   // Pictures with nothing to say about them stand on their own, without a bubble.
   const origin = !deleted ? message.origin : undefined;
   const poll = !deleted ? message.poll : undefined;
-  const bareEmoji = !deleted && !poll && !origin && attachments.length === 0 && !reply && emojiOnlyCount(message.body) > 0;
-  const bare = bareEmoji || (!origin && attachments.length > 0 && !hasText && !reply && onlyPictures(attachments));
+  const holdsFiles = attachments.length > 0 || waitingFiles.length > 0 || Boolean(library);
+  const bareEmoji = !deleted && !poll && !origin && !holdsFiles && !reply && emojiOnlyCount(message.body) > 0;
+  const pictures = Boolean(library) || onlyPictures(pending ? waitingFiles.map(({ kind }) => ({ kind, source: "stored" as const })) : attachments);
+  const barePictures = !origin && holdsFiles && !hasText && !reply && pictures;
+  const bare = bareEmoji || barePictures;
   const shown = attachments.filter(canShow);
   // The server copies a file only once it has all of it.
   const copyable = canCopy(message);
@@ -387,7 +418,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
     );
   };
 
-  const canReact = Boolean(props.reactionLimits && props.canReply && !deleted && props.onReact);
+  const canReact = Boolean(props.reactionLimits && props.canReply && !deleted && !pending && props.onReact);
   const react = (emoji: string) => {
     setReactionOpen(false);
     setMenuOpen(false);
@@ -399,36 +430,55 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
     reactions={message.reactions!} me={props.me} align={align} limits={props.reactionLimits!}
     canSend={props.canReply} nameOf={props.nameOf ?? (() => "Someone")} onReact={react}
   /> : null;
-  // One look for the quick row, in the popover and at the top of the menu.
-  const quickClass = (emoji: string) => cn(
-    "group/quick flex h-9 w-9 items-center justify-center rounded-full p-0 text-[22px] leading-none transition-colors hover:bg-secondary focus:bg-secondary",
-    yours(emoji) && "bg-foreground/[0.16] ring-1 ring-inset ring-foreground/25",
+  const recent = canReact && menuOpen ? recentEmoji().slice(0, 6) : [];
+
+  const inSaved = Boolean(props.inSaved);
+  const status = props.status === "waiting" || (mine && !inSaved) ? props.status ?? (mine && !inSaved ? "sent" : undefined) : undefined;
+  const direction = hasText && !deleted ? bodyDirection(message.body) : "ltr";
+  // A message of words alone reads one way as a whole: its name, its quote and its
+  // reactions start where its text does.
+  const wordsOnly = !holdsFiles && !poll && !origin && !message.linkPreview;
+  const time = timePlace({ body: message.body, bareEmoji, barePictures, deleted, after: Boolean(poll || (!deleted && message.linkPreview)), reactions: hasChips });
+  const meta = (place: TimePlace, className?: string) => (
+    <MessageMeta message={message} me={props.me} deleted={deleted} status={status} failed={failed} place={place} dir={place === "below" ? direction : undefined} className={className} />
   );
-  const quickEmoji = (emoji: string) => (
-    <span className="transition-transform duration-150 group-hover/quick:scale-[1.15] motion-reduce:transition-none">{emoji}</span>
-  );
+  const files = (footer?: ReactNode) => {
+    if (library) {
+      const box = libraryBox(library.kind, library.width, library.height);
+      return (
+        <div className="relative max-w-full" style={{ width: box.width }}>
+          <LibraryMedia media={library} width={box.width} height={box.height} />
+          {footer}
+        </div>
+      );
+    }
+    if (pending) return waitingFiles.length > 0 ? <PendingAttachments attachments={waitingFiles} footer={footer} /> : null;
+    return (
+      <MessageAttachments
+        conversationId={message.conversationId}
+        attachments={attachments}
+        senderName={mine ? "you" : message.senderName}
+        mine={mine}
+        onOpen={(attachment) => props.onOpenImage(message, attachment)}
+        footer={footer}
+      />
+    );
+  };
+  const sender = showSender && !mine ? (
+    <div className="truncate text-small font-semibold">
+      <PersonLink message={message} onOpenPerson={props.onOpenPerson} className="max-w-full truncate hover:underline"><bdi className="raven-person raven-person-name" style={personStyle(message.senderId)}>{message.senderName}</bdi></PersonLink>
+    </div>
+  ) : null;
 
   const actions = (
     <div className={cn("flex shrink-0 items-center self-center", menuOpen || reactionOpen ? "opacity-100" : "pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100")}>
-      {canReact ? <Popover open={reactionOpen} onOpenChange={(open) => { setReactionOpen(open); if (open) setFullPicker(false); }}>
+      {canReact ? <Popover open={reactionOpen} onOpenChange={setReactionOpen}>
         <Tooltip label="React"><PopoverTrigger asChild>
           <button type="button" aria-label="React" className="flex h-7 w-7 items-center justify-center rounded-control text-subtle transition-colors hover:bg-secondary hover:text-foreground"><SmilePlus className="h-4 w-4" /></button>
         </PopoverTrigger></Tooltip>
-        <PopoverContent side="top" align={mine ? "end" : "start"} className={fullPicker ? "w-auto p-0" : "w-auto rounded-full p-1"} onCloseAutoFocus={returnFocusToKeyboardOnly}>
-          {fullPicker ? <EmojiPicker autoFocus onPick={react} /> : <div className="flex items-center gap-0.5" onKeyDown={(event) => {
-            if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
-            event.preventDefault();
-            const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
-            const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-            const step = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
-            buttons[(index + step + buttons.length) % buttons.length]?.focus();
-          }}>
-            {QUICK_REACTIONS.map((emoji) => <button key={emoji} type="button" aria-label={`React with ${emoji}`} aria-pressed={Boolean(yours(emoji))} onClick={() => react(emoji)} className={quickClass(emoji)}>{quickEmoji(emoji)}</button>)}
-            <span className="mx-0.5 h-5 w-px bg-border" aria-hidden />
-            <Tooltip label="More emoji">
-              <button type="button" aria-label="More emoji" onClick={() => setFullPicker(true)} className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"><ChevronDown className="h-4 w-4" /></button>
-            </Tooltip>
-          </div>}
+        {/* The whole drawer at once, with the emoji you used lately first. */}
+        <PopoverContent side="top" align={mine ? "end" : "start"} className="w-auto p-0" onCloseAutoFocus={returnFocusToKeyboardOnly}>
+          <EmojiPicker autoFocus onPick={react} />
         </PopoverContent>
       </Popover> : null}
       {props.canReply && !deleted ? (
@@ -445,13 +495,19 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align={mine ? "end" : "start"} onCloseAutoFocus={(event) => {
+          if (reactAfterMenu.current) {
+            reactAfterMenu.current = false;
+            event.preventDefault();
+            setReactionOpen(true);
+            return;
+          }
           const write = writeAfterMenu.current;
           if (!write) return returnFocusToKeyboardOnly(event);
           writeAfterMenu.current = null;
           event.preventDefault();
           write();
         }}>
-          {canReact ? <>
+          {canReact ? recent.length > 0 ? <>
             <div className="flex gap-0.5" onKeyDown={(event) => {
               if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
               event.preventDefault();
@@ -460,10 +516,27 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
               const index = items.indexOf(document.activeElement as HTMLElement);
               items[(index + (event.key === "ArrowLeft" ? -1 : 1) + items.length) % items.length]?.focus();
             }}>
-              {QUICK_REACTIONS.map((emoji) => <DropdownMenuItem key={emoji} aria-label={`React with ${emoji}`} onSelect={() => react(emoji)} className={quickClass(emoji)}>{quickEmoji(emoji)}</DropdownMenuItem>)}
+              {recent.map((emoji) => (
+                <DropdownMenuItem
+                  key={emoji}
+                  aria-label={`React with ${emoji}`}
+                  onSelect={() => { recordEmoji(emoji); react(emoji); }}
+                  className={cn("flex h-9 w-9 items-center justify-center rounded-control p-0 text-[22px] leading-none", yours(emoji) && "bg-foreground/[0.16] ring-1 ring-inset ring-foreground/25")}
+                >
+                  {emoji}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuItem aria-label="More emoji" onSelect={() => { reactAfterMenu.current = true; }} className="flex h-9 w-9 items-center justify-center rounded-control p-0">
+                <SmilePlus className="text-muted-foreground" />
+              </DropdownMenuItem>
             </div>
             <DropdownMenuSeparator />
-          </> : null}
+          </> : (
+            <DropdownMenuItem onSelect={() => { reactAfterMenu.current = true; }}>
+              <SmilePlus className="text-muted-foreground" />
+              React…
+            </DropdownMenuItem>
+          ) : null}
           {props.canReply && !deleted ? (
             <DropdownMenuItem onSelect={() => { writeAfterMenu.current = () => props.onReply(message); }}>
               <CornerUpLeft className="text-muted-foreground" />
@@ -583,9 +656,9 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
       </span>
       <div
         ref={swipe.rowRef}
-        className={cn("group flex touch-pan-y items-end gap-2", continuation ? "pt-0.5" : "pt-2.5", mine && "flex-row-reverse", props.selecting && "min-w-0 flex-1")}
+        className={cn("group relative flex touch-pan-y items-end gap-2", continuation ? "pt-0.5" : "pt-2.5", mine ? "flex-row-reverse" : props.withAvatars && "ps-[42px]", props.selecting && "min-w-0 flex-1")}
         onContextMenu={(event) => {
-          if (props.selecting) {
+          if (props.selecting || pending) {
             event.preventDefault();
             return;
           }
@@ -595,61 +668,52 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
           setMenuOpen(true);
         }}
       >
-        {!mine && props.withAvatars ? (
-          <span className="w-7 shrink-0 self-start">
-            {showSender ? <PersonLink message={message} onOpenPerson={props.onOpenPerson} className="block rounded-full"><Avatar name={message.senderName} person={message.senderId} src={api.userAvatarUrl(message.senderId)} className="h-7 w-7" /></PersonLink> : null}
+        {/* Beside the last message of the run, and outside the flow: a run that goes on
+            moves the picture and changes no row's height. */}
+        {!mine && props.withAvatars && props.last !== false ? (
+          <span data-face={props.run ?? message.id} className="absolute bottom-0 left-0 h-[34px] w-[34px]">
+            <PersonLink message={message} onOpenPerson={props.onOpenPerson} className="block rounded-full"><Avatar name={message.senderName} person={message.senderId} src={api.userAvatarUrl(message.senderId)} className="h-[34px] w-[34px]" /></PersonLink>
           </span>
         ) : null}
         {bare ? (
-          <div className={cn("min-w-0 max-w-[min(100%,34rem)] rounded-control transition-colors", props.highlighted && "outline outline-2 outline-ring")}>
-            {showSender && !mine ? <div className="truncate pb-0.5 text-caption font-medium text-muted-foreground"><PersonLink message={message} onOpenPerson={props.onOpenPerson} className="max-w-full truncate hover:underline"><bdi>{message.senderName}</bdi></PersonLink></div> : null}
+          <div data-bubble className={cn("min-w-0 max-w-[min(34rem,78%)] rounded-control", props.highlighted && MARKED)}>
+            {sender}
             {bareEmoji ? <>
               <MessageText body={message.body} mentions={props.mentions} />
               {hasChips ? <div className="mt-1">{chips(mine ? "end" : "start")}</div> : null}
-              <MessageMeta message={message} mine={mine && !props.inSaved} me={props.me} deleted={deleted} status={status} alignStart={!mine} />
-            </> : <MessageAttachments
-              conversationId={message.conversationId}
-              attachments={attachments}
-              senderName={mine ? "you" : message.senderName}
-              mine={mine}
-              onOpen={(attachment) => props.onOpenImage(message, attachment)}
-              footer={<MessageMeta message={message} mine={mine && !props.inSaved} me={props.me} deleted={deleted} status={status} overImage />}
-            />}
-            {!bareEmoji && hasChips ? <div className="mt-1">{chips(mine ? "end" : "start")}</div> : null}
+              {meta("below", mine ? undefined : "justify-start")}
+            </> : <>
+              {files(meta("over"))}
+              {hasChips ? <div className="mt-1">{chips(mine ? "end" : "start")}</div> : null}
+            </>}
           </div>
         ) : (
           <div
+            data-bubble
+            dir={wordsOnly ? direction : undefined}
             className={cn(
-              "min-w-0 max-w-[min(100%,34rem)] rounded-card px-3 py-1.5 transition-colors",
-              mine ? "bg-bubble-mine" : "bg-bubble-theirs",
+              "raven-bubble min-w-0 max-w-[min(34rem,78%)] rounded-panel px-3 pb-2 pt-[7px]",
+              mine ? "raven-bubble-mine bg-bubble-mine" : "bg-bubble-theirs",
+              // The last of a run points at whoever wrote it.
+              props.last !== false && (mine ? "rounded-br-[5px]" : "rounded-bl-[5px]"),
               // A link card needs the width of a single picture (400px) inside the padding; the
               // percentage keeps a narrow window from pushing it past the edge.
-              !deleted && message.linkPreview && "min-w-[min(100%,424px)]",
+              !deleted && message.linkPreview && "min-w-[min(78%,424px)]",
               // A message that mentions you catches a thin edge of light on its side.
               !mine && !deleted && mentionsUser(message.body, props.me) && "shadow-[inset_2px_0_0_0_hsl(var(--live))]",
-              props.highlighted && "outline outline-2 outline-ring",
+              props.highlighted && MARKED,
             )}
           >
-            {showSender && !mine ? <div className="truncate text-caption font-medium text-muted-foreground"><PersonLink message={message} onOpenPerson={props.onOpenPerson} className="max-w-full truncate hover:underline"><bdi>{message.senderName}</bdi></PersonLink></div> : null}
+            {sender}
             {origin ? <ForwardedFrom origin={origin} onOpenPerson={props.onOpenPerson} onOpenSource={props.onOpenSource} /> : null}
-            {reply && !deleted ? <ReplyQuote reply={reply} resolve={props.mentions?.resolve} onOpen={reply.seq ? () => props.onOpenReply(reply.seq!) : undefined} /> : null}
-            {attachments.length > 0 ? (
-              <div className="-mx-1.5 mb-1 mt-0.5">
-                <MessageAttachments
-                  conversationId={message.conversationId}
-                  attachments={attachments}
-                  senderName={mine ? "you" : message.senderName}
-                  mine={mine}
-                  onOpen={(attachment) => props.onOpenImage(message, attachment)}
-                />
-              </div>
-            ) : null}
+            {reply && !deleted ? <ReplyQuote reply={reply} resolve={props.mentions?.resolve} onOpen={reply.seq && !pending ? () => props.onOpenReply(reply.seq!) : undefined} /> : null}
+            {holdsFiles ? <div className="-mx-1.5 mb-1 mt-0.5">{files()}</div> : null}
             {deleted ? (
-              <p className="text-body italic text-subtle">Message deleted</p>
+              <p className="flow-root text-[15px] italic leading-[22px] text-subtle">Message deleted{meta("line", "not-italic")}</p>
             ) : poll ? (
               <PollCard poll={poll} question={message.body} mine={mine} canVote={props.canReply && Boolean(props.onVote) && !props.selecting} nameOf={props.nameOf} onVote={props.onVote ?? (() => Promise.resolve())} source={origin?.source} onOpenSource={props.selecting ? undefined : props.onOpenSource} />
             ) : hasText ? (
-              <MessageText body={message.body} mentions={props.mentions} />
+              <MessageText body={message.body} mentions={props.mentions} end={time === "line" ? meta("line") : undefined} />
             ) : null}
             {!deleted && message.linkPreview ? (
               <LinkPreviewCard
@@ -661,18 +725,23 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
             ) : null}
             {hasChips ? (
               // Reactions share the last line with the time, as in a printed note's footer.
-              <div className="mt-1 flex flex-wrap items-end gap-x-3 gap-y-1">
+              <div className="mt-1.5 flex flex-wrap items-end gap-x-3 gap-y-1">
                 {chips("start")}
-                <MessageMeta message={message} mine={mine && !props.inSaved} me={props.me} deleted={deleted} status={status} className="ml-auto mt-0 h-7" />
+                {meta("below", "ms-auto mt-0")}
               </div>
-            ) : (
-              <MessageMeta message={message} mine={mine && !props.inSaved} me={props.me} deleted={deleted} status={status} />
-            )}
+            ) : time === "below" ? meta("below") : null}
           </div>
         )}
-        {props.selecting ? null : actions}
+        {props.selecting || pending ? null : actions}
       </div>
       </div>
+      {failed ? (
+        <div className="mt-1 flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-caption" role="alert">
+          <span className="text-destructive">Not sent. {pending.error && pending.error !== "Not sent." ? pending.error : "Nobody has seen this."}</span>
+          <button type="button" onClick={() => props.onRetry?.(pending)} className="rounded-chip px-1.5 py-0.5 font-medium text-foreground transition-colors hover:bg-secondary">Send again</button>
+          <button type="button" onClick={() => props.onDiscard?.(pending)} className="rounded-chip px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">Discard</button>
+        </div>
+      ) : null}
       {privacyOpen && poll && props.onPollPrivacy ? (
         <PollPrivacyDialog
           open={privacyOpen}
@@ -680,81 +749,6 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
           current={{ forwardable: poll.forwardable !== false, copyResults: poll.copyResults !== false, copyVoters: poll.copyVoters !== false }}
           onSave={props.onPollPrivacy}
         />
-      ) : null}
-    </div>
-  );
-});
-
-/** A message that has been written but not yet acknowledged by the server. */
-export const PendingRow = memo(function PendingRow({
-  pending,
-  mentions,
-  onRetry,
-  onDiscard,
-}: {
-  pending: PendingMessage;
-  mentions?: MentionContext;
-  onRetry: (pending: PendingMessage) => void;
-  onDiscard: (pending: PendingMessage) => void;
-}) {
-  const failed = pending.state === "failed";
-  const attachments = pending.attachments ?? [];
-  const hasText = pending.body.trim() !== "";
-  const bareEmoji = attachments.length === 0 && !pending.replyTo && emojiOnlyCount(pending.body) > 0;
-  const library = pending.library;
-  const bare = bareEmoji || ((onlyPictures(attachments.map(({ kind }) => ({ kind, source: "stored" }))) || library) && !hasText && !pending.replyTo);
-  const libraryView = (footer?: ReactNode) => {
-    if (!library) return null;
-    const box = libraryBox(library.kind, library.width, library.height);
-    return (
-      <div className="relative max-w-full" style={{ width: box.width }}>
-        <LibraryMedia media={library} width={box.width} height={box.height} />
-        {footer}
-      </div>
-    );
-  };
-  const meta = (overImage: boolean) => (
-    <div
-      className={cn(
-        "flex items-center justify-end gap-1 text-caption",
-        overImage ? "pointer-events-none absolute bottom-1.5 right-1.5 rounded-chip bg-black/55 px-1.5 py-0.5 text-white backdrop-blur-md" : "mt-0.5 text-subtle",
-      )}
-    >
-      {failed ? (
-        <AlertCircle className={cn("h-3.5 w-3.5", !overImage && "text-destructive")} aria-label="Not sent" />
-      ) : (
-        <>
-          <span>Sending…</span>
-          <Clock className="h-3.5 w-3.5" aria-hidden />
-        </>
-      )}
-    </div>
-  );
-  return (
-    <div className="flex flex-col items-end pt-2.5">
-      {bare ? (
-        <div className="min-w-0 max-w-[min(100%,34rem)]">
-          {bareEmoji ? <><MessageText body={pending.body} />{meta(false)}</> : library ? libraryView(meta(true)) : <PendingAttachments attachments={attachments} footer={meta(true)} />}
-        </div>
-      ) : (
-        <div className="min-w-0 max-w-[min(100%,34rem)] rounded-card bg-bubble-mine px-3 py-1.5">
-          {pending.replyTo ? <ReplyQuote reply={pending.replyTo} resolve={mentions?.resolve} /> : null}
-          {library ? <div className="-mx-1.5 mb-1 mt-0.5">{libraryView()}</div> : null}
-          {attachments.length > 0 ? (
-            <div className="-mx-1.5 mb-1 mt-0.5">
-              <PendingAttachments attachments={attachments} />
-            </div>
-          ) : null}
-          {hasText ? <MessageText body={pending.body} /> : null}
-          {meta(false)}
-        </div>
-      )}
-      {failed ? (
-        <div className="mt-1 flex max-w-[34rem] flex-wrap items-center justify-end gap-x-2 gap-y-1 text-caption" role="alert">
-          <span className="text-destructive">Not sent. {pending.error && pending.error !== "Not sent." ? pending.error : "Nobody has seen this."}</span>
-          <button type="button" onClick={() => onRetry(pending)} className="rounded-chip px-1.5 py-0.5 font-medium text-foreground transition-colors hover:bg-secondary">Send again</button>
-          <button type="button" onClick={() => onDiscard(pending)} className="rounded-chip px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">Discard</button>
-        </div>
       ) : null}
     </div>
   );

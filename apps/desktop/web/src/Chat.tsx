@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ChatFoot, ChatPane } from "@/components/chat/ChatPane";
 import { Composer } from "@/components/chat/Composer";
 import { MessageList, type MessageListHandle } from "@/components/chat/MessageList";
 import { toast } from "@/components/ui/toast";
@@ -46,7 +47,7 @@ export function ChatScreen({ conversationId, data, chat, onBack }: { conversatio
   return (
     <>
       <Header title={name} onBack={onBack} />
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <ChatPane>
         <MessageList
           ref={list}
           store={chat}
@@ -67,33 +68,35 @@ export function ChatScreen({ conversationId, data, chat, onBack }: { conversatio
           onOpenImage={ignore}
           onOpenPerson={ignore}
         />
-        {summary.canSend ? (
-          <Composer
-            conversationId={conversationId}
-            name={name}
-            replyingTo={replyingTo}
-            editing={editing}
-            onCancelReply={() => setReplyingTo(null)}
-            onCancelEdit={() => setEditing(null)}
-            onSend={(body) => {
-              const reply = replyingTo;
-              chat.send(conversationId, body, reply ? { id: reply.id, seq: reply.seq, senderId: reply.senderId, senderName: reply.senderName, excerpt: excerptOf(reply.body), attachments: summarize(reply.attachments) } : undefined);
-              setReplyingTo(null);
-              list.current?.scrollToLatest();
-            }}
-            onSaveEdit={(body) =>
-              chat.edit(conversationId, editing!.id, body).catch((failure) => {
-                report("Couldn’t save the change.")(failure);
-                throw failure;
-              })
-            }
-            onTyping={() => chat.typing(conversationId)}
-            onEditLast={ignore}
-            limits={null}
-            onOpenFileSettings={ignore}
-          />
-        ) : null}
-      </div>
+        <ChatFoot>
+          {summary.canSend ? (
+            <Composer
+              conversationId={conversationId}
+              name={name}
+              replyingTo={replyingTo}
+              editing={editing}
+              onCancelReply={() => setReplyingTo(null)}
+              onCancelEdit={() => setEditing(null)}
+              onSend={(body) => {
+                const reply = replyingTo;
+                chat.send(conversationId, body, reply ? { id: reply.id, seq: reply.seq, senderId: reply.senderId, senderName: reply.senderName, excerpt: excerptOf(reply.body), attachments: summarize(reply.attachments) } : undefined);
+                setReplyingTo(null);
+                list.current?.scrollToLatest();
+              }}
+              onSaveEdit={(body) =>
+                chat.edit(conversationId, editing!.id, body).catch((failure) => {
+                  report("Couldn’t save the change.")(failure);
+                  throw failure;
+                })
+              }
+              onTyping={() => chat.typing(conversationId)}
+              onEditLast={ignore}
+              limits={null}
+              onOpenFileSettings={ignore}
+            />
+          ) : null}
+        </ChatFoot>
+      </ChatPane>
     </>
   );
 }
