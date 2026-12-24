@@ -1,132 +1,195 @@
-import { useEffect, useMemo } from "react";
-import { ConversationRowCompact } from "@/components/chat/ConversationRow";
-import type { LauncherNest, Nest } from "@/lib/api";
-import { existingNestRefs, orderedNestRefs } from "@/lib/chat/layout";
-import { textNestsOfTree } from "@/lib/chat/reducer";
+import { useEffect, useState } from "react";
+import { ArrowRight, ChevronRight, LogIn } from "lucide-react";
+import { MentionDot, MutedIndicator, UnreadCount } from "@/components/chat/ConversationRow";
+import type { LauncherNest, Nest, Tree } from "@/lib/api";
 import type { ChatStore } from "@/lib/chat/store";
+import type { ChatState } from "@/lib/chat/types";
 import { roomEventCaptions } from "@/lib/events";
 import { cn } from "@/lib/utils";
-import { AvatarStack, LiveDot, NestGlyph } from "./atoms";
+import { NestGlyph } from "./atoms";
+import { roomCount, spaceRooms, type SpaceRoom } from "./sidebarRooms";
+import type { RowMenuItem } from "./rowChrome";
+import { JoinButton, RowMenu, RowName, SidebarRow } from "./SidebarRow";
 import type { RavenShellData, RavenView } from "./state";
-import { treeVoiceNests } from "./treeLobby";
-import { useChatState } from "./useChat";
 import { useNow } from "./useNow";
-import { nestPeople, nestView } from "./views/shared";
+import type { RoomJoin } from "./useRoomJoin";
+import { nestView } from "./views/shared";
 
 /**
- * What an expanded tree lists: all its nests, voice and text, in the order its lobby shows
- * them. A text nest opens its chat. A voice nest opens its threshold, never the call.
+ * One space: its own row, then its rooms in the order the owner gave them. A room with
+ * nothing going on is quiet, and the quiet ones fold into a count on the space's row.
  */
-export function TreeNests({
-  chat,
+export function SpaceSection({
+  tree,
   data,
-  treeId,
+  chat,
+  state,
   view,
   hereId,
+  open,
+  onToggle,
+  join,
   onNavigate,
 }: {
-  /** Text chat, or null when the server has none: only voice nests are listed then. */
-  chat: ChatStore | null;
+  tree: Tree;
   data: RavenShellData;
-  treeId: string;
+  /** Text chat, or null when the server has none: only voice rooms are listed then. */
+  chat: ChatStore | null;
+  state: ChatState | null;
   view: RavenView;
-  /** The nest you are in now. */
+  /** The room you are in now. */
   hereId: string | null;
+  /** Whether the quiet rooms are shown. */
+  open: boolean;
+  onToggle: () => void;
+  join: RoomJoin;
   onNavigate: (view: RavenView) => void;
 }) {
-  const details = data.treeDetails[treeId];
-  // The clock ticks here, so only these rows re-render with it, not the whole sidebar.
-  const captions = roomEventCaptions(details?.events, useNow());
-  const state = useChatState(chat);
-  const layout = state?.layouts[treeId];
-  const hasLayout = Boolean(layout);
-
-  // The order lives with the tree's layout, fetched the first time it is needed.
+  // The clock ticks here, so only the spaces re-render with it, not the whole sidebar.
+  const captions = roomEventCaptions(data.treeDetails[tree.id]?.events, useNow());
+  const hasLayout = Boolean(state?.layouts[tree.id]);
+  // The order lives with the space's layout, fetched the first time it is needed.
   useEffect(() => {
-    if (chat && !hasLayout) void chat.loadLayout(treeId).catch(() => undefined);
-  }, [chat, treeId, hasLayout]);
+    if (chat && !hasLayout) void chat.loadLayout(tree.id).catch(() => undefined);
+  }, [chat, tree.id, hasLayout]);
+  // Rooms unfolded just now come in softly; those already there on arrival do not move.
+  const [unfolded, setUnfolded] = useState(false);
 
-  const voiceNests = useMemo(() => (details ? treeVoiceNests(details, data.activeNests) : []), [details, data.activeNests]);
-  const voiceById = useMemo(() => new Map(voiceNests.map((nest) => [nest.id, nest])), [voiceNests]);
-  const textNests = useMemo(() => (state ? textNestsOfTree(state, treeId) : []), [state, treeId]);
-  const textById = useMemo(() => new Map(textNests.map((nest) => [nest.summary.id, nest.summary])), [textNests]);
-  const refs = useMemo(() => orderedNestRefs(layout, existingNestRefs(textNests, voiceNests)), [layout, textNests, voiceNests]);
+  const openId = view.kind === "chat" || view.kind === "nest" || view.kind === "waiting" ? view.id : "";
+  const hasSignal = (room: SpaceRoom) =>
+    room.id === openId ||
+    Boolean(captions?.get(room.id)) ||
+    (room.kind === "voice" ? room.id === hereId || roomCount(room.nest, data) > 0 : room.conversation.unreadCount > 0 || (room.conversation.mentionCount ?? 0) > 0);
+  const rooms = spaceRooms(data, state, tree.id);
+  const quiet = rooms.filter((room) => !hasSignal(room)).length;
+  const shown = open ? rooms : rooms.filter(hasSignal);
+  const onSpace = (view.kind === "tree" || view.kind === "tree-settings") && view.id === tree.id;
 
-  const openChatId = view.kind === "chat" ? view.id : "";
-  const openNestId = view.kind === "nest" || view.kind === "waiting" ? view.id : "";
   return (
-    <>
-      {refs.map((ref) => {
-        if (ref.kind === "text") {
-          const summary = textById.get(ref.id);
-          if (!summary) return null;
-          return (
-            <ConversationRowCompact
-              key={`text:${ref.id}`}
-              conversation={summary}
-              active={ref.id === openChatId}
-              nested
-              caption={captions?.get(ref.id)}
-              onOpen={(id) => onNavigate({ kind: "chat", id })}
-            />
-          );
+    <div>
+      <SidebarRow
+        label={tree.name}
+        title={tree.name}
+        active={onSpace}
+        onOpen={() => onNavigate({ kind: "tree", id: tree.id })}
+        className="mt-1.5 h-[38px]"
+        end={
+          quiet || open ? (
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-label={`${quiet} quiet ${(quiet === 1 ? data.labels.nestSingular : data.labels.nestPlural).toLowerCase()} in ${tree.name}`}
+              title={`${open ? "Hide" : "Show"} the quiet ${data.labels.nestPlural.toLowerCase()}`}
+              onClick={() => {
+                setUnfolded(!open);
+                onToggle();
+              }}
+              className="-mr-[5px] flex h-[26px] items-center gap-[3px] rounded-full pl-2 pr-[5px] text-caption text-subtle transition-colors hover:bg-accent hover:text-foreground"
+            >
+              {quiet ? <span className="tabular-nums">{quiet} quiet</span> : null}
+              <ChevronRight className={cn("h-3.5 w-3.5 transition-transform duration-200", open && "rotate-90")} aria-hidden />
+            </button>
+          ) : null
         }
-        const nest = voiceById.get(ref.id);
-        if (!nest) return null;
-        return (
-          <VoiceNestRow
-            key={`voice:${ref.id}`}
-            nest={nest}
+      >
+        <RowName strong>{tree.name}</RowName>
+      </SidebarRow>
+      {shown.map((room) => {
+        const enter = unfolded && open && !hasSignal(room) ? "animate-fade-in" : undefined;
+        const caption = captions?.get(room.id);
+        return room.kind === "voice" ? (
+          <VoiceRoomRow
+            key={`voice:${room.id}`}
+            nest={room.nest}
             data={data}
-            here={hereId === nest.id}
-            active={ref.id === openNestId}
-            caption={captions?.get(ref.id)}
-            onOpen={() => onNavigate(nestView(nest))}
+            here={hereId === room.id}
+            active={room.id === openId}
+            caption={caption}
+            join={join}
+            className={enter}
+            onNavigate={onNavigate}
           />
+        ) : (
+          <SidebarRow
+            key={`text:${room.id}`}
+            nested
+            tall={Boolean(caption)}
+            label={[room.name, room.conversation.unreadCount > 0 ? `${room.conversation.unreadCount} new` : null, caption].filter(Boolean).join(", ")}
+            title={room.name}
+            active={room.id === openId}
+            onOpen={() => onNavigate({ kind: "chat", id: room.id })}
+            className={enter}
+            leading={<NestGlyph kind="text" />}
+            end={
+              <>
+                <MutedIndicator conversation={room.conversation} />
+                <MentionDot count={room.conversation.mentionCount} />
+                <UnreadCount count={room.conversation.unreadCount} />
+              </>
+            }
+          >
+            <RowName strong={room.conversation.unreadCount > 0}>{room.name}</RowName>
+            {caption ? <bdi dir="auto" className="block truncate text-left text-caption text-subtle">{caption}</bdi> : null}
+          </SidebarRow>
         );
       })}
-    </>
+    </div>
   );
 }
 
-function VoiceNestRow({
+/** A voice room under its space. The row opens its page; Join is its button. */
+export function VoiceRoomRow({
   nest,
   data,
   here,
   active,
   caption,
-  onOpen,
+  nested = true,
+  join,
+  className,
+  onNavigate,
 }: {
   nest: Nest | LauncherNest;
   data: RavenShellData;
   here: boolean;
   active: boolean;
   caption?: string;
-  onOpen: () => void;
+  nested?: boolean;
+  join: RoomJoin;
+  className?: string;
+  onNavigate: (view: RavenView) => void;
 }) {
-  const live = nest.lifecycleState === "active";
-  const people = live ? nestPeople(nest, data) : [];
+  const [menuOpen, setMenuOpen] = useState(false);
+  const count = roomCount(nest, data);
+  const offer = join.offer(nest);
+  const items: RowMenuItem[] = [
+    ...(offer === "join" ? [{ label: "Join", icon: <LogIn className="text-muted-foreground" />, onSelect: () => join.join(nest.id) }] : []),
+    { label: "Open", icon: <ArrowRight className="text-muted-foreground" />, onSelect: () => onNavigate(nestView(nest)) },
+  ];
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      aria-current={active ? "page" : undefined}
-      aria-label={here ? `${nest.name}, you’re here` : live ? `${nest.name}, live` : undefined}
-      className={cn(
-        "flex w-full items-center gap-2.5 rounded-control pl-[30px] pr-2 text-left transition-colors",
-        caption ? "min-h-9 py-1" : "h-9",
-        active ? "bg-secondary" : "hover:bg-secondary/60",
-      )}
+    <SidebarRow
+      nested={nested}
+      tall={Boolean(caption)}
+      label={[nest.name, here ? "you’re here" : count ? `${count} inside` : null, caption].filter(Boolean).join(", ")}
+      title={nest.name}
+      active={active}
+      onOpen={() => onNavigate(nestView(nest))}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenuOpen(true);
+      }}
+      className={className}
+      leading={<NestGlyph kind="voice" className={count ? "text-live" : undefined} />}
+      end={
+        <>
+          <RowMenu name={nest.name} items={items} open={menuOpen} onOpenChange={setMenuOpen} />
+          <JoinButton name={nest.name} offer={offer} shown={menuOpen} onJoin={() => join.join(nest.id)} />
+          {here ? <span className="text-caption text-live">Here</span> : null}
+        </>
+      }
     >
-      <NestGlyph kind="voice" className={cn("mx-0.5", live ? "text-foreground" : "text-subtle")} />
-      <span className="min-w-0 flex-1">
-        <span className={cn("block truncate text-small", live || active ? "font-medium text-foreground" : "text-muted-foreground")}>
-          <bdi>{nest.name}</bdi>
-        </span>
-        {caption ? <span className="block truncate text-caption text-subtle"><bdi>{caption}</bdi></span> : null}
-      </span>
-      <AvatarStack people={people} max={3} size="sm" surface="canvas" />
-      {here ? <span className="shrink-0 text-caption text-live">Here</span> : live ? <LiveDot /> : null}
-    </button>
+      <RowName strong={count > 0}>{nest.name}</RowName>
+      {caption ? <bdi dir="auto" className="block truncate text-left text-caption text-subtle">{caption}</bdi> : null}
+    </SidebarRow>
   );
 }

@@ -1,6 +1,6 @@
 import type { ParticipantVoiceActivityMap } from "@/lib/speakingActivity";
 
-/** The parts of a live nest that decide where its card goes. */
+/** The parts of a live nest that decide where it is listed. */
 export interface LiveNestLike {
   id: string;
   createdAt: string;
@@ -13,7 +13,7 @@ const timeOf = (value: string) => {
 };
 
 /**
- * The nests for the Live strip, in card order: yours first, then those with a friend
+ * The live nests in the order they are listed: yours first, then those with a friend
  * inside, then the rest by when they started. A nest listed as active and as temporary
  * appears once.
  */
@@ -58,10 +58,6 @@ export type Seat =
       intensity: number;
     };
 
-/** How many tiles a card shows: a room you are not in, and the one you are in. */
-export const SEATS_OTHER = 4;
-export const SEATS_HERE = 8;
-
 /**
  * Who gets a tile. Friends first, then people you share a tree with, then everyone else;
  * within each group by when they joined, so a seat only frees up when someone leaves. When
@@ -99,30 +95,4 @@ export function seatsFor({
       intensity: Math.max(0, ...speakers.map((state) => state.intensity)),
     },
   ];
-}
-
-/**
- * The name under a tile: the first name, or the first name and a last initial where two
- * people in the room share a first name ("Ali R." and "Ali K."). Keyed by person id.
- */
-export function shortNames(people: readonly { id: string; name: string }[]): Map<string, string> {
-  const parts = (name: string) => name.trim().split(/\s+/).filter(Boolean);
-  const firstOf = (name: string) => parts(name)[0] ?? name;
-  const counts = new Map<string, number>();
-  for (const person of people) {
-    const key = firstOf(person.name).toLocaleLowerCase();
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const result = new Map<string, string>();
-  for (const person of people) {
-    const words = parts(person.name);
-    const first = firstOf(person.name);
-    if (words.length > 1 && (counts.get(first.toLocaleLowerCase()) ?? 0) > 1) {
-      const initial = Array.from(words[words.length - 1])[0].toLocaleUpperCase();
-      result.set(person.id, `${first} ${initial}.`);
-    } else {
-      result.set(person.id, first);
-    }
-  }
-  return result;
 }

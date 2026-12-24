@@ -18,7 +18,9 @@ import { PRESENCE, type RavenShellData, type RavenView } from "./state";
 import { useChatState, useFriendsAndGroups, useOpenPerson, useOpenSaved, useRavenConversation } from "./useChat";
 
 /**
- * The People lens: who you can talk to. A find field, Saved messages, Raven's messages once
+ * The people list of the phone app; the desktop sidebar has `SidebarPeople`.
+ *
+ * Who you can talk to. A find field, Saved messages, Raven's messages once
  * there are any, then friends and groups
  * in one list. A friend's row opens your conversation with them, a group's row opens the
  * group. Friends keep their place by reachability, offline friends come last and dimmed, and
