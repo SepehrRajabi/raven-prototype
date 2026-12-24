@@ -5,9 +5,11 @@ import type { LauncherNest, Nest, Tree } from "@/lib/api";
 import type { ChatStore } from "@/lib/chat/store";
 import type { ChatState } from "@/lib/chat/types";
 import { roomEventCaptions } from "@/lib/events";
+import { treeCan } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { NestGlyph } from "./atoms";
 import { roomCount, spaceRooms, type SpaceRoom } from "./sidebarRooms";
+import { settingsItem, voiceRowMenu } from "./roomRowMenu";
 import type { RowMenuItem } from "./rowChrome";
 import { JoinButton, RowMenu, RowName, SidebarRow } from "./SidebarRow";
 import type { RavenShellData, RavenView } from "./state";
@@ -63,6 +65,7 @@ export function SpaceSection({
   const rooms = spaceRooms(data, state, tree.id);
   const quiet = rooms.filter((room) => !hasSignal(room)).length;
   const shown = open ? rooms : rooms.filter(hasSignal);
+  const mayChange = treeCan(data.treeDetails[tree.id], "rooms.manage");
   const onSpace = (view.kind === "tree" || view.kind === "tree-settings") && view.id === tree.id;
 
   return (
@@ -110,30 +113,72 @@ export function SpaceSection({
             onNavigate={onNavigate}
           />
         ) : (
-          <SidebarRow
+          <TextRoomRow
             key={`text:${room.id}`}
-            nested
-            tall={Boolean(caption)}
-            label={[room.name, room.conversation.unreadCount > 0 ? `${room.conversation.unreadCount} new` : null, caption].filter(Boolean).join(", ")}
-            title={room.name}
+            room={room}
+            data={data}
+            mayChange={mayChange}
             active={room.id === openId}
-            onOpen={() => onNavigate({ kind: "chat", id: room.id })}
+            caption={caption}
             className={enter}
-            leading={<NestGlyph kind="text" />}
-            end={
-              <>
-                <MutedIndicator conversation={room.conversation} />
-                <MentionDot count={room.conversation.mentionCount} />
-                <UnreadCount count={room.conversation.unreadCount} />
-              </>
-            }
-          >
-            <RowName strong={room.conversation.unreadCount > 0}>{room.name}</RowName>
-            {caption ? <bdi dir="auto" className="block truncate text-left text-caption text-subtle">{caption}</bdi> : null}
-          </SidebarRow>
+            onOpen={() => onNavigate({ kind: "chat", id: room.id })}
+          />
         );
       })}
     </div>
+  );
+}
+
+/** A text room under its space. Those who may change it have its settings on the row. */
+function TextRoomRow({
+  room,
+  data,
+  mayChange,
+  active,
+  caption,
+  className,
+  onOpen,
+}: {
+  room: Extract<SpaceRoom, { kind: "text" }>;
+  data: RavenShellData;
+  mayChange: boolean;
+  active: boolean;
+  caption?: string;
+  className?: string;
+  onOpen: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const items: RowMenuItem[] = mayChange ? [{ label: "Open", icon: <ArrowRight className="text-muted-foreground" />, onSelect: onOpen }, settingsItem(data, "text", room.id)] : [];
+  return (
+    <SidebarRow
+      nested
+      tall={Boolean(caption)}
+      label={[room.name, room.conversation.unreadCount > 0 ? `${room.conversation.unreadCount} new` : null, caption].filter(Boolean).join(", ")}
+      title={room.name}
+      active={active}
+      onOpen={onOpen}
+      onContextMenu={
+        mayChange
+          ? (event) => {
+              event.preventDefault();
+              setMenuOpen(true);
+            }
+          : undefined
+      }
+      className={className}
+      leading={<NestGlyph kind="text" />}
+      end={
+        <>
+          {mayChange ? <RowMenu name={room.name} items={items} open={menuOpen} onOpenChange={setMenuOpen} /> : null}
+          <MutedIndicator conversation={room.conversation} />
+          <MentionDot count={room.conversation.mentionCount} />
+          <UnreadCount count={room.conversation.unreadCount} />
+        </>
+      }
+    >
+      <RowName strong={room.conversation.unreadCount > 0}>{room.name}</RowName>
+      {caption ? <bdi dir="auto" className="block truncate text-left text-caption text-subtle">{caption}</bdi> : null}
+    </SidebarRow>
   );
 }
 
@@ -162,9 +207,11 @@ export function VoiceRoomRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const count = roomCount(nest, data);
   const offer = join.offer(nest);
+  const extra = voiceRowMenu(nest, data);
   const items: RowMenuItem[] = [
     ...(offer === "join" ? [{ label: "Join", icon: <LogIn className="text-muted-foreground" />, onSelect: () => join.join(nest.id) }] : []),
     { label: "Open", icon: <ArrowRight className="text-muted-foreground" />, onSelect: () => onNavigate(nestView(nest)) },
+    ...extra.items,
   ];
   return (
     <SidebarRow
@@ -182,7 +229,7 @@ export function VoiceRoomRow({
       leading={<NestGlyph kind="voice" className={count ? "text-live" : undefined} />}
       end={
         <>
-          <RowMenu name={nest.name} items={items} open={menuOpen} onOpenChange={setMenuOpen} />
+          <RowMenu name={nest.name} items={items} note={extra.note} open={menuOpen} onOpenChange={setMenuOpen} />
           <JoinButton name={nest.name} offer={offer} shown={menuOpen} onJoin={() => join.join(nest.id)} />
           {here ? <span className="text-caption text-live">Here</span> : null}
         </>

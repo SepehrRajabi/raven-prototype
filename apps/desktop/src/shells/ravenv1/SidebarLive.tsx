@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { NestGlyph } from "./atoms";
 import { seatsFor } from "./liveCards";
 import { roomCount } from "./sidebarRooms";
+import { voiceRowMenu } from "./roomRowMenu";
 import { OFF_ROW, type RowMenuItem } from "./rowChrome";
 import { JoinButton, RowMenu, RowName, SidebarRow } from "./SidebarRow";
 import type { RavenShellData, RavenView } from "./state";
@@ -42,10 +43,12 @@ export function LiveRoomRow({
   const space = nest.treeId ? treeNameFor(data, nest.treeId) : data.labels.temporaryNest;
   const participants = "currentParticipants" in nest ? nest.currentParticipants : data.getActiveSession(nest.id)?.participants ?? [];
   const count = roomCount(nest, data);
+  const extra = voiceRowMenu(nest, data);
   const items: RowMenuItem[] = [
     ...(offer === "join" ? [{ label: "Join", icon: <LogIn className="text-muted-foreground" />, onSelect: () => join.join(nest.id) }] : []),
     { label: "Open", icon: <ArrowRight className="text-muted-foreground" />, onSelect: () => onNavigate(nestView(nest)) },
     ...(nest.treeId ? [{ label: `Open ${space}`, icon: <ArrowRight className="text-muted-foreground" />, onSelect: () => onNavigate({ kind: "tree", id: nest.treeId! }) }] : []),
+    ...extra.items,
   ];
 
   return (
@@ -62,7 +65,7 @@ export function LiveRoomRow({
       leading={<NestGlyph kind="voice" className="text-live" />}
       end={
         <>
-          <RowMenu name={nest.name} items={items} open={menuOpen} onOpenChange={setMenuOpen} />
+          <RowMenu name={nest.name} items={items} note={extra.note} open={menuOpen} onOpenChange={setMenuOpen} />
           <JoinButton name={nest.name} offer={offer} shown={menuOpen} onJoin={() => join.join(nest.id)} />
           {here ? <span className="text-caption text-live">Here</span> : null}
           <RoomFaces

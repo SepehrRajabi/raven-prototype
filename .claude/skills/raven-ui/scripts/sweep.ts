@@ -109,6 +109,8 @@ const RULES: Rule[] = [
         ? "live dot or glyph, you-are-here, the room someone is in, mic level, speaking"
         : inFile(file, "SidebarRow.tsx", "DockEntry.tsx") ? "Join, the one button in the live colour, and the count that follows it"
         : inFile(file, "TreeNestsSection.tsx") && line.includes('NestGlyph kind="voice" live') ? "glyph of a nest with people in it"
+        : inFile(file, "TreeNestsSection.tsx") && line.includes("bg-live/[0.13]") ? "a live room on the space page, lit where it stands"
+        : inFile(file, "NestView.tsx") && line.includes("min-w-48") ? "Join on a room's outside page, while people are in it"
         : null,
   },
   {

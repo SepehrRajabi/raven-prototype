@@ -1,40 +1,79 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { roomEventCaptions } from "@/lib/events";
-import { useNow } from "../useNow";
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowDown, ArrowUp, GripVertical, MoreHorizontal, Pencil, Settings, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, GripVertical, MonitorUp, MoreHorizontal, Pencil, Settings, Trash2 } from "lucide-react";
 import { RenameDialog } from "@/components/chat/ChatDialogs";
 import { MentionDot, UnreadCount } from "@/components/chat/ConversationRow";
+import { RoomMeta } from "@/components/RoomLabels";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { toast } from "@/components/ui/toast";
 import type { LauncherNest, Nest, TreeDetails } from "@/lib/api";
-import { sceneSetting } from "@/lib/callState";
 import { failureText } from "@/lib/chat/errors";
-import { canMoveCategory, entryKey, existingNestRefs, layoutSections, moveCategory, moveEntry, toEntries, toLayoutRequest, type ArrangeEntry, type NestRef } from "@/lib/chat/layout";
+import { canMoveCategory, entryKey, existingNestRefs, layoutSections, moveCategory, moveEntry, toEntries, toLayoutRequest, type ArrangeEntry, type LayoutSection, type NestRef } from "@/lib/chat/layout";
 import { textNestsOfTree } from "@/lib/chat/reducer";
 import type { ChatStore } from "@/lib/chat/store";
-import type { TreeCategory } from "@/lib/chat/types";
-import { RoomMeta } from "@/components/RoomLabels";
-import { useShowRoomLabels } from "@/lib/roomLabelPreference";
+import { previewLine } from "@/lib/chat/text";
+import type { ChatConversation, TreeCategory } from "@/lib/chat/types";
+import { roomEventCaptions } from "@/lib/events";
 import { accessOfRoom, labelsOfRoom } from "@/lib/roomAccessView";
+import { useShowRoomLabels } from "@/lib/roomLabelPreference";
 import { cn } from "@/lib/utils";
-import { AvatarStack, GroupedList, NestGlyph, SectionLabel } from "../atoms";
+import { GroupedList, NestGlyph, SectionLabel } from "../atoms";
+import { mentionNames } from "../mentionNames";
+import { openRoomSettings, peopleInside, roomParticipants, roomSharesScreen } from "../roomSettings";
+import { JoinButton } from "../SidebarRow";
+import { roomCount } from "../sidebarRooms";
 import { lifecycleLabel, type RavenShellData, type RavenView } from "../state";
-import type { RavenMediaAdapterState } from "../useRavenMediaAdapter";
-import { useChatState } from "../useChat";
 import { treeVoiceNests } from "../treeLobby";
-import { DoorMark, RoomDialog } from "./RoomDoor";
-import { namesSentence, nestPeople, nestView } from "./shared";
+import { useChatState } from "../useChat";
+import { useNow } from "../useNow";
+import type { RavenMediaAdapterState } from "../useRavenMediaAdapter";
+import type { RoomJoin } from "../useRoomJoin";
+import { RoomFace } from "./RoomFace";
+import { RoomMenu } from "./RoomMenu";
+import { nestPeople, nestView } from "./shared";
+
+/** Two columns of categories once each can be this wide. */
+const TWO_COLUMNS_FROM = 560;
+
+/** Every row ends in a slot this wide for its "…", so counts and buttons share an edge. */
+const MENU_SLOT = "flex w-7 shrink-0 justify-end";
+/** A row's "…": there on the pointer or the keyboard, and where there is no pointer to hover with. */
+const MENU_SHOWN = "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100";
+
+/** A live voice room's faces and names, laid out under its name. */
+interface LiveRoom {
+  nest: Nest | LauncherNest;
+  count: number;
+}
+
+function liveRoom(nest: Nest | LauncherNest, data: RavenShellData): LiveRoom | null {
+  const count = roomCount(nest, data);
+  return nest.lifecycleState === "active" && count > 0 ? { nest, count } : null;
+}
 
 /**
- * A tree's nests as its owners arranged them: categories, with text and voice nests in
- * order inside each. Owners and moderators can switch to arranging, where rows are
- * dragged (or moved with the keyboard) and categories are moved as a block. They can
- * also rename or delete a nest from its row.
+ * Categories side by side in the owner's order: each goes to the shorter column, so both
+ * are read left to right and neither runs far past the other. A live room is taller.
+ */
+export function splitColumns<T>(sections: T[], weight: (section: T) => number): [T[], T[]] {
+  const columns: [T[], T[]] = [[], []];
+  const heights = [0, 0];
+  for (const section of sections) {
+    const shorter = heights[0] <= heights[1] ? 0 : 1;
+    columns[shorter].push(section);
+    heights[shorter] += weight(section);
+  }
+  return columns;
+}
+
+/**
+ * A space's rooms, each once, in the categories and the order its owners gave them. A live
+ * voice room is lit where it stands and shows who is inside. Owners and moderators can
+ * switch to arranging, where rows are dragged (or moved with the keyboard) and categories
+ * are moved as a block.
  */
 export function TreeNestsSection({
   details,
@@ -42,7 +81,8 @@ export function TreeNestsSection({
   media,
   chat,
   canManage,
-  canJoin,
+  rooms,
+  width,
   arranging,
   onArrangingChange,
   onNavigate,
@@ -50,10 +90,12 @@ export function TreeNestsSection({
   details: TreeDetails;
   data: RavenShellData;
   media: RavenMediaAdapterState;
-  chat: ChatStore;
+  /** Null when the server has no text chat: there are only voice rooms, and no categories. */
+  chat: ChatStore | null;
   canManage: boolean;
-  /** Nothing is being entered or left, so a Join can start. */
-  canJoin: boolean;
+  rooms: RoomJoin;
+  /** How wide the list is drawn, which decides its columns. */
+  width: number;
   arranging: boolean;
   onArrangingChange: (arranging: boolean) => void;
   onNavigate: (view: RavenView) => void;
@@ -65,36 +107,21 @@ export function TreeNestsSection({
   const [renaming, setRenaming] = useState<TreeCategory | null>(null);
   const [deleting, setDeleting] = useState<TreeCategory | null>(null);
   const [working, setWorking] = useState(false);
-  const [renamingNest, setRenamingNest] = useState<NestRef | null>(null);
-  const [deletingNest, setDeletingNest] = useState<NestRef | null>(null);
-  const nestSingular = data.labels.nestSingular.toLowerCase();
   const captions = roomEventCaptions(details.events, useNow());
+  const showLabels = useShowRoomLabels();
 
   useEffect(() => {
-    void chat.loadLayout(treeId).catch(() => undefined);
+    void chat?.loadLayout(treeId).catch(() => undefined);
   }, [chat, treeId]);
 
   const voiceNests = useMemo(() => treeVoiceNests(details, data.activeNests), [details, data.activeNests]);
   const voiceById = useMemo(() => new Map(voiceNests.map((nest) => [nest.id, nest])), [voiceNests]);
   const textNests = useMemo(() => (state ? textNestsOfTree(state, treeId) : []), [state, treeId]);
   const textById = useMemo(() => new Map(textNests.map((nest) => [nest.summary.id, nest.summary])), [textNests]);
-
   const sections = useMemo(() => layoutSections(layout, existingNestRefs(textNests, voiceNests)), [layout, textNests, voiceNests]);
-
-  const showLabels = useShowRoomLabels();
-  /** A few words beside the name. The end of the row is left to the door and the way in. */
-  const metaOf = (ref: NestRef) => (
-    <RoomMeta
-      kind={ref.kind}
-      access={accessOfRoom(layout, ref.kind, ref.id, ref.kind === "text" ? textById.get(ref.id)?.access : voiceById.get(ref.id)?.access)}
-      labels={showLabels ? labelsOfRoom(layout, ref.kind, ref.id) : []}
-      className="max-w-[45%] shrink-0"
-    />
-  );
-
   const nameOf = (ref: NestRef) => (ref.kind === "text" ? textById.get(ref.id)?.name : voiceById.get(ref.id)?.name) ?? "";
 
-  if (arranging) {
+  if (arranging && chat) {
     return (
       <ArrangeNests
         initial={toEntries(sections, nameOf)}
@@ -108,75 +135,111 @@ export function TreeNestsSection({
     );
   }
 
-  const hasCategories = sections.length > 1;
+  const resolver = mentionNames(data, state);
+  /** A few words beside the name: what limits the room, and its labels. */
+  const metaOf = (ref: NestRef) => (
+    <RoomMeta
+      kind={ref.kind}
+      access={accessOfRoom(layout, ref.kind, ref.id, ref.kind === "text" ? textById.get(ref.id)?.access : voiceById.get(ref.id)?.access)}
+      labels={showLabels ? labelsOfRoom(layout, ref.kind, ref.id) : []}
+      className="max-w-[45%] shrink-0"
+    />
+  );
+
+  const hasCategories = sections.some((section) => section.category);
+  const shown = sections.filter((section) => section.items.length > 0 || (section.category && canManage));
+  if (!shown.length) return null;
+
+  const row = (ref: NestRef) => {
+    if (ref.kind === "text") {
+      const room = textById.get(ref.id);
+      if (!room) return null;
+      return (
+        <TextRow
+          key={`text:${ref.id}`}
+          room={room}
+          line={captions.get(ref.id) || previewLine(room, data.user?.id ?? "", resolver) || "No messages yet"}
+          meta={metaOf(ref)}
+          settingsLabel={canManage ? `${data.labels.nestSingular} settings` : undefined}
+          onOpen={() => onNavigate({ kind: "chat", id: ref.id })}
+        />
+      );
+    }
+    const nest = voiceById.get(ref.id);
+    if (!nest) return null;
+    const props = {
+      nest,
+      data,
+      here: media.activeNestId === nest.id,
+      offer: rooms.offer(nest),
+      onJoin: () => rooms.join(nest.id),
+      caption: captions.get(nest.id),
+      meta: metaOf(ref),
+      onNavigate,
+    };
+    const live = liveRoom(nest, data);
+    return live ? <LiveRow key={`voice:${ref.id}`} {...props} count={live.count} media={media} /> : <VoiceRow key={`voice:${ref.id}`} {...props} />;
+  };
+
+  const card = (section: LayoutSection) => {
+    const title = section.category?.name ?? (hasCategories ? null : nestPlural);
+    return (
+      <section key={section.category?.id ?? "top"} data-rv="category" aria-label={section.category?.name ?? nestPlural} className="rounded-panel bg-secondary/50 px-2 pb-2 pt-2">
+        {title ? (
+          <div className="flex h-8 items-center gap-2 px-2.5">
+            <h2 className="min-w-0 flex-1 text-body font-semibold">
+              <bdi dir="auto" className="block truncate text-left">{title}</bdi>
+            </h2>
+            {section.category && canManage ? (
+              <span className={MENU_SLOT}>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button type="button" aria-label={`More for ${section.category.name}`} className="flex h-7 w-7 items-center justify-center rounded-control text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+                      <MoreHorizontal className="h-4 w-4" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => setRenaming(section.category)}>
+                      <Pencil className="text-muted-foreground" />
+                      Rename
+                    </DropdownMenuItem>
+                    <DropdownMenuItem destructive onSelect={() => setDeleting(section.category)}>
+                      <Trash2 />
+                      Delete category
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+        {section.items.length ? (
+          <div className="space-y-px">{section.items.map(row)}</div>
+        ) : !state?.listLoaded ? null : (
+          <p className="px-2.5 py-2 text-small text-muted-foreground">Nothing here yet. Use Arrange to move something in.</p>
+        )}
+      </section>
+    );
+  };
+
+  const two = width >= TWO_COLUMNS_FROM && shown.length > 1;
+  const columns = two
+    ? splitColumns(shown, (section) =>
+        section.items.reduce((sum, ref) => {
+          const nest = ref.kind === "voice" ? voiceById.get(ref.id) : undefined;
+          const live = nest ? liveRoom(nest, data) : null;
+          return sum + (live ? 1.5 + Math.ceil(live.count / 4) * 1.6 : 1);
+        }, 0.8),
+      )
+    : [shown];
+
   return (
     <>
-      {sections.map((section) => {
-        const items = section.items;
-        if (items.length === 0 && (!section.category || !canManage)) return null;
-        return (
-          <section key={section.category?.id ?? "top"}>
-            <SectionLabel
-              className="mb-1"
-              action={
-                section.category && canManage ? (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button type="button" aria-label={`More for ${section.category.name}`} className="flex h-6 w-6 items-center justify-center rounded-chip text-subtle transition-colors hover:bg-secondary hover:text-foreground">
-                        <MoreHorizontal className="h-3.5 w-3.5" />
-                      </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => setRenaming(section.category)}>
-                        <Pencil className="text-muted-foreground" />
-                        Rename
-                      </DropdownMenuItem>
-                      <DropdownMenuItem destructive onSelect={() => setDeleting(section.category)}>
-                        <Trash2 />
-                        Delete category
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                ) : undefined
-              }
-            >
-              {section.category ? <bdi>{section.category.name}</bdi> : hasCategories ? "No category" : nestPlural}
-            </SectionLabel>
-            {items.length ? (
-              <GroupedList>
-                {items.map((ref) =>
-                  ref.kind === "text" ? (
-                    <TextNestRow
-                      key={`text:${ref.id}`}
-                      name={nameOf(ref)}
-                      unread={textById.get(ref.id)?.unreadCount ?? 0}
-                      mentions={textById.get(ref.id)?.mentionCount ?? 0}
-                      caption={captions.get(ref.id)}
-                      meta={metaOf(ref)}
-                      onOpen={() => onNavigate({ kind: "chat", id: ref.id })}
-                      menu={canManage ? <NestRowMenu name={nameOf(ref)} onRename={() => setRenamingNest(ref)} onDelete={() => setDeletingNest(ref)} /> : undefined}
-                    />
-                  ) : (
-                    <VoiceNestRow
-                      key={`voice:${ref.id}`}
-                      nest={voiceById.get(ref.id)!}
-                      data={data}
-                      here={media.activeNestId === ref.id}
-                      caption={captions.get(ref.id)}
-                      meta={metaOf(ref)}
-                      canJoin={canJoin}
-                      onOpen={(nest) => onNavigate(nestView(nest))}
-                      menu={canManage ? <NestRowMenu name={nameOf(ref)} renameLabel="Settings" onRename={() => setRenamingNest(ref)} onDelete={() => setDeletingNest(ref)} /> : undefined}
-                    />
-                  ),
-                )}
-              </GroupedList>
-            ) : !state?.listLoaded ? null : (
-              <p className="px-1 text-small text-muted-foreground">Nothing here yet. Use Arrange to move something in.</p>
-            )}
-          </section>
-        );
-      })}
+      <div className={cn("grid items-start gap-3", two ? "grid-cols-2" : "grid-cols-1")}>
+        {columns.map((column, index) => (
+          <div key={index} className="min-w-0 space-y-3">{column.map(card)}</div>
+        ))}
+      </div>
 
       <RenameDialog
         open={renaming !== null}
@@ -186,7 +249,7 @@ export function TreeNestsSection({
         title="Rename category"
         current={renaming?.name ?? ""}
         onRename={async (name) => {
-          if (renaming) await chat.renameCategory(treeId, renaming.id, name);
+          if (renaming) await chat?.renameCategory(treeId, renaming.id, name);
         }}
       />
       <ConfirmDialog
@@ -200,7 +263,7 @@ export function TreeNestsSection({
         destructive
         busy={working}
         onConfirm={async () => {
-          if (!deleting) return;
+          if (!deleting || !chat) return;
           setWorking(true);
           try {
             await chat.deleteCategory(treeId, deleting.id);
@@ -212,181 +275,204 @@ export function TreeNestsSection({
           }
         }}
       />
-
-      <RoomDialog
-        open={renamingNest?.kind === "voice"}
-        onOpenChange={(open) => {
-          if (!open) setRenamingNest(null);
-        }}
-        title={`${nestSingular} settings`}
-        initialName={renamingNest ? nameOf(renamingNest) : ""}
-        initialDoor={(renamingNest?.kind === "voice" ? voiceById.get(renamingNest.id)?.door : undefined) ?? "open"}
-        initialScene={sceneSetting(renamingNest?.kind === "voice" ? voiceById.get(renamingNest.id) : undefined)}
-        submitLabel="Save"
-        onSubmit={async (name, door, scene) => {
-          if (renamingNest) await data.updateNestSettings(renamingNest.id, { name, door, ...(scene !== undefined ? { scene } : {}) });
-        }}
-      />
-      <RenameDialog
-        open={renamingNest?.kind === "text"}
-        onOpenChange={(open) => {
-          if (!open) setRenamingNest(null);
-        }}
-        title={`Rename ${nestSingular}`}
-        current={renamingNest ? nameOf(renamingNest) : ""}
-        onRename={async (name) => {
-          if (renamingNest) await chat.rename(renamingNest.id, { name });
-        }}
-      />
-      <ConfirmDialog
-        open={deletingNest !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeletingNest(null);
-        }}
-        title={`Delete “${deletingNest ? nameOf(deletingNest) : ""}”?`}
-        description={
-          deletingNest?.kind === "voice"
-            ? `Anyone inside is put out of the call, and the ${nestSingular} disappears for everyone.`
-            : `The ${nestSingular} disappears for everyone and can’t be opened again.`
-        }
-        confirmLabel={`Delete ${nestSingular}`}
-        destructive
-        busy={working}
-        onConfirm={async () => {
-          if (!deletingNest) return;
-          setWorking(true);
-          try {
-            if (deletingNest.kind === "text") {
-              await chat.deleteConversation(deletingNest.id);
-            } else {
-              // Someone deleting the room they are in leaves it first, so their microphone
-              // and camera stop and the dock does not show a call that no longer exists.
-              if (media.activeNestId === deletingNest.id) await media.leaveMediaSession();
-              await data.deleteNest(deletingNest.id);
-            }
-            setDeletingNest(null);
-          } catch (failure) {
-            // The shell already says why a voice nest could not be deleted.
-            if (deletingNest.kind === "text") toast({ title: failureText(failure, `Couldn’t delete the ${nestSingular}.`), tone: "error" });
-          } finally {
-            setWorking(false);
-          }
-        }}
-      />
     </>
   );
 }
 
-/** The "…" at the end of a nest's row, for people who run the tree. */
-function NestRowMenu({ name, renameLabel = "Rename", onRename, onDelete }: { name: string; renameLabel?: string; onRename: () => void; onDelete: () => void }) {
+/** The one shape of a room that is not live: the whole row opens it. */
+function QuietRow({
+  label,
+  kind,
+  name,
+  line,
+  meta,
+  strong,
+  end,
+  menu,
+  onOpen,
+  onContextMenu,
+}: {
+  label: string;
+  kind: "voice" | "text";
+  name: string;
+  line: string;
+  meta: ReactNode;
+  strong?: boolean;
+  end?: ReactNode;
+  menu?: ReactNode;
+  onOpen: () => void;
+  onContextMenu?: (event: React.MouseEvent) => void;
+}) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={`More for ${name}`} className="mr-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-subtle transition-colors hover:bg-accent hover:text-foreground">
-          <MoreHorizontal className="h-4 w-4" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={onRename}>
-          {renameLabel === "Rename" ? <Pencil className="text-muted-foreground" /> : <Settings className="text-muted-foreground" />}
-          {renameLabel}
-        </DropdownMenuItem>
-        <DropdownMenuItem destructive onSelect={onDelete}>
-          <Trash2 />
-          Delete
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-const rowClassName = "group flex h-11 w-full items-center transition-colors hover:bg-secondary";
-const rowButtonClassName = "flex h-11 min-w-0 flex-1 items-center gap-3 px-3.5 text-left";
-
-/** A room's name and what to know about it, with what is on in it now underneath when an event is. */
-function RowName({ name, caption, meta, strong }: { name: string; caption?: string; meta?: ReactNode; strong?: boolean }) {
-  return (
-    <span className="block min-w-0 flex-1">
-      <span className="flex min-w-0 items-baseline gap-2.5">
-        <span className={cn("min-w-0 truncate text-body", strong && "font-medium")}><bdi>{name}</bdi></span>
-        {meta}
+    <div data-rv="room-row" onContextMenu={onContextMenu} className="group/row relative flex h-[50px] items-center gap-3 rounded-control px-2.5 transition-colors hover:bg-accent/60">
+      <button type="button" aria-label={label} onClick={onOpen} className="absolute inset-0 rounded-control focus-visible:-outline-offset-2" />
+      <NestGlyph kind={kind} className="pointer-events-none relative text-muted-foreground" />
+      <span className="pointer-events-none relative min-w-0 flex-1">
+        <span className="flex min-w-0 items-baseline gap-2">
+          <bdi dir="auto" className={cn("block min-w-0 truncate text-left text-body", strong ? "font-semibold" : "font-medium")}>{name}</bdi>
+          {meta}
+        </span>
+        <bdi dir="auto" className={cn("block truncate text-left text-caption", strong ? "text-foreground" : "text-muted-foreground")}>{line}</bdi>
       </span>
-      {caption ? <span className="block truncate text-caption text-muted-foreground"><bdi>{caption}</bdi></span> : null}
-    </span>
-  );
-}
-
-function TextNestRow({ name, unread, mentions, caption, meta, onOpen, menu }: { name: string; unread: number; mentions: number; caption?: string; meta: ReactNode; onOpen: () => void; menu?: ReactNode }) {
-  return (
-    <div className={cn(rowClassName, caption && "h-14")}>
-      <button type="button" onClick={onOpen} className={cn(rowButtonClassName, caption && "h-14")}>
-        <NestGlyph kind="text" className="text-subtle" />
-        <RowName name={name} caption={caption} meta={meta} strong={unread > 0} />
-        <MentionDot count={mentions} />
-        <UnreadCount count={unread} />
-      </button>
-      {menu}
+      <span className="pointer-events-none relative flex shrink-0 items-center gap-1.5 [&_button]:pointer-events-auto">
+        {end}
+        <span className={MENU_SLOT}>{menu}</span>
+      </span>
     </div>
   );
 }
 
-/** A quiet voice nest is one line. A live one keeps its place and shows who is inside, with a way in. */
-function VoiceNestRow({
-  nest,
-  data,
-  here,
-  canJoin,
-  caption,
-  meta,
-  onOpen,
-  menu,
-}: {
+function TextRow({ room, line, meta, settingsLabel, onOpen }: { room: ChatConversation; line: string; meta: ReactNode; /** Present for those who may change the room. */ settingsLabel?: string; onOpen: () => void }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const name = room.name ?? "";
+  return (
+    <QuietRow
+      label={room.unreadCount ? `${name}, ${room.unreadCount} unread` : name}
+      kind="text"
+      name={name}
+      line={line}
+      meta={meta}
+      strong={room.unreadCount > 0}
+      onOpen={onOpen}
+      onContextMenu={
+        settingsLabel
+          ? (event) => {
+              event.preventDefault();
+              setMenuOpen(true);
+            }
+          : undefined
+      }
+      end={
+        <>
+          <MentionDot count={room.mentionCount} />
+          <UnreadCount count={room.unreadCount} />
+        </>
+      }
+      menu={
+        settingsLabel ? (
+          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+            <DropdownMenuTrigger asChild>
+              <button type="button" aria-label={`More for ${name}`} className={cn("flex h-7 w-7 items-center justify-center rounded-control text-muted-foreground transition-[color,background-color,opacity] hover:bg-accent hover:text-foreground", MENU_SHOWN)}>
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={onOpen}>
+                <ArrowRight className="text-muted-foreground" />
+                Open
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => openRoomSettings({ kind: "text", id: room.id })}>
+                <Settings className="text-muted-foreground" />
+                {settingsLabel}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : undefined
+      }
+    />
+  );
+}
+
+interface VoiceRowProps {
   nest: Nest | LauncherNest;
   data: RavenShellData;
   here: boolean;
-  canJoin: boolean;
+  offer: ReturnType<RoomJoin["offer"]>;
+  onJoin: () => void;
   caption?: string;
   meta: ReactNode;
-  onOpen: (nest: Nest | LauncherNest) => void;
-  menu?: ReactNode;
-}) {
-  const live = nest.lifecycleState === "active";
+  onNavigate: (view: RavenView) => void;
+}
+
+/** What a voice room's door asks of you, where that is more than walking in. */
+const DOOR_WORDS = { open: "", knock: "Knock first", quiet: "You join muted" } as const;
+
+function VoiceRow({ nest, data, here, offer, onJoin, caption, meta, onNavigate }: VoiceRowProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const state = lifecycleLabel(nest);
-  if (!live) {
-    return (
-      <div className={cn(rowClassName, caption && "h-14")}>
-        <button type="button" onClick={() => onOpen(nest)} className={cn(rowButtonClassName, caption && "h-14")}>
-          <NestGlyph kind="voice" className="text-subtle" />
-          <RowName name={nest.name} caption={caption} meta={meta} />
-          {state !== "Empty" && state !== "Created" ? <span className="shrink-0 text-caption text-muted-foreground">{state}</span> : null}
-        </button>
-        <DoorMark door={nest.door} />
-        {menu}
-      </div>
-    );
-  }
-  const people = nestPeople(nest, data);
-  const others = people.filter((person) => person.id !== data.user?.id).map((person) => person.name);
-  const sentence = here
-    ? others.length ? `You and ${namesSentence(others)}` : "Only you so far"
-    : others.length ? namesSentence(others) : "Open";
+  const door = DOOR_WORDS[nest.door ?? "open"];
   return (
-    <div className="group flex min-h-14 w-full items-center transition-colors hover:bg-secondary">
-      <button type="button" onClick={() => onOpen(nest)} className="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-3.5 py-2 text-left">
+    <QuietRow
+      label={nest.name}
+      kind="voice"
+      name={nest.name}
+      line={caption || (state !== "Empty" && state !== "Created" && state !== "Live" ? state : door || "Nobody here yet")}
+      meta={meta}
+      onOpen={() => onNavigate(nestView(nest))}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenuOpen(true);
+      }}
+      end={here ? <span className="text-caption text-muted-foreground">You are in</span> : <JoinButton name={nest.name} offer={offer} onJoin={onJoin} shown={menuOpen || offer === "entering"} />}
+      menu={<RoomMenu nest={nest} data={data} here={here} onJoin={offer === "join" ? onJoin : undefined} onNavigate={onNavigate} open={menuOpen} onOpenChange={setMenuOpen} className={MENU_SHOWN} />}
+    />
+  );
+}
+
+/** A live room, lit: who is inside and, where the room shows it, what they are doing. */
+function LiveRow({ nest, data, here, offer, onJoin, caption, meta, onNavigate, count, media }: VoiceRowProps & { count: number; media: RavenMediaAdapterState }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const names = new Map(nestPeople(nest, data).map((person) => [person.id, person.name]));
+  const session = data.getActiveSession(nest.id);
+  const people = roomParticipants(nest, session);
+  const door = DOOR_WORDS[nest.door ?? "open"];
+  const note = [caption, door].filter(Boolean).join(" · ");
+  return (
+    <div
+      data-rv="live-room"
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenuOpen(true);
+      }}
+      className="group/row relative my-1 rounded-card bg-live/[0.13] px-2.5 pb-3 pt-2 transition-colors hover:bg-live/[0.18]"
+    >
+      <button
+        type="button"
+        aria-label={`${here ? "Go back to" : "Look into"} ${nest.name}, ${peopleInside(count)}`}
+        onClick={() => onNavigate(nestView(nest))}
+        className="absolute inset-0 rounded-card focus-visible:-outline-offset-2"
+      />
+      <div className="pointer-events-none relative flex h-8 items-center gap-3">
         <NestGlyph kind="voice" live className="text-live" />
-        <span className="min-w-0 flex-1">
-          <RowName name={nest.name} caption={caption} meta={meta} />
-          <span className="mt-0.5 flex min-w-0 items-center gap-2">
-            <AvatarStack people={people} max={4} size="sm" surface="card" />
-            <span className="min-w-0 truncate text-caption text-muted-foreground">{sentence}</span>
+        <span className="flex min-w-0 flex-1 items-baseline gap-2">
+          <bdi dir="auto" className="block min-w-0 truncate text-left text-body font-semibold">{nest.name}</bdi>
+          {meta}
+        </span>
+        <span className="flex shrink-0 items-center gap-1.5 [&_button]:pointer-events-auto">
+          {here ? <span className="text-caption text-muted-foreground">You are in</span> : <JoinButton name={nest.name} offer={offer} onJoin={onJoin} shown />}
+          <span className={MENU_SLOT}>
+            <RoomMenu nest={nest} data={data} here={here} onJoin={offer === "join" ? onJoin : undefined} onNavigate={onNavigate} open={menuOpen} onOpenChange={setMenuOpen} />
           </span>
         </span>
-      </button>
-      <DoorMark door={nest.door} />
-      <Button size="xs" variant="secondary" className="mr-2 shrink-0" disabled={!here && !canJoin} onClick={() => onOpen(nest)}>
-        {here ? "Return" : "Join…"}
-      </Button>
-      {menu}
+      </div>
+      {note ? <p dir="auto" className="pointer-events-none relative truncate pl-7 text-left text-caption text-muted-foreground">{note}</p> : null}
+      {people.length ? (
+        <div className="pointer-events-none relative mt-2.5 grid grid-cols-[repeat(auto-fill,minmax(64px,1fr))] justify-items-center gap-y-1">
+          {people.map((person) => (
+            <RoomFace
+              key={person.userId}
+              id={person.userId}
+              name={names.get(person.userId) ?? person.displayName}
+              size="sm"
+              speaking={here ? Boolean(media.speakingActivity[person.userId]?.speaking) : person.speaking}
+              muted={person.muted}
+              camera={person.camera}
+              screen={person.screen}
+            />
+          ))}
+        </div>
+      ) : (
+        // A room that keeps names to itself says only how many, never an empty row of faces.
+        <p className="pointer-events-none relative mt-1 flex items-center gap-2 pl-7 text-small text-muted-foreground">
+          {peopleInside(count)}
+          {roomSharesScreen(nest, session) ? (
+            <>
+              <MonitorUp className="h-4 w-4" aria-hidden />
+              <span className="sr-only">A screen is being shared</span>
+            </>
+          ) : null}
+        </p>
+      )}
     </div>
   );
 }

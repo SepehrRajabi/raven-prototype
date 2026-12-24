@@ -86,8 +86,9 @@ Heights: title bar 40, view header 56 minimum, stage header 48, dock 64. Buttons
 (`xs`), 32 (`sm`), 36 (default), 44 (`lg`); dock controls 44. Sidebar rows 36, list rows
 44, settings rows 48 minimum.
 
-Widths: sidebar 256 (rail 60). Reading columns are narrow on purpose: threshold 420,
-person `max-w-md`, settings 680, Home `max-w-3xl`, lobby `max-w-5xl`. View gutter is
+Widths: sidebar 256 (rail 60). Reading columns are narrow on purpose:
+person `max-w-md`, settings 680, Home `max-w-3xl`. A space page is 1080, a room seen from
+outside 860. View gutter is
 `px-6 py-6`; sections are `space-y-8` apart.
 
 Icons are lucide: 16px in rows and buttons (`h-4 w-4`), 18px in the dock, 14px inside

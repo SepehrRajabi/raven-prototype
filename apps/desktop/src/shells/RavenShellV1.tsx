@@ -30,6 +30,8 @@ import { connectedPeerIds } from "@/lib/callArrivals";
 import { useMessageNotifications } from "./ravenv1/useMessageNotifications";
 import { listenOnlyIn } from "./ravenv1/ownAccess";
 import { useLostRoom } from "./ravenv1/useLostRoom";
+import { useOutsideNotice } from "./ravenv1/useOutsideNotice";
+import { RoomSettingsHost } from "./ravenv1/views/RoomSettingsDialog";
 import { useChat } from "./ravenv1/useChat";
 import { audioCommands } from "@/lib/audio";
 import { useRavenUpdater } from "@/lib/updater";
@@ -302,6 +304,7 @@ export function RavenShellV1() {
     });
   }, []);
   useLostRoom({ data, media, chat, view, onFallBack: fallBackToTree });
+  useOutsideNotice({ data, activeNestId: media.activeNestId });
 
   const navigation = useMemo(
     () => ({ canGoBack, canGoForward, goBack, goForward, navigate, leaveView }),
@@ -485,6 +488,7 @@ export function RavenShellV1() {
         <DeviceDock data={data} media={media} entry={entry} chat={chat} view={view} onNavigate={navigation.navigate} onToggleMixer={toggleMixer} />
       </ErrorBoundary>
       <RoomKnockToasts data={data} media={media} />
+      <RoomSettingsHost data={data} media={media} chat={chat} view={view} onNavigate={navigation.navigate} />
       <WebmProblemNotice />
       <PasswordStoreNotice signedIn={Boolean(data.user)} onOpenSystemCheck={openSystemCheck} />
       <Toaster />

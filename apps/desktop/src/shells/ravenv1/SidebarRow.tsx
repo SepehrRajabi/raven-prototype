@@ -95,7 +95,7 @@ export function JoinButton({ name, offer, onJoin, shown }: { name: string; offer
  * A row's menu, from its "…" button or a right-click on the row (the row opens it by setting
  * `open`). Closing it gives focus back to the row, whose button is always there to take it.
  */
-export function RowMenu({ name, items, open, onOpenChange }: { name: string; items: RowMenuItem[]; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function RowMenu({ name, items, note, open, onOpenChange }: { name: string; items: RowMenuItem[]; /** Something to read under the entries. */ note?: string | null; open: boolean; onOpenChange: (open: boolean) => void }) {
   const trigger = useRef<HTMLButtonElement>(null);
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
@@ -111,6 +111,7 @@ export function RowMenu({ name, items, open, onOpenChange }: { name: string; ite
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
+        className={note ? "w-60" : undefined}
         onCloseAutoFocus={(event) => {
           const row = trigger.current?.closest("[data-sidebar-row]")?.querySelector("button");
           if (!row) return;
@@ -124,6 +125,7 @@ export function RowMenu({ name, items, open, onOpenChange }: { name: string; ite
             {item.label}
           </DropdownMenuItem>
         ))}
+        {note ? <p className="mt-1 border-t border-border px-2.5 pb-1.5 pt-2 text-caption text-muted-foreground">{note}</p> : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
