@@ -105,7 +105,7 @@ func (s *Server) adminListSpaces(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"spaces": spaces})
 }
 
-func (s *Server) adminSpaceDetail(spaceID string) (fiber.Map, error) {
+func (s *Server) adminSpaceDetail(spaceID, viewerID string) (fiber.Map, error) {
 	space, err := s.adminSpace(spaceID)
 	if err != nil {
 		return nil, err
@@ -137,13 +137,15 @@ func (s *Server) adminSpaceDetail(spaceID string) (fiber.Map, error) {
 
 	roomRows, err := s.db.Query(
 		`SELECT n.id, 'voice', n.name, n.created_at,
-		        (SELECT COUNT(*) FROM session_participants sp WHERE sp.nest_id = n.id AND sp.left_at IS NULL)
+		        CASE WHEN `+nestVisibleSQL("n")+` THEN
+		          (SELECT COUNT(*) FROM session_participants sp WHERE sp.nest_id = n.id AND sp.left_at IS NULL)
+		        ELSE 0 END
 		 FROM nests n WHERE n.tree_id = ? AND n.status = 'active' AND n.type = 'persistent'
 		 UNION ALL
 		 SELECT c.id, 'text', c.name, c.created_at, 0
 		 FROM chat_conversations c WHERE c.tree_id = ? AND c.kind = 'nest' AND c.status = 'active'
 		 ORDER BY 2 DESC, 4`,
-		space.ID, space.ID,
+		append(nestVisibleArgs(viewerID), space.ID, space.ID)...,
 	)
 	if err != nil {
 		return nil, err
@@ -164,7 +166,7 @@ func (s *Server) adminSpaceDetail(spaceID string) (fiber.Map, error) {
 }
 
 func (s *Server) adminSpaceResponse(c *fiber.Ctx, status int, spaceID string) error {
-	detail, err := s.adminSpaceDetail(spaceID)
+	detail, err := s.adminSpaceDetail(spaceID, currentUser(c).ID)
 	if err != nil {
 		return err
 	}

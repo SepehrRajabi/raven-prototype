@@ -30,11 +30,11 @@ type Tree struct {
 }
 
 type TreeMember struct {
-	TreeID        string  `json:"treeId"`
-	UserID        string  `json:"userId"`
-	Username      string  `json:"username"`
-	DisplayName   string  `json:"displayName"`
-	Nickname      string  `json:"nickname"`
+	TreeID      string `json:"treeId"`
+	UserID      string `json:"userId"`
+	Username    string `json:"username"`
+	DisplayName string `json:"displayName"`
+	Nickname    string `json:"nickname"`
 	// UsualName is their global name, for places outside this space.
 	UsualName     string  `json:"usualName"`
 	Role          string  `json:"role"`
@@ -134,7 +134,7 @@ type TreeSearchResult struct {
 type TreeDetails struct {
 	Tree          Tree              `json:"tree"`
 	Members       []TreeMember      `json:"members"`
-	ActiveNests   []Nest            `json:"activeNests"`
+	ActiveNests   []LauncherNest    `json:"activeNests"`
 	InactiveNests []Nest            `json:"inactiveNests"`
 	JoinRequests  []TreeJoinRequest `json:"joinRequests"`
 	Rules         []TreeRule        `json:"rules"`
@@ -148,8 +148,8 @@ type TreeDetails struct {
 }
 
 type HomeState struct {
-	User                   User                `json:"user"`
-	Presence               UserPresence        `json:"presence"`
+	User     User         `json:"user"`
+	Presence UserPresence `json:"presence"`
 	// Status is the caller's own status, with when its line clears.
 	Status                 OwnStatus           `json:"status"`
 	Trees                  []Tree              `json:"trees"`
@@ -367,10 +367,15 @@ func (s *Server) getTree(c *fiber.Ctx) error {
 	if err := s.showNestListAccess(user.ID, nests); err != nil {
 		return err
 	}
-	active, inactive := []Nest{}, []Nest{}
+	active, inactive := []LauncherNest{}, []Nest{}
 	for _, nest := range nests {
 		if nest.LifecycleState == "active" {
-			active = append(active, nest)
+			visible, err := s.launcherNestForUser(nest, user.ID)
+			if err != nil {
+				return err
+			}
+			visible.Access = nest.Access
+			active = append(active, visible)
 		} else {
 			inactive = append(inactive, nest)
 		}
@@ -1457,6 +1462,10 @@ func (s *Server) resolveKnock(c *fiber.Ctx, status, reply string, replyUntil tim
 			updated.NestName = nil
 		}
 	}
+	updated, err = s.knockSeenBy(updated, actor.ID)
+	if err != nil {
+		return err
+	}
 	return c.JSON(fiber.Map{"knock": updated})
 }
 
@@ -1601,14 +1610,14 @@ func (s *Server) treeMembers(treeID, viewerID string) ([]TreeMember, error) {
 	rows, err := s.db.Query(
 		`SELECT tm.tree_id, u.id, u.username, `+spaceNameSQL("tm", "pref", "u")+`, tm.display_name, COALESCE(NULLIF(TRIM(pref.display_name), ''), u.username), tm.role, tm.state, tm.joined_at, tm.left_at,
 		 COALESCE(pres.state, 'offline'), COALESCE(pres.reachability, 'unavailable'),
-		 CASE WHEN `+nestHiddenSQL("pres.active_nest_id", "?")+` THEN NULL ELSE pres.active_nest_id END, pres.updated_at
+		 pres.active_nest_id, pres.updated_at
 		 FROM tree_members tm
 		 JOIN users u ON u.id = tm.user_id
 		 LEFT JOIN user_preferences pref ON pref.user_id = u.id
 		 LEFT JOIN user_presence pres ON pres.user_id = u.id
 		 WHERE tm.tree_id = ? AND tm.state = 'joined'
 		 ORDER BY CASE tm.role WHEN 'owner' THEN 0 WHEN 'moderator' THEN 1 ELSE 2 END, u.username`,
-		viewerID, database.Now(), treeID,
+		treeID,
 	)
 	if err != nil {
 		return nil, err
@@ -1622,9 +1631,6 @@ func (s *Server) treeMembers(treeID, viewerID string) ([]TreeMember, error) {
 			return nil, err
 		}
 		applyEffectiveTreeMemberPresence(&member, presenceUpdatedAt.String)
-		if member.UserID != viewerID {
-			member.PresenceState, member.Reachability, member.ActiveNestID = presenceSeenByOthers(member.PresenceState, member.Reachability, member.ActiveNestID)
-		}
 		members = append(members, member)
 	}
 	if err := rows.Err(); err != nil {
@@ -1636,6 +1642,10 @@ func (s *Server) treeMembers(treeID, viewerID string) ([]TreeMember, error) {
 		return nil, err
 	}
 	for i := range members {
+		members[i], err = s.memberSeenBy(members[i], viewerID)
+		if err != nil {
+			return nil, err
+		}
 		members[i].Status = statusWhenPresent(statuses, members[i].UserID, members[i].PresenceState)
 	}
 	return members, nil
@@ -1662,16 +1672,11 @@ func (s *Server) findTreeMember(treeID, userID string) (TreeMember, error) {
 
 // memberSeenBy is a member as viewerID may see them.
 func (s *Server) memberSeenBy(member TreeMember, viewerID string) (TreeMember, error) {
-	if member.UserID != viewerID {
-		member.PresenceState, member.Reachability, member.ActiveNestID = presenceSeenByOthers(member.PresenceState, member.Reachability, member.ActiveNestID)
-	}
-	if member.ActiveNestID == nil {
+	if member.UserID == viewerID {
 		return member, nil
 	}
-	hidden, err := nestHiddenFrom(s.db, *member.ActiveNestID, viewerID)
-	if hidden {
-		member.ActiveNestID = nil
-	}
+	var err error
+	member.PresenceState, member.Reachability, member.ActiveNestID, err = s.presenceSeenByOthers(viewerID, member.PresenceState, member.Reachability, member.ActiveNestID)
 	return member, err
 }
 
@@ -1746,14 +1751,14 @@ func (s *Server) friendsForUser(userID string) ([]Friend, error) {
 	rows, err := s.db.Query(
 		`SELECT f.friend_user_id, u.username, COALESCE(NULLIF(TRIM(up.display_name), ''), u.username), f.created_at,
 		 COALESCE(pres.state, 'offline'), COALESCE(pres.reachability, 'unavailable'),
-		 CASE WHEN `+nestHiddenSQL("pres.active_nest_id", "f.user_id")+` THEN NULL ELSE pres.active_nest_id END, pres.updated_at
+		 pres.active_nest_id, pres.updated_at
 		 FROM friendships f
 		 JOIN users u ON u.id = f.friend_user_id
 		 LEFT JOIN user_preferences up ON up.user_id = u.id
 		 LEFT JOIN user_presence pres ON pres.user_id = u.id
 		 WHERE f.user_id = ?
 		 ORDER BY u.username`,
-		database.Now(), userID,
+		userID,
 	)
 	if err != nil {
 		return nil, err
@@ -1772,7 +1777,7 @@ func (s *Server) friendsForUser(userID string) ([]Friend, error) {
 			ActiveNestID: friend.ActiveNestID,
 			UpdatedAt:    presenceUpdatedAt.String,
 		}, time.Now().UTC())
-		friend.PresenceState, friend.Reachability, friend.ActiveNestID = presenceSeenByOthers(effective.State, effective.Reachability, effective.ActiveNestID)
+		friend.PresenceState, friend.Reachability, friend.ActiveNestID = effective.State, effective.Reachability, effective.ActiveNestID
 		friends = append(friends, friend)
 	}
 	if err := rows.Err(); err != nil {
@@ -1784,6 +1789,11 @@ func (s *Server) friendsForUser(userID string) ([]Friend, error) {
 		return nil, err
 	}
 	for i := range friends {
+		friend := &friends[i]
+		friend.PresenceState, friend.Reachability, friend.ActiveNestID, err = s.presenceSeenByOthers(userID, friend.PresenceState, friend.Reachability, friend.ActiveNestID)
+		if err != nil {
+			return nil, err
+		}
 		friends[i].Status = statusWhenPresent(statuses, friends[i].UserID, friends[i].PresenceState)
 	}
 	return friends, nil
@@ -1913,11 +1923,15 @@ func effectiveUserPresence(presence UserPresence, now time.Time) UserPresence {
 // presenceSeenByOthers is someone's effective presence as anyone but themselves is told it.
 // Invisible is sent as offline, with nothing left that tells the two apart: a person who
 // hides must not be shown to be hiding.
-func presenceSeenByOthers(state, reachability string, activeNestID *string) (string, string, *string) {
+func (s *Server) presenceSeenByOthers(viewerID, state, reachability string, activeNestID *string) (string, string, *string, error) {
 	if state == "invisible" {
-		return "offline", "unavailable", nil
+		return "offline", "unavailable", nil, nil
 	}
-	return state, reachability, activeNestID
+	visible, err := s.presenceRoomSeenBy(activeNestID, viewerID)
+	if visible == nil && (state == "in_nest" || state == "available" && activeNestID != nil) {
+		return "available", "around", nil, err
+	}
+	return state, reachability, visible, err
 }
 
 func applyEffectiveTreeMemberPresence(member *TreeMember, updatedAt string) {
@@ -2055,7 +2069,18 @@ func (s *Server) knocksForUser(userID string, pendingOnly bool) ([]Knock, error)
 		return nil, err
 	}
 	defer rows.Close()
-	return scanKnocks(rows)
+	knocks, err := scanKnocks(rows)
+	if err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range knocks {
+		knocks[i], err = s.knockSeenBy(knocks[i], userID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return knocks, nil
 }
 
 func (s *Server) pendingInvitesForUser(userID string) ([]Invitation, error) {
@@ -2277,8 +2302,8 @@ func nullableStringPtr(value *string) any {
 }
 
 func knockSelectSQL() string {
-	return `SELECT k.id, k.from_user_id, fu.username, `+spaceNameSQL("ftm", "fup", "fu")+`,
-		k.to_user_id, tu.username, `+spaceNameSQL("ttm", "tup", "tu")+`, k.nest_id, n.name,
+	return `SELECT k.id, k.from_user_id, fu.username, ` + spaceNameSQL("ftm", "fup", "fu") + `,
+		k.to_user_id, tu.username, ` + spaceNameSQL("ttm", "tup", "tu") + `, k.nest_id, n.name,
 		k.status, k.message, k.created_at, k.expires_at, k.resolved_at, k.resolved_by_user_id, k.reply, k.reply_until, k.reply_message
 		FROM knocks k
 		JOIN users fu ON fu.id = k.from_user_id

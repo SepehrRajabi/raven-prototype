@@ -149,10 +149,10 @@ func TestSpaceNameShowsInTheSpaceButNotInDirectMessages(t *testing.T) {
 	nestID := createTestNest(t, server, aliceToken, "/v1/trees/"+tree.id+"/nests", "Standup")
 	postJSON(t, server, bob.token, "/v1/nests/"+nestID+"/join", nil, http.StatusOK)
 	postJSON(t, server, bob.token, "/v1/nests/"+nestID+"/session/join", nil, http.StatusOK)
-	if person := participantByUsername(t, sessionParticipants(t, server, aliceToken, nestID), "bob"); person.DisplayName != "Bob In Crew" {
+	if person := participantByUsername(t, sessionParticipants(t, server, bob.token, nestID), "bob"); person.DisplayName != "Bob In Crew" {
 		t.Fatalf("participant: %+v", person)
 	}
-	events, err := server.eventsForNest(nestID)
+	events, err := server.eventsForNest(nestID, bob.user.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

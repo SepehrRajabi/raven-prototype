@@ -192,6 +192,20 @@ func (s *Server) moderateVoice(c *fiber.Ctx) error {
 			return err
 		}
 	}
+	inside, err := s.hasOpenNestActivity(currentUser(c).ID, nest.ID)
+	if err != nil {
+		return err
+	}
+	if !outsideView(nest, inside).inside {
+		acknowledged := fiber.Map{}
+		if body.Muted != nil {
+			acknowledged["serverMuted"] = *body.Muted
+		}
+		if body.Deafened != nil {
+			acknowledged["serverDeafened"] = *body.Deafened
+		}
+		return c.JSON(acknowledged)
+	}
 	return c.JSON(fiber.Map{"serverMuted": next.Muted, "serverDeafened": next.Deafened})
 }
 
