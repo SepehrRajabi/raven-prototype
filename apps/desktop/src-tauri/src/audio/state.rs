@@ -2698,6 +2698,7 @@ pub async fn audio_connect_room(
     state: State<'_, SharedAudioEngineState>,
     url: String,
     token: String,
+    held: Option<bool>,
 ) -> Result<AudioMixerState, AudioStateError> {
     media_eligibility::require_call(&app)
         .map_err(|message| AudioStateError::MediaPublisherFailed { message })?;
@@ -2715,7 +2716,11 @@ pub async fn audio_connect_room(
     })?;
     emit_audio_state_changed(&app, &connecting)?;
 
-    if let Err(message) = ops.engine.connect(&app, &shared, &url, &token).await {
+    if let Err(message) = ops
+        .engine
+        .connect(&app, &shared, &url, &token, held.unwrap_or(false))
+        .await
+    {
         let failed = update_session(&shared, |session| {
             session.connection_status = AudioConnectionStatus::Error;
             session.playback_status = AudioPlaybackStatus::Stopped;
@@ -2745,6 +2750,39 @@ pub async fn audio_connect_room(
         return Err(AudioStateError::MediaPublisherFailed { message });
     }
     Ok(updated)
+}
+
+/// Open local audio after the API has lifted the hold and registered presence.
+#[tauri::command]
+pub async fn audio_open_entry(
+    app: AppHandle,
+    state: State<'_, SharedAudioEngineState>,
+) -> Result<AudioMixerState, AudioStateError> {
+    let shared = state.inner();
+    let runtime = audio_runtime(shared)?;
+    let mut ops = runtime.ops.lock().await;
+    let room =
+        ops.engine
+            .connected_room()
+            .ok_or_else(|| AudioStateError::MediaPublisherFailed {
+                message: "Audio is disconnected.".to_string(),
+            })?;
+    super::engine::wait_for_open_entry(&room)
+        .await
+        .map_err(|message| AudioStateError::MediaPublisherFailed { message })?;
+    record_server_voice_limits(
+        shared,
+        &mut ops,
+        server_voice_limits(&room.local_participant()),
+    )?;
+    ops.engine.finish_entry();
+    if let Some(message) = reconcile_media(&app, shared, &mut ops).await? {
+        return Err(AudioStateError::MediaPublisherFailed { message });
+    }
+    drop(ops);
+    let snapshot = snapshot_audio_state(shared)?;
+    emit_audio_state_changed(&app, &snapshot)?;
+    Ok(snapshot)
 }
 
 /// Disconnect the audio sidecar (on leaving the nest). Unpublishes everything, stops
@@ -3144,15 +3182,15 @@ fn record_server_voice_limits(
 
 /// A moderator muted, deafened or lifted it while connected. Runs the normal reconcile:
 /// publications go or come back and the device follows.
-pub(crate) async fn apply_server_voice_limits(
-    app: &AppHandle,
-    state: &SharedAudioEngineState,
-    limits: ServerVoiceLimits,
-) {
+pub(crate) async fn apply_server_voice_limits(app: &AppHandle, state: &SharedAudioEngineState) {
     let Ok(runtime) = audio_runtime(state) else {
         return;
     };
     let mut ops = runtime.ops.lock().await;
+    let Some(room) = ops.engine.connected_room() else {
+        return;
+    };
+    let limits = server_voice_limits(&room.local_participant());
     if record_server_voice_limits(state, &mut ops, limits).is_err() {
         return;
     }
@@ -3160,21 +3198,6 @@ pub(crate) async fn apply_server_voice_limits(
         eprintln!("[audio-engine] media reconcile after a voice limit failed: {message}");
     }
     drop(ops);
-    if let Ok(snapshot) = snapshot_audio_state(state) {
-        let _ = emit_audio_state_changed(app, &snapshot);
-    }
-}
-
-pub(crate) async fn resync_media(app: &AppHandle, state: &SharedAudioEngineState) {
-    let Ok(runtime) = audio_runtime(state) else {
-        return;
-    };
-    let mut ops = runtime.ops.lock().await;
-    let media_error = reconcile_media(app, state, &mut ops).await;
-    drop(ops);
-    if let Ok(Some(message)) = &media_error {
-        eprintln!("[audio-engine] media resync after reconnect failed: {message}");
-    }
     if let Ok(snapshot) = snapshot_audio_state(state) {
         let _ = emit_audio_state_changed(app, &snapshot);
     }
@@ -3234,7 +3257,7 @@ async fn reconcile_media(
     // Reconcile published LiveKit tracks first so the capture manager can attach the
     // matching publish sinks to the (possibly already running) capture threads.
     // LiveKit refuses a limited connection's audio, and leaves the attempt hanging.
-    let publishable: &[AudioSourceState] = if demand.publish_revoked {
+    let publishable: &[AudioSourceState] = if demand.publish_revoked || ops.engine.entry_held() {
         &[]
     } else {
         &sources
