@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { springStep } from "./useGlideToEnd";
+import { springStep } from "@/lib/motion/spring";
 
 function run(distance: number, seconds: number) {
   let state = { position: 0, velocity: 0 };
   const positions: number[] = [];
   for (let t = 0; t < seconds; t += 1 / 60) {
-    state = springStep(state.position, state.velocity, distance, 1 / 60);
+    state = springStep(state, distance, 1 / 60, 20);
     positions.push(state.position);
   }
   return positions;

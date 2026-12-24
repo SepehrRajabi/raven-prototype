@@ -46,7 +46,7 @@ export function SeenBy({ direct, readers, fallbackAt, onOpenPerson }: { direct: 
                     aria-label={`Open ${person(reader)}’s profile`}
                     className="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-start transition-colors enabled:hover:bg-secondary"
                   >
-                    <Avatar name={person(reader)} src={api.userAvatarUrl(reader.userId)} className="h-6 w-6" />
+                    <Avatar name={person(reader)} person={reader.userId} src={api.userAvatarUrl(reader.userId)} className="h-6 w-6" />
                     <span className="min-w-0 flex-1 truncate text-small">{person(reader)}</span>
                     <time dateTime={reader.at} title={fullTime(reader.at)} className="text-caption tabular-nums text-subtle">{clockTime(reader.at)}</time>
                   </button>

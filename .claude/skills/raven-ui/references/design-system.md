@@ -236,8 +236,14 @@ The ring's strength follows the voice. `speakingGlowStyle(intensity, variant)` f
 | `raven-speaking-ring` | A small avatar in a strip or chip. |
 | `raven-speaking-tile` | A video tile (drawn inside the edge so scrolling parents cannot clip it). |
 | `raven-overlay-speaking` | The voice overlay window. |
+| `raven-voice-glow` | A face in a call: a soft light with no edge. Set `--glow` (0..1) every frame; only opacity moves. |
 
-No blur, no glow, no pulsing. A screen share never gets a speaking ring.
+The colour is `--speaking`. By default that is each person's own (`lib/personColor`): put
+`raven-person` and `personStyle(id)` on the element that carries the speaking class. When
+the user or a custom theme picks one colour, the same classes follow it. `Avatar` takes
+`person={id}` and then draws initials on that colour; always pass it for a person.
+
+The picture never pulses in size. A screen share never gets a speaking ring.
 
 ## Motion
 
@@ -268,7 +274,12 @@ than writing one-off durations in components, so motion stays consistent.
   - Exits are a little quicker than entrances.
 - **Soft.**
   - Entrances decelerate (the curve above); exits ease in.
-  - No overshoot you can see, no bounce, no elastic springs.
+  - No overshoot you can see, no bounce, no elastic springs. Things that follow a moving
+    target (a conversation, faces in a call) use the critically damped spring in
+    `lib/motion/spring.ts`: it keeps its speed when the target changes and sleeps at rest.
+  - A conversation moves as one sheet: lay it out once at its final place, offset it by
+    the measured difference and let that go on the spring. Nothing on screen may first
+    move the wrong way.
 - **Small.**
   - Animate `opacity` and `transform`.
   - Keep scale changes between 0.95 and 1, and translation within about 8 px.

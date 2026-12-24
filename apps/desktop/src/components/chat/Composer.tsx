@@ -358,7 +358,7 @@ export function Composer({ conversationId, name, replyingTo, editing, onCancelRe
             {index === mentionPeople.length && mentionNests.length > 0 ? <div role="presentation" className="px-2 pb-1 pt-1.5 text-caption text-subtle">{nestHeading}</div> : null}
             <div id={`${suggestionsId}-${index}`} role="option" aria-selected={index === activeSuggestion} onMouseDown={(event) => event.preventDefault()} onClick={() => chooseMention(index)} className={cn("flex h-8 cursor-pointer items-center gap-2 rounded-control px-2 text-small hover:bg-secondary", index === activeSuggestion && "bg-secondary")}>
               {candidate.target === "user"
-                ? <Avatar name={candidate.name} src={api.userAvatarUrl(candidate.id)} className="h-5 w-5" />
+                ? <Avatar name={candidate.name} person={candidate.id} src={api.userAvatarUrl(candidate.id)} className="h-5 w-5" />
                 : <span className="flex h-5 w-5 shrink-0 items-center justify-center text-subtle"><NestGlyph kind={candidate.target === "nest" ? "voice" : "text"} /></span>}
               <bdi className="min-w-0 truncate text-foreground">{candidate.name}</bdi>
               {candidate.username && candidate.username !== candidate.name ? <bdi className="min-w-0 truncate text-caption text-subtle">{candidate.username}</bdi> : null}

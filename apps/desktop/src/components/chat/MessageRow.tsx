@@ -94,7 +94,7 @@ export function ForwardedFrom({ origin, onOpenPerson, onOpenSource }: { origin: 
   const place = source ? (
     <>
       {source.kind === "dm" && source.peerId ? (
-        <Avatar name={source.name} src={api.userAvatarUrl(source.peerId)} className="h-3.5 w-3.5 text-[8px]" />
+        <Avatar name={source.name} person={source.peerId} src={api.userAvatarUrl(source.peerId)} className="h-3.5 w-3.5 text-[8px]" />
       ) : source.kind === "group" ? (
         <Users className="h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden />
       ) : (
@@ -597,7 +597,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
       >
         {!mine && props.withAvatars ? (
           <span className="w-7 shrink-0 self-start">
-            {showSender ? <PersonLink message={message} onOpenPerson={props.onOpenPerson} className="block rounded-full"><Avatar name={message.senderName} src={api.userAvatarUrl(message.senderId)} className="h-7 w-7" /></PersonLink> : null}
+            {showSender ? <PersonLink message={message} onOpenPerson={props.onOpenPerson} className="block rounded-full"><Avatar name={message.senderName} person={message.senderId} src={api.userAvatarUrl(message.senderId)} className="h-7 w-7" /></PersonLink> : null}
           </span>
         ) : null}
         {bare ? (

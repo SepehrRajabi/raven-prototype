@@ -122,7 +122,7 @@ export function PersonAvatar({
 }) {
   return (
     <span className="relative inline-flex shrink-0">
-      <Avatar name={name} src={api.userAvatarUrl(id, version)} className={className} />
+      <Avatar name={name} person={id} src={api.userAvatarUrl(id, version)} className={className} />
       {presence ? <PresenceDot presence={presence} avatarBadge surface={surface} className="absolute -bottom-px -right-px" /> : null}
     </span>
   );
@@ -266,7 +266,7 @@ export function AvatarStack({
     <div className="flex shrink-0 -space-x-1.5" title={people.map((person) => person.name).join(", ")}>
       {shown.map((person) => (
         <span key={person.id} className="rounded-full" style={ring}>
-          <Avatar name={person.name} src={api.userAvatarUrl(person.id)} className={box} />
+          <Avatar name={person.name} person={person.id} src={api.userAvatarUrl(person.id)} className={box} />
         </span>
       ))}
       {extra > 0 ? (

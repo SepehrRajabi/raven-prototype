@@ -593,7 +593,7 @@ function GlobalSearch({ data, onNavigate }: { data: RavenShellData; onNavigate: 
                       <button type="button" tabIndex={-1} onClick={() => openEntry(entry)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
                         {entry.kind === "user" ? (
                           <>
-                            <Avatar name={displayNameFor(entry.user)} src={api.userAvatarUrl(entry.user.id)} className="h-7 w-7" />
+                            <Avatar name={displayNameFor(entry.user)} person={entry.user.id} src={api.userAvatarUrl(entry.user.id)} className="h-7 w-7" />
                             <span className="min-w-0">
                               <span className="block truncate text-small font-medium">{displayNameFor(entry.user)}</span>
                               <span className="block truncate text-caption text-muted-foreground">@{entry.user.username} · {relationshipLabel(friendStanding(entry.user.id, data).relationship)}</span>

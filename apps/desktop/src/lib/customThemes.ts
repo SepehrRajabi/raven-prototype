@@ -520,7 +520,8 @@ function apply() {
   }
   // Last in <head>, after Raven's own CSS, so equal rules in the theme win.
   if (element !== document.head.lastElementChild) document.head.appendChild(element);
-  element.textContent = css;
+  // People have their own speaking colour by default; a theme that sets one means it for all.
+  element.textContent = /--speaking\s*:/.test(css) ? `${css}\n.raven-person { --speaking: inherit; }` : css;
 }
 
 function commit(next: Stored) {

@@ -576,7 +576,7 @@ function ShareCard({ tile, onWatch }: { tile: StageTile; onWatch: () => void }) 
         data-speaking={tile.speaking || undefined}
         style={speakingGlowStyle(tile.speakingIntensity, "avatar")}
       >
-        <Avatar name={tile.displayName} src={api.userAvatarUrl(tile.participantId)} className="h-8 w-8" />
+        <Avatar name={tile.displayName} person={tile.participantId} src={api.userAvatarUrl(tile.participantId)} className="h-8 w-8" />
       </span>
       {tile.sharePaused ? (
         <span className="min-w-0 flex-1">
@@ -664,7 +664,7 @@ function VoiceRoom({ people, sharers, onWatch, satellites, moderation, voteToRem
                 className={cn("raven-voice-ring block rounded-full", person.connecting && "raven-connecting-avatar", person.away && !person.connecting && "raven-away-avatar")}
                 style={speakingGlowStyle(person.speakingIntensity, "avatar")}
               >
-                <Avatar name={person.displayName} src={api.userAvatarUrl(person.participantId)} className={size} />
+                <Avatar name={person.displayName} person={person.participantId} src={api.userAvatarUrl(person.participantId)} className={size} />
               </span>
               {share ? <SharingMark person={person} share={share} onWatch={onWatch} className="absolute -bottom-0.5 -left-0.5 h-6 w-6 rounded-full bg-card" /> : null}
               {phase !== "leave" ? (
@@ -734,7 +734,7 @@ function VoiceStrip({ people, sharers, onWatch, satellites, moderation, voteToRe
               className={cn("raven-voice-ring raven-voice-ring-sm block rounded-full", person.connecting && "raven-connecting-avatar", person.away && !person.connecting && "raven-away-avatar")}
               style={speakingGlowStyle(person.speakingIntensity, "avatar")}
             >
-              <Avatar name={person.displayName} src={api.userAvatarUrl(person.participantId)} className="h-7 w-7" />
+              <Avatar name={person.displayName} person={person.participantId} src={api.userAvatarUrl(person.participantId)} className="h-7 w-7" />
             </span>
             <span className={cn("max-w-[140px] truncate text-small", person.connecting && "text-muted-foreground")}>{person.displayName}</span>
             {person.isLocal ? <SelfMark /> : null}

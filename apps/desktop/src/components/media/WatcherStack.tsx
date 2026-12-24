@@ -32,7 +32,7 @@ export function WatcherStack({ watchers, onVideo = false, className }: { watcher
             <Avatar
               key={watcher.participantId}
               name={watcher.displayName}
-              src={api.userAvatarUrl(watcher.participantId)}
+              person={watcher.participantId} src={api.userAvatarUrl(watcher.participantId)}
               className={cn("h-6 w-6 text-caption ring-2", onVideo ? "ring-black/65" : "ring-secondary", index > 0 && "-ml-1.5")}
             />
           ))}

@@ -452,7 +452,7 @@ export function RavenShellV1() {
               key={`${notice.actorId}:${notice.receivedAt}`}
               className="flex animate-pop-in items-center gap-2.5 rounded-full bg-popover py-1.5 pl-1.5 pr-4 text-small text-popover-foreground shadow-raised"
             >
-              <Avatar name={notice.actorName} src={api.userAvatarUrl(notice.actorId)} className="h-6 w-6" />
+              <Avatar name={notice.actorName} person={notice.actorId} src={api.userAvatarUrl(notice.actorId)} className="h-6 w-6" />
               <span>
                 <span className="font-medium">{notice.actorName}</span> {phase === "connecting" ? "is connecting…" : "is about to join"}
               </span>

@@ -191,7 +191,7 @@ export function UserPageView({
   return (
     <DoorwayPage>
       <DoorwayHeader
-        leading={<Avatar name={person.name} src={api.userAvatarUrl(person.id)} className="h-16 w-16 shrink-0 text-title" onOpen={() => setViewingPicture(person.id)} />}
+        leading={<Avatar name={person.name} person={person.id} src={api.userAvatarUrl(person.id)} className="h-16 w-16 shrink-0 text-title" onOpen={() => setViewingPicture(person.id)} />}
         title={person.name}
         meta={
           <>

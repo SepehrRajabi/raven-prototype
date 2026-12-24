@@ -176,6 +176,41 @@ textarea {
   outline-offset: 0;
 }
 
+/* A person's own colour (lib/personColor sets --person). Speaking follows it while
+   Appearance › Speaking colour is "Each person's own". Zero specificity, so a custom
+   theme that sets --speaking for everyone still wins. */
+:where(:root[data-speaking="own"] .raven-person) {
+  --speaking: var(--person);
+}
+
+/* Initials on their person's colour, mixed into the surface and the text colour so they
+   follow the theme. personColor.test.ts checks the contrast. */
+.raven-initials {
+  background-color: color-mix(in oklab, hsl(var(--person)) 34%, hsl(var(--card)));
+  color: color-mix(in oklab, hsl(var(--person)) 22%, hsl(var(--foreground)));
+}
+
+/* Speaking in a call: a soft light around the picture that follows the voice
+   (`--glow`, 0..1). The one thing in Raven that glows. The picture never changes size
+   and there is no edge to the light: only the layer's opacity moves. */
+.raven-voice-glow {
+  position: relative;
+  isolation: isolate;
+}
+
+.raven-voice-glow::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow:
+    0 0 14px 2px hsl(var(--speaking) / 0.55),
+    0 0 44px 10px hsl(var(--speaking) / 0.4);
+  opacity: var(--glow, 0);
+}
+
 /* Speaking: a ring whose strength follows the voice. The alpha comes
    from `speakingGlowStyle` in lib/speakingActivity. Tiles and the overlay draw
    the ring inside their edge so it is never clipped by a scrolling parent. */

@@ -201,7 +201,7 @@ export function MediaTile({
             {hiddenCompact ? null : fallback.loading ? (
               <Loader2 className="mx-auto h-6 w-6 animate-spin text-subtle" />
             ) : (
-              <Avatar name={tile.displayName} src={api.userAvatarUrl(tile.participantId)} className={cn("mx-auto", prominent ? "h-20 w-20 text-display" : "h-12 w-12 text-body")} />
+              <Avatar name={tile.displayName} person={tile.participantId} src={api.userAvatarUrl(tile.participantId)} className={cn("mx-auto", prominent ? "h-20 w-20 text-display" : "h-12 w-12 text-body")} />
             )}
             {hiddenCompact ? null : <div className="mt-3 text-small text-muted-foreground">{fallback.title}</div>}
             {fallback.detail ? <div className="mt-0.5 text-caption text-subtle">{fallback.detail}</div> : null}

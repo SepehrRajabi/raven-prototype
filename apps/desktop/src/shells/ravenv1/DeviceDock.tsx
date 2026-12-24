@@ -56,6 +56,7 @@ import { accountCaption, type SavedAccount } from "@/lib/accounts";
 import { api } from "@/lib/api";
 import { useAvatarVersions } from "@/lib/avatarVersions";
 import { focusPanelOnOpen } from "@/lib/focusHandoff";
+import { personStyle } from "@/lib/personColor";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/toast";
 import { type VideoQualityProfileId } from "@/lib/video";
@@ -730,7 +731,7 @@ export function DeviceDock({
                 className="flex h-11 min-w-0 max-w-[240px] items-center gap-2.5 rounded-card pl-1.5 pr-3 text-left transition-colors hover:bg-secondary data-[state=open]:bg-secondary"
               >
                 <span className="relative shrink-0">
-                  <Avatar name={selfName} src={data.user ? api.userAvatarUrl(data.user.id, data.user.updatedAt) : undefined} className="h-8 w-8" />
+                  <Avatar name={selfName} person={data.user?.id} src={data.user ? api.userAvatarUrl(data.user.id, data.user.updatedAt) : undefined} className="h-8 w-8" />
                   <PresenceDot presence={presence} avatarBadge surface="canvas" className="absolute -bottom-px -right-px" />
                 </span>
                 <span className="min-w-0">
@@ -1135,7 +1136,7 @@ function DockDeviceControls({
         onArrange={onArrange}
       >
         {media.localMicOn && !media.localServerMuted ? <Mic /> : <MicOff />}
-        {micLevel !== null && !media.localServerMuted ? <LevelBars level={micLevel} /> : null}
+        {micLevel !== null && !media.localServerMuted ? <LevelBars level={micLevel} person={data.user?.id} /> : null}
       </DockControl>
     ),
     camera: (
@@ -1498,11 +1499,11 @@ function DockControl({
 }
 
 /** Your own voice, live. Only drawn while you are in a call with the mic on. */
-function LevelBars({ level }: { level: number }) {
+function LevelBars({ level, person }: { level: number; person?: string }) {
   const clamped = Math.min(1, Math.max(0, level));
   const heights = [0.45, 1, 0.7].map((weight) => 3 + Math.round(clamped * weight * 11));
   return (
-    <span aria-hidden className="flex h-3.5 items-center gap-[2px]">
+    <span aria-hidden className={cn("flex h-3.5 items-center gap-[2px]", person && "raven-person")} style={person ? personStyle(person) : undefined}>
       {heights.map((height, index) => (
         <span
           key={index}

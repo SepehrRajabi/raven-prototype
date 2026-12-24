@@ -50,7 +50,7 @@ export function Reactions({ reactions, me, align, limits, canSend, nameOf, onRea
             // A few people read better as faces than as a number.
             <span className="flex -space-x-1.5" aria-hidden>
               {reaction.userIds.map((id) => (
-                <Avatar key={id} name={nameOf(id).split(/\s+/)[0]} src={api.userAvatarUrl(id)} className="h-5 w-5 ring-1 ring-background/60" />
+                <Avatar key={id} name={nameOf(id).split(/\s+/)[0]} person={id} src={api.userAvatarUrl(id)} className="h-5 w-5 ring-1 ring-background/60" />
               ))}
             </span>
           ) : (

@@ -106,7 +106,7 @@ export function MentionField({
               className={cn("flex h-8 cursor-pointer items-center gap-2 rounded-control px-2 text-small hover:bg-secondary", index === current && "bg-secondary")}
             >
               {candidate.target === "user"
-                ? <Avatar name={candidate.name} src={api.userAvatarUrl(candidate.id)} className="h-5 w-5" />
+                ? <Avatar name={candidate.name} person={candidate.id} src={api.userAvatarUrl(candidate.id)} className="h-5 w-5" />
                 : <span className="flex h-5 w-5 shrink-0 items-center justify-center text-subtle"><NestGlyph kind={candidate.target === "nest" ? "voice" : "text"} /></span>}
               <bdi className="min-w-0 truncate text-foreground">{candidate.name}</bdi>
               {candidate.username && candidate.username !== candidate.name ? <bdi className="min-w-0 truncate text-caption text-subtle">{candidate.username}</bdi> : null}

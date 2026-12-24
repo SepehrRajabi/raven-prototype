@@ -62,7 +62,7 @@ accepts a hex colour and converts it.
 | `--border` | Hairlines |
 | `--ring` | Keyboard focus |
 | `--live`, `--live-foreground` | Someone is live |
-| `--speaking` | The ring around whoever is talking, and your own mic level. Optional: unset, it follows Appearance › Speaking colour; set, it replaces that setting while the theme is in use |
+| `--speaking` | The light around whoever is talking, and your own mic level. Optional: unset, it follows Appearance › Speaking colour (each person’s own by default); set, it replaces that setting while the theme is in use |
 | `--destructive`, `--destructive-fill`, `--destructive-foreground` | Failures, red text, red buttons |
 | `--warning` | Reconnecting, things that need attention |
 

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { freshAvatarSrc, useAvatarVersions } from "@/lib/avatarVersions";
+import { personStyle } from "@/lib/personColor";
 import { cn } from "@/lib/utils";
 
-export function Avatar({ name, src: givenSrc, className, onOpen }: { name: string; src?: string; className?: string; /** Makes the picture, when there is one, a button that opens it. */ onOpen?: () => void }) {
+export function Avatar({ name, person, src: givenSrc, className, onOpen }: { name: string; /** Whose picture this is. Their initials then sit on their own colour. */ person?: string; src?: string; className?: string; /** Makes the picture, when there is one, a button that opens it. */ onOpen?: () => void }) {
   // A person who changes their picture bumps its version; this swaps a mounted one.
   useAvatarVersions();
   const src = givenSrc ? freshAvatarSrc(givenSrc) : givenSrc;
@@ -18,9 +19,11 @@ export function Avatar({ name, src: givenSrc, className, onOpen }: { name: strin
   return (
     <div
       className={cn(
-        "flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-caption font-medium text-foreground/80",
+        "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-caption font-medium",
+        person ? "raven-person raven-initials" : "bg-accent text-foreground/80",
         className,
       )}
+      style={person ? personStyle(person) : undefined}
     >
       {src && !imageFailed ? (
         onOpen ? (
