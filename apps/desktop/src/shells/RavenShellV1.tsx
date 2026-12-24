@@ -374,6 +374,10 @@ export function RavenShellV1() {
       <ErrorBoundary name="title bar" fallback={() => <BareTopBar />}>
         <TopBar
           data={data}
+          view={view}
+          media={media}
+          entry={entry}
+          chat={chat}
           onNavigate={navigation.navigate}
           canGoBack={navigation.canGoBack}
           canGoForward={navigation.canGoForward}
