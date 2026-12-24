@@ -353,10 +353,12 @@ function People({
   const shown = new Set(present.map((member) => member.userId));
   const away = members.filter((member) => member.state === "joined" && !shown.has(member.userId)).map(displayNameFor);
   const more = away.length - AWAY_NAMED;
+  // Their cards start level with the category cards; the heading alone, level with a category's name.
+  const asking = requests && details.joinRequests.length > 0;
 
   return (
-    <aside data-rv="people" aria-label="People" className={cn("min-w-0 pt-2", !beside && "px-2")}>
-      {requests && details.joinRequests.length ? (
+    <aside data-rv="people" aria-label="People" className={cn("min-w-0", !asking && "pt-2", !beside && "px-2")}>
+      {asking ? (
         <ul className="mb-3 space-y-2">
           {details.joinRequests.map((request) => {
             const name = request.displayName || request.username;

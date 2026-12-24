@@ -441,7 +441,7 @@ function LiveRow({ nest, data, here, offer, onJoin, caption, meta, onNavigate, c
         <span className="flex shrink-0 items-center gap-1.5 [&_button]:pointer-events-auto">
           {here ? <span className="text-caption text-muted-foreground">You are in</span> : <JoinButton name={nest.name} offer={offer} onJoin={onJoin} shown />}
           <span className={MENU_SLOT}>
-            <RoomMenu nest={nest} data={data} here={here} onJoin={offer === "join" ? onJoin : undefined} onNavigate={onNavigate} open={menuOpen} onOpenChange={setMenuOpen} className={MENU_SHOWN} />
+            <RoomMenu nest={nest} data={data} here={here} onJoin={offer === "join" ? onJoin : undefined} onNavigate={onNavigate} open={menuOpen} onOpenChange={setMenuOpen} />
           </span>
         </span>
       </div>
