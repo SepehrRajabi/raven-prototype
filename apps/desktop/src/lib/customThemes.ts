@@ -24,8 +24,8 @@ export interface ThemeToken {
    * converts. `color`: part tokens, any CSS colour, unset unless a theme sets them.
    */
   kind: "triple" | "color";
-  /** What an unset part token shows: another token, at this opacity. */
-  fallback?: { token: string; alpha?: number };
+  /** What an unset part token shows: another token, at this opacity or with a little of a second colour (a token or "H S% L%") mixed in. */
+  fallback?: { token: string; alpha?: number; mix?: { color: string; amount: number } };
   /** The token this one is read on, for the contrast check. */
   on?: string;
   /** It reports something (someone live, a failure, a warning), not just decoration. */
@@ -91,8 +91,8 @@ export const THEME_TOKENS: readonly ThemeToken[] = [
   { name: "input-fill", label: "Field fill", description: "Inside text fields and the message box.", group: "fields", kind: "color", fallback: { token: "background", alpha: 0.6 } },
   { name: "input-border", label: "Field edge", description: "The edge of text fields only.", group: "fields", kind: "color", fallback: { token: "input" } },
 
-  { name: "bubble-mine", label: "Your messages", description: "The bubble around messages you send.", group: "messages", kind: "color", fallback: { token: "accent" } },
-  { name: "bubble-theirs", label: "Other people’s messages", description: "The bubble around messages from others.", group: "messages", kind: "color", fallback: { token: "secondary" } },
+  { name: "bubble-mine", label: "Your messages", description: "The bubble around messages you send.", group: "messages", kind: "color", fallback: { token: "accent", mix: { color: "226 52% 54%", amount: 0.28 } } },
+  { name: "bubble-theirs", label: "Other people’s messages", description: "The bubble around messages from others.", group: "messages", kind: "color", fallback: { token: "secondary", mix: { color: "foreground", amount: 0.02 } } },
 
   { name: "border", label: "Lines", description: "Hairlines between rows and around panels.", group: "lines", kind: "triple" },
   { name: "ring", label: "Keyboard focus", description: "The outline around whatever the keyboard is on.", group: "lines", kind: "triple" },
@@ -630,5 +630,9 @@ export function currentTokenColor(name: string, seen = new Set<string>()): Rgb |
   if (raw) return parseColor(raw);
   const fallback = TOKEN_BY_NAME.get(name)?.fallback;
   const color = fallback ? currentTokenColor(fallback.token, seen) : null;
+  if (color && fallback?.mix) {
+    const second = TOKEN_BY_NAME.has(fallback.mix.color) ? currentTokenColor(fallback.mix.color, seen) : parseColor(fallback.mix.color);
+    return second ? over({ ...second, a: fallback.mix.amount }, color) : color;
+  }
   return color && fallback?.alpha !== undefined ? { ...color, a: (color.a ?? 1) * fallback.alpha } : color;
 }

@@ -91,6 +91,13 @@
   --border: 30 5% 17%;
   --input: 30 5% 24%;
   --ring: 40 10% 80%;
+
+  /* Message bubbles, unless a theme names its own. Yours is the theme's fill with a little
+     blue in it, so the two sides of a conversation are told apart at a glance; theirs is
+     lifted a step off the surface. Mixed from tokens, so a light theme stays light.
+     lib/customThemes mixes the same amounts to show them in the editor. */
+  --raven-bubble-mine: var(--bubble-mine, color-mix(in srgb, hsl(226 52% 54%) 28%, hsl(var(--accent))));
+  --raven-bubble-theirs: var(--bubble-theirs, color-mix(in srgb, hsl(var(--foreground)) 2%, hsl(var(--secondary))));
 }
 
 * {
@@ -371,11 +378,104 @@ textarea {
   word-break: break-word;
 }
 
+/* One step larger than the interface around it. No specificity, so large emoji still win. */
+:where(.raven-chat-text) {
+  font-size: 15px;
+  line-height: 22px;
+}
+
 .raven-chat-text p {
   margin: 0;
-  min-height: 1.4286em;
+  min-height: 1lh;
   white-space: pre-wrap;
   text-align: start;
+}
+
+/* Quiet words on a bubble (the time, a quoted line) are mixed from the text and the bubble
+   itself, so they stay readable on whatever colour a theme gives it. */
+.raven-bubble {
+  --bubble: var(--raven-bubble-theirs);
+  transition: border-radius 200ms ease-out;
+}
+
+.raven-bubble-mine {
+  --bubble: var(--raven-bubble-mine);
+}
+
+.raven-meta,
+.raven-bubble-quiet {
+  color: color-mix(in oklab, hsl(var(--foreground)) 74%, var(--bubble, hsl(var(--card))));
+}
+
+/* The time stands inside the last line of the text but is not part of what was written. */
+.ravenv1-scope .raven-chat-text .raven-meta,
+.ravenv1-scope .raven-chat-text .raven-meta * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* SheetMotion shows the list once its rows stand where they will stay. */
+[data-virtuoso-scroller] [data-shown] {
+  visibility: visible !important;
+}
+
+/* A person's name and the bar beside their words, in their own colour (--person). */
+.raven-person-name {
+  color: color-mix(in oklab, hsl(var(--person)) 55%, hsl(var(--foreground)));
+}
+
+.raven-person-edge {
+  border-color: hsl(var(--person));
+}
+
+/* Sending, sent, read: one drawing. The clock gives way to a line, and the second line is
+   drawn beside it. */
+.raven-tick {
+  width: 16px;
+  height: 12px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.raven-tick path {
+  transition: transform 200ms ease-out, stroke-dashoffset 200ms ease-out, opacity 120ms;
+}
+
+.raven-tick [data-part="first"],
+.raven-tick [data-part="second"] {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+
+.raven-tick [data-part="clock"] {
+  opacity: 0;
+}
+
+.raven-tick[data-state="waiting"] [data-part="clock"] {
+  opacity: 1;
+}
+
+.raven-tick[data-state="waiting"] [data-part="first"],
+.raven-tick[data-state="waiting"] [data-part="second"],
+.raven-tick[data-state="sent"] [data-part="second"] {
+  opacity: 0;
+  stroke-dashoffset: 1;
+}
+
+.raven-tick[data-state="waiting"] [data-part="first"],
+.raven-tick[data-state="sent"] [data-part="first"] {
+  transform: translateX(3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .raven-tick path,
+  .raven-bubble {
+    transition: none;
+  }
 }
 
 /* Colours for code in a fenced chat block that names its language. Like the colours that
