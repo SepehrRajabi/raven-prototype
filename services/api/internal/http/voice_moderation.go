@@ -161,6 +161,8 @@ func (s *Server) moderateVoice(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid voice moderation payload")
 	}
 	targetID := c.Params("userId")
+	unlock := s.entryVoiceLocks.lock(targetID)
+	defer unlock()
 	if err := s.authorizeVoiceModeration(currentUser(c).ID, targetID, nest); err != nil {
 		return err
 	}
@@ -230,6 +232,9 @@ func (s *Server) applyVoiceLimits(nest Nest, userID string, limits auth.VoiceLim
 }
 
 func (s *Server) sendVoiceLimits(nestID, userID string, limits auth.VoiceLimits) {
+	if s.activeEntryHold(nestID, userID, time.Now()) != nil {
+		return
+	}
 	room := liveKitSessionName(nestID)
 	s.setParticipantPermission(room, userID, auth.CallGrantsFor(auth.IdentityViewer, limits).Permission())
 	s.setParticipantPermission(room, audioParticipantIdentity(userID), auth.CallGrantsFor(auth.IdentityAudio, limits).Permission())

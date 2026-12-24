@@ -37,16 +37,20 @@ type Server struct {
 	// sessionStorage is where sessions keeps its data, keyed by token hash.
 	sessionStorage *database.SessionStorage
 	// sessionPurgedAt is when expired and revoked sign-ins were last deleted.
-	sessionPurgeMu    sync.Mutex
-	sessionPurgedAt   time.Time
-	serverName        string
-	serverDescription string
-	serverAvatar      string
-	profileMedia      profilemedia.Store
-	liveKitURL        string
-	liveKitAPIKey     string
-	liveKitAPISecret  string
-	liveKitRooms      *lksdk.RoomServiceClient
+	sessionPurgeMu     sync.Mutex
+	sessionPurgedAt    time.Time
+	serverName         string
+	serverDescription  string
+	serverAvatar       string
+	profileMedia       profilemedia.Store
+	liveKitURL         string
+	liveKitAPIKey      string
+	liveKitAPISecret   string
+	liveKitRooms       *lksdk.RoomServiceClient
+	entryLocks         *keyedMutex
+	entryVoiceLocks    *keyedMutex
+	entryHolds         sync.Map // entryHoldKey -> *entryHold
+	updateLiveKitEntry func(context.Context, *livekit.UpdateParticipantRequest) (*livekit.ParticipantInfo, error)
 	// liveKitDevCredentials is true when LIVEKIT_API_KEY or LIVEKIT_API_SECRET was unset
 	// and the development pair is in use.
 	liveKitDevCredentials bool
@@ -277,6 +281,9 @@ func New(db *database.DB) *Server {
 	s.listLiveKitRooms = s.liveKitListRooms
 	s.listLiveKitParticipants = s.liveKitListParticipants
 	s.spaceLocks = newKeyedMutex()
+	s.entryLocks = newKeyedMutex()
+	s.entryVoiceLocks = newKeyedMutex()
+	s.updateLiveKitEntry = s.liveKitRooms.UpdateParticipant
 	s.closeRoom = s.liveKitDeleteRoom
 	s.setParticipantPermission = s.liveKitSetParticipantPermission
 	s.setParticipantName = s.liveKitSetParticipantName
@@ -590,6 +597,7 @@ func (s *Server) routes() {
 	service.Get("/nests/:id/session", s.activeSessionSummary)
 	service.Get("/nests/:id/history", s.nestHistory)
 	service.Post("/nests/:id/livekit-token", s.liveKitToken)
+	service.Post("/nests/:id/enter", s.openNestEntry)
 	service.Post("/nests/:id/join", s.joinNest)
 	service.Post("/nests/:id/leave", s.leaveNest)
 	service.Post("/nests/:id/archive", s.archiveNest)
@@ -637,7 +645,8 @@ func (s *Server) getServerProperties(c *fiber.Ctx) error {
 		return err
 	}
 	properties := map[string]any{
-		"chat": chat,
+		"chat":          chat,
+		"heldNestEntry": true,
 		// Which ways in the sign-in screen may offer before anyone is signed in.
 		"accounts": map[string]any{"signUp": accounts.SignUpOpen, "invitations": accounts.InvitationsOpen},
 	}
@@ -1210,6 +1219,8 @@ func (s *Server) joinNest(c *fiber.Ctx) error {
 
 func (s *Server) liveKitToken(c *fiber.Ctx) error {
 	user := currentUser(c)
+	unlock := s.entryLocks.lock(c.Params("id"))
+	defer unlock()
 	nest, err := s.findNest(c.Params("id"))
 	if err != nil {
 		return err
@@ -1256,7 +1267,17 @@ func (s *Server) liveKitToken(c *fiber.Ctx) error {
 		// Same rule as the participant list: any nest of a space shows the space name.
 		displayName = s.spaceNameOf(*nest.TreeID, user)
 	}
-	token, err := auth.SignLiveKitToken(auth.LiveKitTokenInput{
+	now := time.Now()
+	hold := s.activeEntryHold(nest.ID, user.ID, now)
+	held := c.Query("held") == "1"
+	if !held && hold != nil {
+		return errEntryPending
+	}
+	if held && hold == nil {
+		hold = &entryHold{id: auth.NewID(), expiresAt: now.Add(entryHoldTTL)}
+		s.entryHolds.Store(entryHoldKey{nest.ID, user.ID}, hold)
+	}
+	tokenInput := auth.LiveKitTokenInput{
 		APIKey:    s.liveKitAPIKey,
 		APISecret: s.liveKitAPISecret,
 		Session:   session,
@@ -1265,7 +1286,15 @@ func (s *Server) liveKitToken(c *fiber.Ctx) error {
 		Role:      tokenRole,
 		Grants:    auth.CallGrantsFor(identityKind, limits),
 		ValidFor:  liveKitTokenTTL,
-	})
+	}
+	if held {
+		tokenInput.HoldID = hold.id
+		tokenInput.ValidFor = time.Until(hold.expiresAt)
+		if tokenInput.ValidFor <= 0 {
+			return errEntryPending
+		}
+	}
+	token, err := auth.SignLiveKitToken(tokenInput)
 	if err != nil {
 		return err
 	}

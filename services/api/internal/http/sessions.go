@@ -179,6 +179,9 @@ func (s *Server) joinNestPresence(c *fiber.Ctx) error {
 	if err := s.requireNestEntry(user, nest); err != nil {
 		return err
 	}
+	if s.activeEntryHold(nest.ID, user.ID, time.Now()) != nil {
+		return errEntryPending
+	}
 	if err := s.joinPresence(nest.ID, user.ID); err != nil {
 		return err
 	}
@@ -217,6 +220,9 @@ func (s *Server) joinCallSession(c *fiber.Ctx) error {
 	}
 	if err := s.requireNestEntry(user, nest); err != nil {
 		return err
+	}
+	if s.activeEntryHold(nest.ID, user.ID, time.Now()) != nil {
+		return errEntryPending
 	}
 	summary, err := s.joinActiveSession(nest, user)
 	if err != nil {

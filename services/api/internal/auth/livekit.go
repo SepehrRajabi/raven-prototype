@@ -77,6 +77,9 @@ func (g CallGrants) Permission() *livekit.ParticipantPermission {
 	}
 }
 
+// LiveKitHoldAttribute identifies the attempt that minted a hidden participant's token.
+const LiveKitHoldAttribute = "raven.held"
+
 // DefaultLiveKitTokenTTL is how long a call token can be used to connect when the caller
 // does not say.
 const DefaultLiveKitTokenTTL = 5 * time.Minute
@@ -90,6 +93,7 @@ type LiveKitTokenInput struct {
 	Role      string
 	Grants    CallGrants
 	ValidFor  time.Duration
+	HoldID    string
 }
 
 func SignLiveKitToken(input LiveKitTokenInput) (string, error) {
@@ -104,6 +108,10 @@ func SignLiveKitToken(input LiveKitTokenInput) (string, error) {
 	canSubscribe := input.Grants.CanSubscribe
 	canPublishData := true
 	canUpdateOwnMetadata := true
+	held := input.HoldID != ""
+	if held {
+		canPublish, canSubscribe, canPublishData, canUpdateOwnMetadata = false, false, false, false
+	}
 	metadata, err := json.Marshal(map[string]string{
 		"app":  "Raven",
 		"role": input.Role,
@@ -114,13 +122,14 @@ func SignLiveKitToken(input LiveKitTokenInput) (string, error) {
 
 	grant := &livekitauth.VideoGrant{
 		RoomJoin:             true,
+		Hidden:               held,
 		Room:                 input.Session,
 		CanPublish:           &canPublish,
 		CanSubscribe:         &canSubscribe,
 		CanPublishData:       &canPublishData,
 		CanUpdateOwnMetadata: &canUpdateOwnMetadata,
 	}
-	if len(input.Grants.PublishSources) > 0 {
+	if !held && len(input.Grants.PublishSources) > 0 {
 		grant.SetCanPublishSources(input.Grants.PublishSources)
 	}
 
@@ -131,5 +140,8 @@ func SignLiveKitToken(input LiveKitTokenInput) (string, error) {
 		SetMetadata(string(metadata)).
 		SetValidFor(input.ValidFor)
 
+	if held {
+		token.SetAttributes(map[string]string{LiveKitHoldAttribute: input.HoldID})
+	}
 	return token.ToJWT()
 }
