@@ -148,18 +148,42 @@ them. With nothing to show it is one calm empty state with two actions; a new ac
 gets "Get started" instead. No header, no counts, no feed, no recent activity.
 
 ### Tree lobby — `views/TreeLobbyView.tsx`
-*What is alive in this group right now?* Header with avatar, name, visibility, member
-count (always visible; people who belong; the lists below, "Here now" and "Around now", count only who is
-reachable at the moment) and description. Managers get "New nest" and a `…` menu (New text nest, New
-category, Arrange nests, Add a person, settings).
-Body: people asking to join, Live now, then the tree's nests by category
-(`TreeNestsSection.tsx`): text nests with `#` and their unread count, quiet voice nests
-with a dot. Then a read-only member list sorted by reachability, in a right column from 1100px and
-after the nests in the single column below it (house rules stay above the nests there). "Arrange" turns the
-list into one sortable column (drag a handle, or Space and the arrow keys); a row
-belongs to the category above it, and nothing is saved until Done. Role changes and removal are in Tree settings › Members.
+*What is alive in this group right now?* A header with only actions, each shown to those
+who may use it: New (voice room, text room, category, announcement, event, person),
+Arrange, and a `…` menu (your name here, Space settings; members, roles and leaving are
+there). Announcement and Event open the Board section of the space's settings. Then the
+picture, name, description and "Private. 10 members, 6 in a room."
+
+The board (`Board.tsx`) shows announcements, what is coming up (pinned events first) and
+the house rules side by side, and folds to one line per space (kept in `localStorage`).
+
+Rooms (`TreeNestsSection.tsx`) are listed once each, in the owners' categories and order,
+text and voice together, in two columns when each can be 280px. A voice room with people
+in it is lit where it stands and shows their faces (`RoomFace.tsx`) with what the room
+shows outside; a room that keeps names to itself shows a count, never an empty row of
+faces. A row opens the room; Join is its own button (`useRoomJoin`), shown on a quiet row
+when the pointer or keyboard is on it. Its `…` (`RoomMenu.tsx`, also on right-click) has
+Look in, Join, the room's settings for those who may change it, and, for everyone, what
+people outside see. "Arrange" turns the list into one sortable column (drag a handle, or
+Space and the arrow keys); a row belongs to the category above it, and nothing is saved
+until Done.
+
+People stand in a column beside the rooms from 880px of page, and below them when
+narrower: join requests first (Let in / Not now), then those in a room, those around, and
+one line naming who is away. Your own row opens your name in the space.
 `PublicTreePreviewView` in the same file is the page for a tree you have found but not
 joined.
+
+### Room settings — `views/RoomSettingsDialog.tsx`
+One dialog for a voice or text room, mounted once by the shell and opened with
+`openRoomSettings` from any room menu (sidebar, space page, call header). Name, category
+and door; "Seen from outside" (five switches and a preview drawn like the outside page,
+only on a server with `outsideView`; with names off the other three about people are off);
+"Members can pin messages" for text rooms; access rules and labels for the owner; delete,
+which says what happens to people inside. One Save: it sends only what differs, and a
+failed save keeps the edits. Access and labels save in their own dialogs, as in settings.
+Showing more while people are inside waits until the room is empty, and the dialog says
+so. The people inside get a toast when what is shown changes (`useOutsideNotice.ts`).
 
 ### Person — `views/UserPageView.tsx`
 *How can I respectfully reach this person?* A centred column: avatar, name, the one
@@ -185,12 +209,15 @@ here, through `personNestAction`) and Knock (`useProfileKnock`). Never a second 
 A group's header keeps its member count and People in the `…` menu.
 
 ### Nest, before joining — `views/NestView.tsx` (`NestThreshold`)
-*Am I ready, and do I consent to enter under these conditions?* Tree, nest name, who is
-inside by name, then what the user will reveal: microphone and camera with their real
-state and a switch (or a note when a join preference fixes it), a screen share if one
-is running, and who will see them here. One Join button that becomes the countdown,
-and "Not now". Failures and "you asked to join" appear inline. A closed nest shows
-only that it has closed.
+*Am I ready, and do I consent to enter under these conditions?* It must not be mistakable
+for being in the call. Header: room, space, the room's `…`. "You're outside Lounge. You
+can't hear them and they can't hear you." A smaller, dimmed window holds the faces inside,
+with what the room shows outside, and a dashed empty circle, "You, if you join"; then the
+sentence saying what people outside see. Below it one bar: microphone, camera, anything
+you publish (press to stop), and Join, which becomes the countdown ("Move here" from
+another call, "Knock" where you must), then what joining reveals and who sees you arrive.
+Listen only, quiet, failures, voted out and "you asked to join" appear inline. A closed
+room shows only that it has closed, and the way back.
 
 ### Nest, inside — `components/media/LiveMediaStage.tsx`, `MediaTile.tsx`
 *Who is here, what is shared, what am I revealing?* One 48px header: name, tree, how
@@ -283,7 +310,7 @@ General, Who can join, Members, Room access, Labels, and Delete for owners. Room
 list of rules by person and one dialog (who, where, what, until); what a limit means is told
 to the person in the room itself (`RoomAccessNote`), never only in settings. In the lobby
 `RoomMeta` puts their limit and the first label in plain words beside the name: no chips and
-no lock, and the end of the row is left to the door and Join. Labels can be turned off in
+no lock, and the end of the row is left to Join and the menu. Labels can be turned off in
 Settings › Appearance. Pieces are in
 `SettingsScaffold.tsx`; hotkeys, overlay and updates have their own panels under
 `components/`.
