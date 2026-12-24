@@ -14,6 +14,7 @@ export function Dialog({
   title,
   description,
   widthClassName = "max-w-md",
+  footer,
   children,
 }: {
   open: boolean;
@@ -21,6 +22,8 @@ export function Dialog({
   title: string;
   description?: string;
   widthClassName?: string;
+  /** Actions that stay in view under a body that scrolls. */
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const container = useFullscreenContainer();
@@ -65,6 +68,7 @@ export function Dialog({
               </DialogPrimitive.Close>
             </div>
             <div className="min-h-0 overflow-y-auto px-5 pb-5">{children}</div>
+            {footer ? <div className="flex shrink-0 justify-end gap-2 border-t border-border/70 px-5 py-3">{footer}</div> : null}
           </DialogPrimitive.Content>
         </div>
       </DialogPrimitive.Portal>

@@ -15,7 +15,7 @@ import { stopAllSessions } from "@/lib/workshop";
 import { knockAge, loadNotificationSettings, newProfileKnocks, notificationCommands, type SeenKnocks } from "@/lib/notifications";
 import type { NestEntryNotice, PendingItem, RavenShellData, SelectablePresence, ShellPerson, UILabelCopy } from "./state";
 import { defaultPreferences, displayNameFor, labelsForPreference, presenceFromApi } from "./state";
-import { ApiError, type KnockReply, type NestDoor, type ProfileKnockState, type TreeStatusSharing } from "@/lib/api";
+import { ApiError, type KnockReply, type NestDoor, type NestOutsideSettings, type ProfileKnockState, type TreeStatusSharing } from "@/lib/api";
 import { toast } from "@/components/ui/toast";
 import { answerToast, answerUntil, knockAnswers, newKnockAnswers } from "./knockReplies";
 import { useActivitySharing } from "./useActivitySharing";
@@ -872,7 +872,7 @@ export function useRavenShellData(): RavenShellData {
     [runMutation],
   );
   const updateNestSettings = useCallback(
-    (nestId: string, settings: { name?: string; door?: NestDoor; scene?: string }) => runMutation(() => api.updateNestSettings(nestId, settings).then(() => undefined)),
+    (nestId: string, settings: { name?: string; door?: NestDoor; outside?: NestOutsideSettings }) => runMutation(() => api.updateNestSettings(nestId, settings).then(() => undefined)),
     [runMutation],
   );
   const deleteNest = useCallback((nestId: string) => runMutation(() => api.archiveNest(nestId)), [runMutation]);
