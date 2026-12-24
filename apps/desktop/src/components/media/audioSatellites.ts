@@ -109,6 +109,15 @@ export function groupAudioSatellites(
   return { local: local.sort(bySatelliteOrder), remote };
 }
 
+/** Whether two lists would be drawn the same, so a face is not drawn again on every meter tick. */
+export function sameSatellites(left: readonly AudioSatellite[], right: readonly AudioSatellite[]) {
+  return left.length === right.length && left.every((a, index) => {
+    const b = right[index];
+    return a.key === b.key && a.name === b.name && a.sourceType === b.sourceType && a.iconUrl === b.iconUrl && a.muted === b.muted && a.active === b.active
+      && a.mutedForMe === b.mutedForMe && a.gainDb === b.gainDb && a.shareLinked === b.shareLinked && Math.abs(a.intensity - b.intensity) < 0.1;
+  });
+}
+
 /** The satellites to draw, and the ones folded into "+N" (empty when they all fit). */
 export function splitSatellites<T>(satellites: readonly T[], slots = SATELLITE_SLOTS) {
   if (satellites.length <= slots) return { shown: [...satellites], overflow: [] as T[] };

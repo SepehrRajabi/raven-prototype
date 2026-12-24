@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, ChevronLeft, Ear, Loader2, Mic, MicOff, MonitorUp, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AlertCircle, ChevronLeft, Ear, Loader2, MessageSquare, Mic, MicOff, MonitorUp, Video, VideoOff, Volume2, VolumeX } from "lucide-react";
 import { pushToTalkKeyLabel } from "@/lib/pushToTalk";
 import { usePushToTalk } from "../usePushToTalk";
 import { groupAudioSatellites, type SatelliteActions } from "@/components/media/audioSatellites";
 import { LiveMediaStage } from "@/components/media/LiveMediaStage";
+import type { PersonAudioActions } from "@/components/media/stage/PersonCard";
 import type { VoiceModeration } from "@/components/media/VoiceModeration";
 import { watchNewSharesPreference } from "@/components/media/stageState";
 import { Button } from "@/components/ui/button";
@@ -12,12 +13,11 @@ import { PortsControl } from "@/components/workshop/PortsPanel";
 import { api, ApiError, type LauncherNest, type Nest } from "@/lib/api";
 import { knownConnectedPeerIds } from "@/lib/callArrivals";
 import { callStatesByUser, callStateSupported, voiceModerationSupported } from "@/lib/callState";
-import { builtinScene } from "@/lib/scenes/builtin";
-import type { StageScene } from "@/lib/scenes/types";
+import { remoteMicTracks } from "@/lib/voiceOverlay";
 import { canModerateVoice } from "@/lib/permissions";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { AvatarStack, GroupedList, LiveDot, SectionLabel } from "../atoms";
+import { AvatarStack, ElapsedTime, GroupedList, LiveDot, SectionLabel } from "../atoms";
 import { reachRank } from "../people";
 import { joinSummary, mustKnock } from "../threshold";
 import { useRoomKnock } from "../useRoomKnock";
@@ -34,6 +34,7 @@ import type { TreeLabel } from "@/lib/chat/types";
 import { listenOnlyIn, ownVoiceAccess } from "../ownAccess";
 import { useChatSelector } from "../useChat";
 import { useNow } from "../useNow";
+import { CallChat, useCallChatRoom } from "./CallChat";
 import { DoorwayHeader, DoorwayPage, namesSentence, nestPeople, treeNameFor } from "./shared";
 import { ReachableRow } from "./HomeView";
 
@@ -117,53 +118,33 @@ export function NestView({
     stopShare: () => void stopScreenShare().catch(() => undefined),
   }), [onNavigate, setRemoteTrackMuted, setRemoteTrackVolume, stopScreenShare]);
 
-  // The scene is drawn unless this viewer chose tiles in this call; the next call starts in the room.
-  const sceneManifest = builtinScene(nest.scene);
-  const sessionId = activeSession?.id ?? null;
-  const [tilesInSession, setTilesInSession] = useState<string | null>(null);
-  // Your own move shows at once; the server's copy takes over once it agrees.
-  const [pendingPlace, setPendingPlace] = useState<string | null>(null);
-  const [seatNote, setSeatNote] = useState("");
-  const serverPlace = activeSession?.participants.find((participant) => participant.userId === localUserId)?.place ?? "";
-  useEffect(() => {
-    if (pendingPlace !== null && pendingPlace === serverPlace) setPendingPlace(null);
-  }, [pendingPlace, serverPlace]);
-  useEffect(() => {
-    if (!inside) {
-      setPendingPlace(null);
-      setSeatNote("");
-    }
-  }, [inside]);
-  const scene = useMemo<StageScene | null>(() => {
-    if (!inside || !sceneManifest || (sessionId !== null && tilesInSession === sessionId)) return null;
-    const places = new Map<string, string>();
-    for (const participant of activeSession?.participants ?? []) if (participant.place) places.set(participant.userId, participant.place);
-    if (localUserId && pendingPlace !== null) {
-      if (pendingPlace) places.set(localUserId, pendingPlace);
-      else places.delete(localUserId);
-    }
-    const move = (place: string) => {
-      setSeatNote("");
-      setPendingPlace(place);
-      void api.setCallState(nest.id, { place }).catch((err: unknown) => {
-        setPendingPlace(null);
-        setSeatNote(err instanceof ApiError && err.status === 409 ? "Someone just took that seat." : "That didn’t go through. Try again in a moment.");
-      });
-    };
-    return {
-      manifest: sceneManifest,
-      places,
-      sit: move,
-      stand: () => move(""),
-      note: seatNote,
-      showTiles: () => setTilesInSession(sessionId),
-    };
-  }, [activeSession?.participants, inside, localUserId, nest.id, pendingPlace, sceneManifest, seatNote, sessionId, tilesInSession]);
+  // A person's microphone, as loud as you set it. Someone can send more than one; they move together.
+  const { audioState } = media;
+  const audioOf = useCallback((userId: string) => {
+    const [first] = userId === localUserId ? [] : remoteMicTracks(audioState, userId);
+    return first ? { gainDb: first.receiverChannelStrip.gainDb, mutedForMe: first.receiverChannelStrip.mute.muted } : undefined;
+  }, [audioState, localUserId]);
+  const audioActions = useMemo<PersonAudioActions>(() => ({
+    setVolume: async (userId, gainDb) => {
+      await Promise.all(remoteMicTracks(audioState, userId).map(({ track }) => setRemoteTrackVolume(track.participantId, track.trackId, gainDb)));
+    },
+    setMutedForMe: async (userId, muted) => {
+      await Promise.all(remoteMicTracks(audioState, userId).map(({ track }) => setRemoteTrackMuted(track.participantId, track.trackId, muted)));
+    },
+  }), [audioState, setRemoteTrackMuted, setRemoteTrackVolume]);
+
+  const callSince = useCallSince(nest.id, inside, activeSession?.participants.find((participant) => participant.userId === localUserId)?.joinedAt);
+  const callChat = useCallChatRoom(inside ? chat : null, data, nest.id, treeId);
+  const [beside, setBeside] = useState<{ id: string; at?: number } | null>(null);
+  const besideKnown = beside !== null && callChat.groups.some((group) => group.rooms.some((room) => room.id === beside.id));
+  const readBeside = useCallback((id: string, at?: number) => setBeside({ id, at }), []);
 
   if (inside) {
-    return (
+    const stage = (
       <LiveMediaStage
+        roomId={nest.id}
         title={nest.name}
+        callTime={<ElapsedTime since={callSince} />}
         subtitle={[treeNameFor(data, nest.treeId), media.localListenOnly ? LISTEN_ONLY_TITLE : null, accessUntil(access, now)].filter(Boolean).join(" · ")}
         connected={media.phase === "connected"}
         phase={media.phase}
@@ -175,14 +156,15 @@ export function NestView({
         selfMediaPreviewMode={media.selfMediaPreviewMode}
         watchNewShares={watchNewSharesPreference(data.preferences)}
         onWatchNewSharesChange={(watchNewShares) => void data.updatePreferences({ watchNewShares }).catch(() => undefined)}
-        headerExtra={(
-          <>
-            {nest.scene && !sceneManifest ? <span className="hidden text-caption text-muted-foreground md:inline">This room’s scene needs a newer Raven.</span> : null}
-            {sceneManifest && !scene ? <Button variant="ghost" size="sm" onClick={() => setTilesInSession(null)}>Show as a place</Button> : null}
-            <PortsControl placeKind="nest" placeId={nest.id} userId={localUserId} people={nestPeople(nest, data).filter((person) => person.id !== localUserId)} />
-          </>
-        )}
-        scene={scene}
+        headerExtra={<PortsControl placeKind="nest" placeId={nest.id} userId={localUserId} people={nestPeople(nest, data).filter((person) => person.id !== localUserId)} />}
+        headerEnd={callChat.first ? (
+          <Button variant={besideKnown ? "default" : "secondary"} size="sm" aria-pressed={besideKnown} onClick={() => setBeside(besideKnown ? null : { id: callChat.first! })}>
+            <MessageSquare className="h-4 w-4" />
+            Chat
+          </Button>
+        ) : null}
+        audioOf={audioOf}
+        audioActions={audioActions}
         onStopScreenShare={() => void media.stopScreenShare().catch(() => undefined)}
         onRetryAudio={() => void media.retryIncomingAudio()}
         satellites={satellites}
@@ -199,9 +181,46 @@ export function NestView({
         onClosePictureInPicture={media.closePictureInPicture}
       />
     );
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1">
+        {stage}
+        {beside && besideKnown ? (
+          <CallChat
+            roomId={beside.id}
+            at={beside.at}
+            groups={callChat.groups}
+            nestId={nest.id}
+            chat={chat}
+            data={data}
+            media={media}
+            entry={entry}
+            onRoom={readBeside}
+            onNavigate={onNavigate}
+            onClose={() => setBeside(null)}
+          />
+        ) : null}
+      </div>
+    );
   }
 
   return <NestThreshold nest={nest} data={data} media={media} entry={entry} access={access} labels={labels} now={now} onNavigate={onNavigate} onBack={onBack} />;
+}
+
+/** When this call began for you, kept while you look at other rooms so the time does not start over. */
+let lastCall: { nestId: string; joinedAt?: string; since: string } | null = null;
+
+function useCallSince(nestId: string, inside: boolean, joinedAt: string | undefined) {
+  // Joined while looking at this room: the clock starts now, like the dock's. Opened later: when the server says you came.
+  const wasOutside = useRef(false);
+  if (!inside) {
+    wasOutside.current = true;
+    return null;
+  }
+  const same = lastCall?.nestId === nestId && !wasOutside.current && (!lastCall.joinedAt || !joinedAt || lastCall.joinedAt === joinedAt);
+  if (!same) lastCall = { nestId, joinedAt, since: wasOutside.current || !joinedAt ? new Date().toISOString() : joinedAt };
+  else if (lastCall && !lastCall.joinedAt) lastCall.joinedAt = joinedAt;
+  wasOutside.current = false;
+  return lastCall!.since;
 }
 
 /** Before you enter: who is inside, what you will reveal, and one way in. */
