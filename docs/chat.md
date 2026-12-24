@@ -436,9 +436,9 @@ so a restart does not bring every client back in the same instant.
 ## Client
 
 Reactions toggle optimistically, then use the server's message copy; a failed request
-restores the previous chips unless a newer event or toggle has arrived. React opens a
-six-emoji quick row and the full emoji picker, and the message menu (including right-click)
-has the same quick row. Chips show up to three reactors as small faces and more as a count,
+restores the previous chips unless a newer event or toggle has arrived. React opens
+the full emoji picker, recent emoji first, and the message menu (including right-click)
+starts with up to six recent ones. Chips show up to three reactors as small faces and more as a count,
 share the bubble's last line with the time, and mark yours with a brighter neutral fill
 (colour stays reserved for people); clicking toggles yours, and tooltips name people using conversation members, then loaded message senders.
 Reactions and controls are hidden when the server has no reaction limits.
@@ -461,6 +461,13 @@ picker offers emoji through Unicode 15.0, matching the bundled font.
   The read position comes from the rows actually inside the scroller's viewport
   (`lib/chat/visibility.ts`), checked on range changes and once per frame while
   scrolling, not from the range Virtuoso renders, which reaches 600 px past it.
+  Rows of messages the store has let go of stay in the list, up to 2,000
+  (`lib/chat/rowWindow.ts`), because the list loses its row heights when rows are taken
+  from the front.
+- Movement is one class outside React (`components/chat/sheetMotion.ts`). A change is laid
+  out once at its final place, the list is offset by the measured difference, and the
+  offset runs out on a spring. The eight conversations opened last stay mounted, so going
+  back to one shows it as it was left.
 - A conversation that appears while the list is being fetched (a DM just opened, an
   event) is kept when that list lacks it and fetched again on its own; a 404 removes it.
 - Message text is never treated as HTML. Each line gets its own direction (`dir="auto"`),
