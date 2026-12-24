@@ -23,6 +23,7 @@ import { resolveTreeSettingsSection, TreeSettingsNav } from "./ravenv1/views/Tre
 import type { RavenView } from "./ravenv1/state";
 import { useRavenShellData } from "./ravenv1/useRavenShellData";
 import { useRavenMediaAdapter } from "./ravenv1/useRavenMediaAdapter";
+import { useOutsideReport } from "./ravenv1/useOutsideReport";
 import { useNestEntry } from "./ravenv1/useNestEntry";
 import { useEntryToasts } from "./ravenv1/useEntryToasts";
 import { connectedPeerIds } from "@/lib/callArrivals";
@@ -67,6 +68,15 @@ export function RavenShellV1() {
     listenOnlyIn: (nestId) => listenOnlyIn(data, nestId),
   });
   const entry = useNestEntry(data.joinNest, media.joinMediaSession, media.cancelMediaJoin, data.serverProperties.properties.heldNestEntry);
+  const callNestId = media.phase === "connected" && !media.reconnecting ? media.activeNestId : null;
+  useOutsideReport({
+    nestId: callNestId,
+    outside: callNestId ? data.getNest(callNestId)?.outside : undefined,
+    speaking: Boolean(data.user && media.speakingActivity[data.user.id]?.speaking),
+    muted: !media.localMicEnabled,
+    camera: media.cameraStatus === "live",
+    screen: media.screenShareStatus === "live",
+  });
   const leaveCall = media.leaveMediaSession;
   const leaveFromFallback = media.activeNestId ? () => void leaveCall().catch(() => undefined) : undefined;
   // Before chat: files left from the last time are handed over as soon as chat has started.

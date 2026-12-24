@@ -613,7 +613,11 @@ func TestNestsCarryTheViewersAccess(t *testing.T) {
 		t.Errorf("%s does not list the study", what)
 	}
 	details := chatDecode[TreeDetails](t, getJSON(t, s, f.bob.token, "/v1/trees/"+f.tree, http.StatusOK))
-	find("the tree", append(details.ActiveNests, details.InactiveNests...))
+	treeNests := append([]Nest{}, details.InactiveNests...)
+	for _, active := range details.ActiveNests {
+		treeNests = append(treeNests, active.Nest)
+	}
+	find("the tree", treeNests)
 	launcher := chatDecode[struct {
 		Nests []LauncherNest `json:"nests"`
 	}](t, getJSON(t, s, f.bob.token, "/v1/nests/launcher", http.StatusOK))
@@ -697,8 +701,9 @@ func TestEventsInHiddenRooms(t *testing.T) {
 	s := f.server
 	text := chatNewTextNest(t, s, f.alice.token, f.tree, "plans", "")
 	base := "/v1/trees/" + f.tree + "/events"
+	startsAt := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
 	body := func(extra map[string]any) map[string]any {
-		out := map[string]any{"title": "Reading", "nestId": f.study, "startsAt": time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339), "inviteAll": true, "sendInviteMessage": true}
+		out := map[string]any{"title": "Reading", "nestId": f.study, "startsAt": startsAt, "inviteAll": true, "sendInviteMessage": true}
 		for k, v := range extra {
 			out[k] = v
 		}

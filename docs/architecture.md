@@ -57,6 +57,12 @@ Raven uses LiveKit for realtime media. The API uses LiveKit's Go packages to iss
 
 Losing the right to be in a call removes the person's LiveKit participants at once. Because a removal is a single request, the API also reconciles LiveKit every 30 seconds (`livekit_reconcile.go`): it lists the participants of every `raven-nest-*` room, removes anyone the database no longer allows in that call, and applies server mute, deafen and listening only again where a participant's permissions have drifted. It talks only to the server's own LiveKit, so it works the same in the self-host bundle.
 
+Voice rooms store the outside visibility setting and a pending value for
+increases during an occupied call. The API projects rosters and scopes live
+events using the current setting and the viewer's active call seat. Clients
+can report their own enabled media signals. The API process clears reports
+on leave, disconnect or room closure. Settings persist across restarts.
+
 Sign-in tokens (`X-Session-ID`) are stored only as SHA-256 hashes, in `auth_sessions.token_hash` and as the key of `fiber_sessions`. Each session has a separate public id for listing and revoking. Stored times are UTC text with nine fractional digits (`database.Timestamp`), so text order is time order; rows written before this format trim trailing zeros and can sort out of order only within one second.
 
 Local development defaults:

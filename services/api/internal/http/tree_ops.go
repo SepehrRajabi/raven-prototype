@@ -80,6 +80,11 @@ func (s *Server) deleteTreeCore(treeID string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.outsideMu.Lock()
+	for _, nestID := range nestIDs {
+		delete(s.outsideReports, nestID)
+	}
+	s.outsideMu.Unlock()
 	for _, nestID := range nestIDs {
 		s.closeCall(nestID)
 	}
@@ -289,6 +294,8 @@ func (s *Server) treeOwnerID(treeID string) (string, error) {
 // archiveNestCore ends a voice nest: its call stops, everyone in it is put out, and it
 // cannot be joined again. actorID may be empty when no person in the nest did it.
 func (s *Server) archiveNestCore(nestID, actorID string) error {
+	s.outsideMu.Lock()
+	defer s.outsideMu.Unlock()
 	now := database.Now()
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -330,6 +337,9 @@ func (s *Server) archiveNestCore(nestID, actorID string) error {
 	if err := s.appendEventTx(tx, nestID, "", actorID, "nest.ended", map[string]any{"reason": "manual_archive"}); err != nil {
 		return err
 	}
+	if err := applyOutsidePending(tx, nestID); err != nil {
+		return err
+	}
 	// The rules about it stay: it keeps a name, and whoever it was hidden from is not to
 	// learn it now.
 	if err := tx.Commit(); err != nil {
@@ -337,8 +347,9 @@ func (s *Server) archiveNestCore(nestID, actorID string) error {
 	}
 	s.closeCall(nestID)
 	s.revalidateWorkshop("")
+	delete(s.outsideReports, nestID)
 	if sessionID != "" {
-		s.events.publishTo(LiveUpdate{Type: "session.ended", TreeID: treeID, NestID: nestID, SessionID: sessionID, At: database.Now()}, audience)
+		s.events.publishTo(LiveUpdate{Type: "session.ended", TreeID: treeID, NestID: nestID, At: database.Now()}, audience)
 	}
 	s.events.publishTo(LiveUpdate{Type: "nest.changed", TreeID: treeID, NestID: nestID, At: database.Now()}, audience)
 	return nil

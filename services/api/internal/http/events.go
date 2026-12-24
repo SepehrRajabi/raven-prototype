@@ -96,7 +96,7 @@ type LiveUpdate struct {
 	// Event is set on "event.invited" and "event.reminder" updates, which go only to
 	// the event's invitees.
 	Event *EventNotice `json:"event,omitempty"`
-	At   string          `json:"at"`
+	At    string       `json:"at"`
 }
 
 func newEventBroker() *eventBroker {
@@ -413,7 +413,66 @@ func (s *Server) broadcastNestUpdate(nestID, updateType string) {
 }
 
 func (s *Server) broadcastSessionUpdate(nestID, sessionID, updateType string) {
-	s.publishNest(LiveUpdate{Type: updateType, NestID: nestID, SessionID: sessionID, At: database.Now()})
+	if updateType == "participant.state" {
+		s.broadcastInsideSessionUpdate(nestID, sessionID, updateType)
+		return
+	}
+	nest, err := s.findNest(nestID)
+	if err == nil {
+		s.publishSessionForViewers(nest, sessionID, updateType, sessionWholeRoom)
+	}
+}
+
+func (s *Server) broadcastInsideSessionUpdate(nestID, sessionID, updateType string) {
+	nest, err := s.findNest(nestID)
+	if err == nil {
+		s.publishSessionForViewers(nest, sessionID, updateType, sessionInsideOnly)
+	}
+}
+
+type sessionUpdateScope int
+
+const (
+	sessionWholeRoom sessionUpdateScope = iota
+	sessionInsideOnly
+	sessionOutsideOnly
+)
+
+func (s *Server) publishSessionForViewers(nest Nest, sessionID, updateType string, scope sessionUpdateScope) {
+	treeID, audience, err := s.nestAudience(nest.ID)
+	if err != nil {
+		return
+	}
+	occupants, err := s.nestOccupantIDs(nest.ID, "")
+	if err != nil {
+		return
+	}
+	inside := make(map[string]bool, len(occupants))
+	for _, id := range occupants {
+		inside[id] = true
+	}
+	var withSessionID, withoutSessionID []string
+	for _, viewerID := range audience {
+		view := outsideView(nest, inside[viewerID])
+		if view.inside && scope == sessionOutsideOnly || !view.inside && scope == sessionInsideOnly {
+			continue
+		}
+		if !view.inside && treeID == "" {
+			level, err := s.nestAccess(viewerID, nest)
+			if err != nil || level < nestAccessMember {
+				continue
+			}
+		}
+		if view.showsNames() {
+			withSessionID = append(withSessionID, viewerID)
+		} else {
+			withoutSessionID = append(withoutSessionID, viewerID)
+		}
+	}
+	update := LiveUpdate{Type: updateType, TreeID: treeID, NestID: nest.ID, At: database.Now()}
+	s.events.publishTo(update, withoutSessionID)
+	update.SessionID = sessionID
+	s.events.publishTo(update, withSessionID)
 }
 
 func (s *Server) publishNest(update LiveUpdate) {
