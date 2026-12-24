@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { focusPanelOnOpen } from "@/lib/focusHandoff";
 import { motionIsInstant } from "@/lib/motion/spring";
@@ -116,7 +117,15 @@ export function Stage(props: StageProps) {
       jump = new Set([before.focus!, focus!]);
       for (const key of jump) crossfade(faceRoot(containerRef.current, key), ghostsRef.current);
     }
-    engine.setLayout(layout, { instant: !before || (!armed && before.joinedKey !== joinedKey), jump });
+    // The stage changing size (the sidebar folding, the window resized) is not anyone moving:
+    // everyone goes straight to their new place, as the rest of the panel does.
+    const resized =
+      before !== null &&
+      before.joinedKey === joinedKey &&
+      before.focus === focus &&
+      before.layout.mode === layout.mode &&
+      (before.layout.width !== layout.width || before.layout.height !== layout.height);
+    engine.setLayout(layout, { instant: !before || resized || (!armed && before.joinedKey !== joinedKey), jump });
     shownRef.current = { joinedKey, layout, focus };
     if (resting.mode === "drops") dropsRef.current = { input: dropsInput, layout: resting };
     slotsRef.current = { focus, slots };
@@ -420,7 +429,10 @@ function useElementSize(ref: React.RefObject<HTMLElement | null>) {
     if (!element) return;
     const update = () => setSize((current) => (current.width === element.clientWidth && current.height === element.clientHeight ? current : { width: element.clientWidth, height: element.clientHeight }));
     update();
-    const observer = new ResizeObserver(update);
+    // Observers run after layout and before paint. Rendering here puts everyone in their new
+    // place in the same frame; left to React's schedule, one frame showed them at their old
+    // offsets from a stage edge that had already moved.
+    const observer = new ResizeObserver(() => flushSync(update));
     observer.observe(element);
     return () => observer.disconnect();
   }, [ref]);
