@@ -71,10 +71,21 @@ services:
         log_level: info
         rtc:
           tcp_port: 7881
-          port_range_start: 50002
-          port_range_end: 50100
+          # Every call shares this one UDP port, so the number of people is not limited by
+          # a port range.
+          udp_port: 50002
           use_external_ip: false
           node_ip: ${LIVEKIT_NODE_IP:?LIVEKIT_NODE_IP is required}
+          # Without this LiveKit sends everyone who joins to Google's and Twilio's STUN
+          # servers. People reach this server directly, so nobody needs to ask one.
+          stun_servers: ["${LIVEKIT_NODE_IP:?LIVEKIT_NODE_IP is required}:50002"]
+        # Off unless set in .env: calls through port 443 for networks that let nothing else
+        # out (docs/self-hosting.md, Calls on networks that only allow the web).
+        turn:
+          enabled: ${LIVEKIT_TURN_ENABLED:-false}
+          domain: "${LIVEKIT_TURN_DOMAIN:-}"
+          tls_port: 5349
+          external_tls: true
         redis:
           address: redis:6379
         room:
@@ -87,7 +98,9 @@ services:
       # Signalling (7880) is reached through your reverse proxy; the media ports are public.
       - "127.0.0.1:7880:7880/tcp"
       - "7881:7881/tcp"
-      - "50002-50100:50002-50100/udp"
+      - "50002:50002/udp"
+      # Only answers when LIVEKIT_TURN_ENABLED is true; your proxy adds the TLS.
+      - "127.0.0.1:5349:5349/tcp"
     healthcheck:
       test:
         - CMD

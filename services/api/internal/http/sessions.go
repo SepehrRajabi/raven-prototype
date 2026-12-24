@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"raven/services/api/internal/database"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/livekit/protocol/livekit"
 )
 
 type ParticipantSummary struct {
@@ -80,6 +82,11 @@ type NestHistory struct {
 // media is still connected.
 const staleNestActivityTimeout = 45 * time.Second
 
+// unansweredActivityTimeout applies instead while LiveKit cannot say whether they are
+// still connected. Ending the call of someone who is in it is worse than showing someone
+// who is gone a little longer, but not forever.
+const unansweredActivityTimeout = 3 * time.Minute
+
 func (s *Server) listLauncherNests(c *fiber.Ctx) error {
 	if err := s.expireStaleNestActivity(); err != nil {
 		return err
@@ -130,8 +137,7 @@ func (s *Server) launcherNestsForUser(userID string) ([]LauncherNest, error) {
 }
 
 func (s *Server) launcherNestForUser(nest Nest, userID string) (LauncherNest, error) {
-	s.outsideMu.Lock()
-	defer s.outsideMu.Unlock()
+	defer s.outsideLocks.lock(nest.ID)()
 	nest, err := s.findNest(nest.ID)
 	if err != nil {
 		return LauncherNest{}, err
@@ -150,7 +156,7 @@ func (s *Server) launcherNestForUser(nest Nest, userID string) (LauncherNest, er
 	}
 	item.Active = true
 	item.ActiveParticipantCount = len(summary.Participants)
-	visible := outsideView(nest, sessionHasViewer(summary, userID)).session(summary, s.outsideReports[nest.ID])
+	visible := outsideView(nest, sessionHasViewer(summary, userID)).session(summary, s.outsideReports.of(nest.ID))
 	item.CurrentParticipants = visible.Participants
 	item.ScreenSharing = visible.ScreenSharing
 	if visible.ID != "" {
@@ -189,8 +195,7 @@ func (s *Server) nestHistory(c *fiber.Ctx) error {
 		}
 		return fiber.NewError(fiber.StatusForbidden, "not allowed to view this Nest")
 	}
-	s.outsideMu.Lock()
-	defer s.outsideMu.Unlock()
+	defer s.outsideLocks.lock(nestID)()
 	viewerID := currentUser(c).ID
 	sessions, err := s.sessionsForNest(nestID, viewerID)
 	if err != nil {
@@ -247,6 +252,10 @@ func (s *Server) archiveNest(c *fiber.Ctx) error {
 
 func (s *Server) joinCallSession(c *fiber.Ctx) error {
 	user := currentUser(c)
+	options, err := parseCallEntryOptions(c)
+	if err != nil {
+		return err
+	}
 	nest, err := s.findNest(c.Params("id"))
 	if err != nil {
 		return err
@@ -257,7 +266,7 @@ func (s *Server) joinCallSession(c *fiber.Ctx) error {
 	if s.activeEntryHold(nest.ID, user.ID, time.Now()) != nil {
 		return errEntryPending
 	}
-	summary, err := s.joinActiveSession(nest, user)
+	summary, err := s.registerInCall(nest, user, options.Presence)
 	if err != nil {
 		return err
 	}
@@ -459,18 +468,7 @@ func (s *Server) disconnectUserFromNest(nestID, userID, status string, leaveMemb
 }
 
 func (s *Server) heartbeatNestActivity(userID, nestID string) error {
-	now := database.Now()
-	if _, err := s.db.Exec(
-		`UPDATE nest_presence SET last_seen_at = ?, updated_at = ? WHERE user_id = ? AND nest_id = ? AND left_at IS NULL`,
-		now, now, userID, nestID,
-	); err != nil {
-		return err
-	}
-	_, err := s.db.Exec(
-		`UPDATE session_participants SET last_seen_at = ?, updated_at = ? WHERE user_id = ? AND nest_id = ? AND left_at IS NULL`,
-		now, now, userID, nestID,
-	)
-	if err != nil {
+	if err := s.touchNestActivity(nestID, userID); err != nil {
 		return err
 	}
 	s.reapplyVoiceLimits(nestID, userID)
@@ -488,6 +486,46 @@ func (s *Server) hasOpenNestActivity(userID, nestID string) (bool, error) {
 	return count > 0, err
 }
 
+type staleUser struct {
+	nestID string
+	userID string
+}
+
+// staleCheckTimeout bounds asking LiveKit about people the API has not heard from.
+const staleCheckTimeout = 2 * time.Second
+
+// connectedAmong says which of these people still have a live connection in their call,
+// and which nests' calls LiveKit could not be asked about.
+func (s *Server) connectedAmong(stale []staleUser) (connected map[staleUser]bool, unanswered map[string]bool) {
+	connected, unanswered = map[staleUser]bool{}, map[string]bool{}
+	if len(stale) == 0 || s.listLiveKitParticipants == nil {
+		return connected, unanswered
+	}
+	nests := map[string]bool{}
+	for _, item := range stale {
+		nests[item.nestID] = true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), staleCheckTimeout)
+	defer cancel()
+	for nestID := range nests {
+		participants, err := s.listLiveKitParticipants(ctx, liveKitSessionName(nestID))
+		if err != nil {
+			if !liveKitNotFound(err) {
+				unanswered[nestID] = true
+			}
+			continue
+		}
+		for _, participant := range participants {
+			if participant == nil || participant.State != livekit.ParticipantInfo_ACTIVE || participant.Permission.GetHidden() {
+				continue
+			}
+			userID, _ := splitParticipantIdentity(participant.Identity)
+			connected[staleUser{nestID, userID}] = true
+		}
+	}
+	return connected, unanswered
+}
+
 func (s *Server) expireStaleNestActivity() error {
 	rows, err := s.db.Query(
 		`SELECT nest_id, user_id, MAX(last_seen_at)
@@ -501,12 +539,11 @@ func (s *Server) expireStaleNestActivity() error {
 	if err != nil {
 		return err
 	}
-	type staleUser struct {
-		nestID string
-		userID string
-	}
 	stale := []staleUser{}
-	cutoff := time.Now().UTC().Add(-staleNestActivityTimeout)
+	now := time.Now().UTC()
+	cutoff := now.Add(-staleNestActivityTimeout)
+	// Those silent so long that not knowing no longer keeps them in the call.
+	overdue := map[staleUser]bool{}
 	for rows.Next() {
 		var nestID, userID, lastSeenRaw string
 		if err := rows.Scan(&nestID, &userID, &lastSeenRaw); err != nil {
@@ -515,7 +552,9 @@ func (s *Server) expireStaleNestActivity() error {
 		}
 		lastSeen, err := time.Parse(time.RFC3339Nano, lastSeenRaw)
 		if err != nil || lastSeen.Before(cutoff) {
-			stale = append(stale, staleUser{nestID: nestID, userID: userID})
+			item := staleUser{nestID: nestID, userID: userID}
+			stale = append(stale, item)
+			overdue[item] = err != nil || lastSeen.Before(now.Add(-unansweredActivityTimeout))
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -524,7 +563,19 @@ func (s *Server) expireStaleNestActivity() error {
 	}
 	rows.Close()
 
+	connected, unanswered := s.connectedAmong(stale)
 	for _, item := range stale {
+		if connected[item] {
+			// The API has not heard from them, but their voice is still in the call: a
+			// blocked or slow path to the API says nothing about the call itself.
+			if err := s.touchNestActivity(item.nestID, item.userID); err != nil {
+				return err
+			}
+			continue
+		}
+		if unanswered[item.nestID] && !overdue[item] {
+			continue
+		}
 		if _, err := s.disconnectUserFromNest(item.nestID, item.userID, "disconnected", true); err != nil {
 			return err
 		}
@@ -604,8 +655,7 @@ func (s *Server) leavePresence(nestID, userID, status string) error {
 }
 
 func (s *Server) joinActiveSession(nest Nest, user User) (SessionSummary, error) {
-	s.outsideMu.Lock()
-	defer s.outsideMu.Unlock()
+	defer s.outsideLocks.lock(nest.ID)()
 	nest, err := s.findNest(nest.ID)
 	if err != nil {
 		return SessionSummary{}, err
@@ -687,8 +737,7 @@ func (s *Server) joinActiveSession(nest Nest, user User) (SessionSummary, error)
 }
 
 func (s *Server) leaveActiveSession(nestID, userID, status string) (*SessionSummary, error) {
-	s.outsideMu.Lock()
-	defer s.outsideMu.Unlock()
+	defer s.outsideLocks.lock(nestID)()
 	now := database.Now()
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -762,10 +811,7 @@ func (s *Server) leaveActiveSession(nestID, userID, status string) (*SessionSumm
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	delete(s.outsideReports[nestID], userID)
-	if len(s.outsideReports[nestID]) == 0 {
-		delete(s.outsideReports, nestID)
-	}
+	s.outsideReports.forget(nestID, userID)
 	if activeCount == 0 {
 		s.broadcastSessionUpdate(nestID, "", "session.ended")
 		s.broadcastNestUpdate(nestID, "nest.changed")

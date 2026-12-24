@@ -136,8 +136,8 @@ reporting it in use. Do not tie capture to the LiveKit connection state.
 
 ## Maintaining this skill
 
-Facts here were checked against the code on 2026-10-11 (livekit 0.7.45, libwebrtc
-0.3.36, cpal 0.15.3, sonora 0.1.0, nokhwa 0.10.11). Noise suppression was added on
+Facts here were checked against the code on 2026-10-11, and the LiveKit ones again on
+2026-12-25 (livekit 0.15.0, libwebrtc 0.5.2, cpal 0.15.3, sonora 0.1.0, nokhwa 0.10.11). Noise suppression was added on
 2026-10-18: nnnoiseless 0.5, and DeepFilterNet's `deep_filter` 0.5.7-pre vendored from
 upstream revision `d375b2d8` (2024-10-17) into `src-tauri/vendor/deep_filter`, on tract
 0.21.4 (tract-core, -onnx, -pulse, -hir, pinned with `=`). Constants and file names drift:

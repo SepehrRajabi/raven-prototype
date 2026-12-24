@@ -80,11 +80,9 @@ func (s *Server) deleteTreeCore(treeID string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	s.outsideMu.Lock()
 	for _, nestID := range nestIDs {
-		delete(s.outsideReports, nestID)
+		s.outsideReports.drop(nestID)
 	}
-	s.outsideMu.Unlock()
 	for _, nestID := range nestIDs {
 		s.closeCall(nestID)
 	}
@@ -294,8 +292,7 @@ func (s *Server) treeOwnerID(treeID string) (string, error) {
 // archiveNestCore ends a voice nest: its call stops, everyone in it is put out, and it
 // cannot be joined again. actorID may be empty when no person in the nest did it.
 func (s *Server) archiveNestCore(nestID, actorID string) error {
-	s.outsideMu.Lock()
-	defer s.outsideMu.Unlock()
+	defer s.outsideLocks.lock(nestID)()
 	now := database.Now()
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -347,7 +344,7 @@ func (s *Server) archiveNestCore(nestID, actorID string) error {
 	}
 	s.closeCall(nestID)
 	s.revalidateWorkshop("")
-	delete(s.outsideReports, nestID)
+	s.outsideReports.drop(nestID)
 	if sessionID != "" {
 		s.events.publishTo(LiveUpdate{Type: "session.ended", TreeID: treeID, NestID: nestID, At: database.Now()}, audience)
 	}
@@ -507,9 +504,6 @@ func (s *Server) liveKitSetParticipantPermission(room, identity string, _ *livek
 		userID, kind := splitParticipantIdentity(identity)
 		unlockVoice := s.entryVoiceLocks.lock(userID)
 		defer unlockVoice()
-		if s.activeEntryHold(nestID, userID, time.Now()) != nil {
-			return
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), liveKitCallTimeout)
 		defer cancel()
 		participant, err := s.liveKitRooms.GetParticipant(ctx, &livekit.RoomParticipantIdentity{Room: room, Identity: identity})

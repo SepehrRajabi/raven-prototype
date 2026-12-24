@@ -486,6 +486,8 @@ export const audioCommands = {
   connectRoom: (url: string, token: string, held = false) =>
     invoke<AudioMixerState>("audio_connect_room", { url, token, held }),
   openEntry: () => invoke<AudioMixerState>("audio_open_entry"),
+  /** The people a moderator deafened in this call. None of your audio is sent to them. */
+  setDeafenedPeople: (userIds: string[]) => invoke<void>("audio_set_deafened_people", { userIds }),
 
   /** Disconnect the native audio sidecar (on leaving the nest). */
   disconnectRoom: () => invoke<AudioMixerState>("audio_disconnect_room"),

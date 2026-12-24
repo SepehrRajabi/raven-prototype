@@ -22,7 +22,8 @@ import (
 // stay in the room. Two things close that gap: call tokens are short-lived (see
 // liveKitTokenTTL), and this reconcile reads every Raven room from LiveKit now and then,
 // removes whoever may no longer be there, and puts server mutes back on anyone whose
-// permissions differ from them. It talks only to the server's own LiveKit, so it works
+// permissions differ from them. It also seats anyone who is connected without being shown
+// in the call (see seatConnectedListener). It talks only to the server's own LiveKit, so it works
 // the same in the self-host bundle.
 
 const (
@@ -32,7 +33,7 @@ const (
 	// and rejoin.
 	liveKitTokenTTL = 5 * time.Minute
 	// liveKitReconcileInterval is how often LiveKit's rooms are checked.
-	liveKitReconcileInterval = 30 * time.Second
+	liveKitReconcileInterval = 10 * time.Second
 	// liveKitReconcileTimeout bounds one pass.
 	liveKitReconcileTimeout = 20 * time.Second
 )
@@ -69,6 +70,7 @@ func (s *Server) reconcileLiveKit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var failures []error
 	for _, room := range rooms {
 		nestID, ok := strings.CutPrefix(room, liveKitSessionName(""))
 		if !ok || nestID == "" {
@@ -81,12 +83,17 @@ func (s *Server) reconcileLiveKit(ctx context.Context) error {
 			if liveKitNotFound(err) {
 				continue
 			}
-			return err
+			// One room that cannot be read says nothing about the others.
+			failures = append(failures, err)
+			if ctx.Err() != nil {
+				break
+			}
+			continue
 		}
 		s.reconcileLiveKitRoom(room, nestID, participants)
 		unlock()
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func (s *Server) reconcileLiveKitRoom(room, nestID string, participants []*livekit.ParticipantInfo) {
@@ -98,6 +105,7 @@ func (s *Server) reconcileLiveKitRoom(room, nestID string, participants []*livek
 		allowed bool
 		limits  auth.VoiceLimits
 		known   bool
+		seated  bool
 	}
 	verdicts := map[string]verdict{}
 	for _, participant := range participants {
@@ -126,6 +134,19 @@ func (s *Server) reconcileLiveKitRoom(room, nestID string, participants []*livek
 		}
 		if hidden {
 			continue
+		}
+		if !v.seated {
+			seated, err := s.seatConnectedListener(nest, userID, time.Now())
+			if err != nil {
+				log.Printf("livekit reconcile: seat a listener: %v", err)
+			} else if !seated {
+				v.allowed = false
+				verdicts[userID] = v
+				s.removeParticipant(room, participant.Identity)
+				continue
+			}
+			v.seated = true
+			verdicts[userID] = v
 		}
 		want := auth.CallGrantsFor(kind, v.limits).Permission()
 		if !samePermission(participant.Permission, want) {

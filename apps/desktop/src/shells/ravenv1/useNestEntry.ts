@@ -12,7 +12,7 @@ import {
 export interface NestEntryMediaOptions {
   muted?: boolean;
   /** Stop between the native connections and opening media until the entry controller releases it. */
-  waitToOpen?: () => Promise<void>;
+  waitToOpen?: (withVideo: boolean) => Promise<void>;
 }
 
 export interface NestEntryController {
@@ -53,6 +53,7 @@ export function useNestEntry(
     setFailure(null);
     let media: Promise<void> | null = null;
     let releaseMedia: (() => void) | undefined;
+    let withVideo = true;
     try {
       const held = heldEntryCapability === true || (await api.serverProperties().catch((error) => {
         throw new NestEntryFailure(nestId, "capabilities", false, error);
@@ -66,7 +67,8 @@ export function useNestEntry(
             return new Promise<void>((resolve, reject) => {
               media = joinMediaSession(id, {
                 ...options,
-                waitToOpen: () => new Promise<void>((release) => {
+                waitToOpen: (video) => new Promise<void>((release) => {
+                  withVideo = video;
                   releaseMedia = release;
                   resolve();
                 }),
@@ -74,7 +76,7 @@ export function useNestEntry(
               void media.catch(reject);
             });
           },
-          announce: (id) => api.announceNestEntry(id, held),
+          announce: (id) => api.announceNestEntry(id, held, withVideo),
           withdraw: async (id) => {
             if (held) cancelMediaJoin();
             releaseMedia?.();

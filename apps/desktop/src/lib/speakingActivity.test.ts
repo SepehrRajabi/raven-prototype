@@ -7,6 +7,7 @@ import type {
 } from "./audio";
 import {
   ParticipantVoiceActivityTracker,
+  keepUnchanged,
   resolveParticipantVoicePresentation,
   rmsDbToSpeakingIntensity,
   speakingIntensityPercent,
@@ -323,3 +324,20 @@ function remoteMeter(trackId: string, rmsDb: number): AudioMeterUpdate {
     health: null,
   };
 }
+
+describe("keepUnchanged", () => {
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.25;
+
+  test("keeps the same map while nobody changed enough", () => {
+    const current = { ana: 0.5, ben: 0.2 };
+    expect(keepUnchanged(current, { ana: 0.6, ben: 0.1 }, near)).toBe(current);
+  });
+
+  test("moves only the person who changed", () => {
+    expect(keepUnchanged({ ana: 0.5, ben: 0.2 }, { ana: 0.6, ben: 0.9 }, near)).toEqual({ ana: 0.5, ben: 0.9 });
+  });
+
+  test("notices someone leaving", () => {
+    expect(keepUnchanged({ ana: 0.5, ben: 0.2 }, { ana: 0.5 }, near)).toEqual({ ana: 0.5 });
+  });
+});

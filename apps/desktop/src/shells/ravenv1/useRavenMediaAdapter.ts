@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, api, type UserPresenceState, type UserReachability } from "@/lib/api";
+import { ApiError, api, type SessionSummary, type UserPresenceState, type UserReachability } from "@/lib/api";
 import {
   AppAudioSource,
   audioCommands,
@@ -17,6 +17,7 @@ import {
   WebRtcAudioProcessingSettings,
 } from "@/lib/audio";
 import { readAutoLevelPreference } from "@/lib/autoLevelPreference";
+import { retryTransient } from "@/lib/requestResilience";
 import { pipKey, SELF_CAMERA_PIP, type PipTarget } from "@/lib/pictureInPicture";
 import { usePictureInPicture } from "./usePictureInPicture";
 import { useCallVote, type CallVoteState } from "./useCallVote";
@@ -92,6 +93,14 @@ const screenSourcesNeedPermission = typeof navigator !== "undefined" && /Macinto
 /** Backoff between attempts to rejoin after the realtime connection was lost. */
 export const MEDIA_RECONNECT_DELAYS_MS = [1000, 2000, 5000, 10_000, 20_000, 30_000];
 
+/**
+ * How long voice waits for video before it goes on alone. Side by side they take about the
+ * same time, so on an ordinary link this is never reached.
+ */
+export const VIDEO_GRACE_MS = 1500;
+/** Video that came up this recently may not have reached the server's own list yet. */
+const VIDEO_SETTLED_MS = 1000;
+
 export function mediaReconnectDelayMs(attempt: number) {
   const step = Number.isFinite(attempt) ? Math.trunc(attempt) : 0;
   const index = Math.min(Math.max(step, 0), MEDIA_RECONNECT_DELAYS_MS.length - 1);
@@ -102,18 +111,25 @@ const MEDIA_SETTINGS_KEY = "raven.mediaSettings";
 /** What a rejoin still has to bring back; each step clears its flag once it succeeds. */
 interface RejoinRoles {
   audio: boolean;
-  video: boolean;
   session: boolean;
+}
+
+/** Video connecting beside the voice. `finished` never rejects. */
+interface VideoConnection {
+  upSince: number | null;
+  finished: Promise<void>;
 }
 
 interface MediaJoinOptions {
   muted?: boolean;
-  waitToOpen?: () => Promise<void>;
+  waitToOpen?: (withVideo: boolean) => Promise<void>;
 }
 
 /** One run of `joinMediaSession`, so a Cancel only ever ends the join it was meant for. */
 interface JoinAttempt {
   cancelled: boolean;
+  /** Failed or cancelled: nothing still under way for it may connect any more. */
+  over: boolean;
   /** Connected: too late to cancel, leaving is the way out. */
   committed: boolean;
   aborted: Promise<never>;
@@ -313,6 +329,8 @@ export function useRavenMediaAdapter(
     localUserId?: string;
     /** Whether you may only listen in this nest. Undefined when nothing says so. */
     listenOnlyIn?: (nestId: string) => boolean | undefined;
+    /** The server lets voice enter before video and registers it in the same request. */
+    voiceFirstEntry?: boolean;
     /** The platform's share of a call, chosen by the shell. Desktop leaves it to the engines. */
     callHost?: CallHost;
   } = {},
@@ -371,6 +389,8 @@ export function useRavenMediaAdapter(
   const localUserIdRef = useRef(options.localUserId);
   localUserIdRef.current = options.localUserId;
   const [reconnecting, setReconnecting] = useState(false);
+  const voiceFirstEntryRef = useRef(Boolean(options.voiceFirstEntry));
+  voiceFirstEntryRef.current = Boolean(options.voiceFirstEntry);
   const deafenRef = useRef({ deafened: false, mode: deafenMode, hearsSatellites: deafenHearsSatellites });
   deafenRef.current = { deafened, mode: deafenMode, hearsSatellites: deafenHearsSatellites };
   /** The local sources your own deafen muted, unmuted again on undeafen. Mutes live in the engine, so this outlives a reconnect. */
@@ -381,6 +401,8 @@ export function useRavenMediaAdapter(
     setDeafenMutedSourcesState(sourceIds);
   }, []);
   const reconnectLoopRef = useRef<Promise<void> | null>(null);
+  /** The loop bringing video up behind a call that already has its voice. */
+  const videoLoopRef = useRef<{ nestId: string; done: Promise<void> } | null>(null);
   const mediaLossRef = useRef(false);
   const audioLostRef = useRef(false);
   const videoLostRef = useRef(false);
@@ -774,8 +796,7 @@ export function useRavenMediaAdapter(
    * line with ours: a fresh participation starts clear, but a deafened or stepped-away
    * person who rejoins after a dropped connection is still deafened or away.
    */
-  const registerSession = useCallback(async (nestId: string) => {
-    const { session } = await api.joinSession(nestId);
+  const adoptSession = useCallback((nestId: string, session: SessionSummary) => {
     const own = participantCallState(session.participants, localUserIdRef.current ?? "");
     joinedListenOnlyRef.current = own.listenOnly;
     setJoinedListenOnly(own.listenOnly);
@@ -798,8 +819,22 @@ export function useRavenMediaAdapter(
       deafenSharedRef.current = server.deafened;
     });
   }, []);
-  const registerSessionRef = useRef(registerSession);
-  registerSessionRef.current = registerSession;
+
+  /** Take your place in the call and show it. One request where the server can, else three. */
+  const registerInCall = useCallback(async (nestId: string) => {
+    const presence = presenceForActiveNest(presenceRef.current);
+    if (voiceFirstEntryRef.current) {
+      adoptSession(nestId, (await retryTransient(() => api.joinSession(nestId, presence))).session);
+      return;
+    }
+    adoptSession(nestId, (await api.joinSession(nestId)).session);
+    await Promise.all([
+      api.joinNestPresence(nestId),
+      api.updatePresence(presence.state, presence.reachability, nestId),
+    ]);
+  }, [adoptSession]);
+  const registerInCallRef = useRef(registerInCall);
+  registerInCallRef.current = registerInCall;
 
   /** Stop sending app and computer sound: one source, or all of them. It stays in the Mixer. */
   const unpublishSharedAudio = useCallback(async (sourceId?: string) => {
@@ -922,10 +957,7 @@ export function useRavenMediaAdapter(
           rejoining = true;
           await api.joinNest(activeNestId);
           rejoining = false;
-          await registerSessionRef.current(activeNestId);
-          await api.joinNestPresence(activeNestId);
-          const nextPresence = presenceForActiveNest(presenceRef.current);
-          await api.updatePresence(nextPresence.state, nextPresence.reachability, activeNestId);
+          await registerInCallRef.current(activeNestId);
           await onStateChangedRef.current?.();
         }
       } catch (err) {
@@ -947,28 +979,82 @@ export function useRavenMediaAdapter(
     };
   }, [activeNestId]);
 
-  const registerConnectedMedia = useCallback(async (nestId: string, checkpoint: () => void) => {
-    checkpoint();
-    await registerSession(nestId);
-    checkpoint();
-    await api.joinNestPresence(nestId);
-    const nextPresence = presenceForActiveNest(presenceRef.current);
-    await api.updatePresence(nextPresence.state, nextPresence.reachability, nestId);
-  }, [registerSession]);
+  /** Connect the native video roles with fresh tokens. */
+  const connectVideo = useCallback(async (nestId: string, options: { cancelled: () => boolean; held: boolean; rejoin: boolean }) => {
+    const token = (identity?: "video") => retryTransient(() => api.liveKitToken(nestId, identity, options.held), { cancelled: options.cancelled });
+    const [viewerToken, videoToken] = await Promise.all([token(), token("video")]);
+    if (options.cancelled()) throw new NestEntryCancelled();
+    await videoCommands.connectRoom(
+      rtcServerUrl || videoToken.url || viewerToken.url,
+      videoToken.token,
+      viewerToken.token,
+      options.rejoin,
+      options.held,
+    );
+    if (options.cancelled()) throw new NestEntryCancelled();
+    setVideoState(await videoCommands.setSelfPreviewMode(selfMediaPreviewModeRef.current));
+  }, [rtcServerUrl]);
 
-  /** Connect the native sidecars with fresh tokens. Rejoins and legacy servers register immediately. */
-  const connectMedia = useCallback(async (nestId: string, attempt?: Pick<JoinAttempt, "cancelled">, pending?: RejoinRoles, held = false) => {
+  /**
+   * Bring video up behind a call that already has its voice: it was too slow to enter with
+   * it, or its connection was lost. Tries until it stands or the call is over, and never
+   * touches the voice.
+   */
+  const followWithVideo = useCallback((nestId: string, settling: Promise<void> = Promise.resolve(), lost = false) => {
+    const earlier = videoLoopRef.current;
+    if (earlier?.nestId === nestId) return;
+    const over = () => activeNestRef.current !== nestId;
+    const loop = { nestId, done: Promise.resolve() };
+    videoLoopRef.current = loop;
+    loop.done = (async () => {
+      await earlier?.done;
+      await settling;
+      // The first try after an entry starts over: what connected under the hold stays hidden.
+      for (let attempt = lost ? 1 : 0; !over(); attempt += 1) {
+        if (attempt > 0) await waitForDelayOrOnline(mediaReconnectDelayMs(attempt - 1));
+        if (over()) break;
+        try {
+          // Membership may have lapsed while the connection was down.
+          if (attempt > 0) await api.joinNest(nestId).catch(() => undefined);
+          await connectVideo(nestId, { cancelled: over, held: false, rejoin: attempt > 0 });
+          break;
+        } catch (error) {
+          // The voice, or the heartbeat, says why someone may no longer be here.
+          if (refusedForGood(error)) break;
+        }
+      }
+      // A leave tears video down itself, but not what connected after it.
+      if (over() && !activeNestRef.current && !joiningRef.current) await videoCommands.disconnectRoom().catch(() => undefined);
+    })().finally(() => {
+      if (videoLoopRef.current === loop) videoLoopRef.current = null;
+      void refreshNativeState().catch(() => undefined);
+    });
+  }, [connectVideo, refreshNativeState]);
+
+  /**
+   * Connect the native engines with fresh tokens. Voice decides: it is what the call is, so
+   * a slow or failed video connection neither delays nor fails it. Resolves once voice stands
+   * and video has had its moment, with video's connection for the caller to follow.
+   */
+  const connectMedia = useCallback(async (nestId: string, attempt?: { readonly cancelled: boolean; readonly over?: boolean }, pending?: RejoinRoles, held = false): Promise<VideoConnection | null> => {
     // The native connects cannot be interrupted, so a cancelled join stops at the next gap.
     const checkpoint = () => {
       if (attempt?.cancelled) throw new NestEntryCancelled();
     };
-    // A rejoin brings back only the roles that were lost, so a healthy screen share is
-    // not torn down because the audio room dropped.
-    const rejoin = pending !== undefined;
-    const roles = pending ?? { audio: true, video: true, session: true };
-    const connectAudio = async () => {
-      if (!roles.audio) return;
-      const audioToken = await api.liveKitToken(nestId, "audio", held);
+    // A rejoin brings back only what was lost, so a healthy screen share is not torn down
+    // because the audio room dropped. Lost video has its own loop.
+    const roles = pending ?? { audio: true, session: true };
+    let video: VideoConnection | null = null;
+    if (!pending) {
+      const connection: VideoConnection = { upSince: null, finished: Promise.resolve() };
+      connection.finished = connectVideo(nestId, { cancelled: () => Boolean(attempt?.cancelled || attempt?.over), held, rejoin: false }).then(
+        () => { connection.upSince = Date.now(); },
+        () => undefined,
+      );
+      video = connection;
+    }
+    if (roles.audio) {
+      const audioToken = await retryTransient(() => api.liveKitToken(nestId, "audio", held), { cancelled: () => Boolean(attempt?.cancelled) });
       checkpoint();
       let nextAudioState = await audioCommands.connectRoom(rtcServerUrl || audioToken.url, audioToken.token, held);
       checkpoint();
@@ -978,38 +1064,24 @@ export function useRavenMediaAdapter(
       nextAudioState = await audioCommands.setOutputMuted(deafen.deafened);
       setAudioState(nextAudioState);
       roles.audio = false;
-    };
-    const connectVideo = async () => {
-      if (!roles.video) return;
-      const [viewerToken, videoToken] = await Promise.all([
-        api.liveKitToken(nestId, undefined, held),
-        api.liveKitToken(nestId, "video", held),
-      ]);
-      checkpoint();
-      let nextVideoState = await videoCommands.connectRoom(
-        rtcServerUrl || videoToken.url || viewerToken.url,
-        videoToken.token,
-        viewerToken.token,
-        rejoin,
-        held,
-      );
-      checkpoint();
-      nextVideoState = await videoCommands.setSelfPreviewMode(selfMediaPreviewModeRef.current);
-      setVideoState(nextVideoState);
-      roles.video = false;
-    };
-    // The rooms are independent: connecting them side by side halves the wait. Both run to
-    // the end before a failure is reported, so each role's flag is accurate for a retry.
-    const results = await Promise.allSettled([connectAudio(), connectVideo()]);
-    for (const result of results) {
-      if (result.status === "rejected") throw result.reason;
     }
-
     if (!held) {
-      await registerConnectedMedia(nestId, checkpoint);
+      checkpoint();
+      await registerInCall(nestId);
       roles.session = false;
+      return video;
     }
-  }, [registerConnectedMedia, rtcServerUrl]);
+    if (video) {
+      // A server that cannot open voice alone needs every connection before it lets anyone in.
+      if (voiceFirstEntryRef.current) await Promise.race([video.finished, new Promise((resolve) => window.setTimeout(resolve, VIDEO_GRACE_MS))]);
+      else {
+        await video.finished;
+        checkpoint();
+        if (video.upSince === null) throw new Error("The video connection could not be made.");
+      }
+    }
+    return video;
+  }, [connectVideo, registerInCall, rtcServerUrl]);
 
   const joinMediaSession = useCallback(
     async (nestId: string, options?: MediaJoinOptions) => {
@@ -1026,6 +1098,7 @@ export function useRavenMediaAdapter(
       aborted.catch(() => undefined);
       const attempt: JoinAttempt = {
         cancelled: false,
+        over: false,
         committed: false,
         aborted,
         last: Promise.resolve(),
@@ -1071,22 +1144,34 @@ export function useRavenMediaAdapter(
           // publishing is taken away and opens no microphone for it.
           if (!onlyListening) await guard(audioCommands.setCallActive(true).catch(() => undefined));
           const waitToOpen = options?.waitToOpen;
-          await guard(connectMedia(nestId, attempt, undefined, Boolean(waitToOpen)));
+          const video = await guard(connectMedia(nestId, attempt, undefined, Boolean(waitToOpen)));
+          let videoEntered = !waitToOpen;
           if (waitToOpen) {
             // Warm the source while the SFU and the native engines still block media.
             if (!onlyListening) await guard(prepareMicrophoneRef.current().catch(() => undefined));
             // There is no engine work to drain while the controller waits for the countdown.
-            await Promise.race([waitToOpen(), aborted]);
+            const announcedWithVideo = video?.upSince != null;
+            await Promise.race([waitToOpen(announcedWithVideo), aborted]);
             const checkpoint = () => {
               if (attempt.cancelled) throw new NestEntryCancelled();
             };
             checkpoint();
-            await guard(api.openNestEntry(nestId));
-            await guard(registerConnectedMedia(nestId, checkpoint));
-            const opened = await guard(Promise.allSettled([audioCommands.openEntry(), videoCommands.openEntry()]));
-            for (const result of opened) {
-              if (result.status === "rejected") throw result.reason;
+            videoEntered = announcedWithVideo || (video?.upSince != null && Date.now() - video.upSince >= VIDEO_SETTLED_MS);
+            if (voiceFirstEntryRef.current) {
+              const entry = { presence: presenceForActiveNest(presenceRef.current), video: videoEntered };
+              const opened = await guard(retryTransient(() => api.openNestEntry(nestId, entry), { cancelled: () => attempt.cancelled }));
+              if (opened) adoptSession(nestId, opened.session);
+            } else {
+              await guard(api.openNestEntry(nestId));
+              await guard(registerInCall(nestId));
             }
+            checkpoint();
+            const [audioOpened, videoOpened] = await guard(Promise.allSettled([
+              audioCommands.openEntry(),
+              videoEntered ? videoCommands.openEntry() : Promise.resolve(null),
+            ]));
+            if (audioOpened.status === "rejected") throw audioOpened.reason;
+            if (videoOpened.status === "rejected") videoEntered = false;
           }
           if (onlyListening) await guard(audioCommands.setCallActive(true).catch(() => undefined));
           if (!waitToOpen && !(listenOnlyInRef.current?.(nestId) ?? joinedListenOnlyRef.current)) {
@@ -1097,12 +1182,22 @@ export function useRavenMediaAdapter(
           activeNestRef.current = nestId;
           setActiveNestId(nestId);
           setPhase("connected");
-          await refreshNativeState();
-          await refreshMediaDevices();
-          await onStateChanged?.();
+          // You are in the call. What follows only refreshes what the app shows, so it
+          // neither holds up the entry nor, if it fails, ends the call.
+          if (waitToOpen && !videoEntered) followWithVideo(nestId, video?.finished);
+          else if (video) void video.finished.then(() => { if (video.upSince === null) followWithVideo(nestId, undefined, true); });
+          void refreshNativeState().catch(() => undefined);
+          void refreshMediaDevices().catch(() => undefined);
+          void Promise.resolve(onStateChanged?.()).catch(() => undefined);
         } catch (err) {
-          // Let whatever step was in flight finish before taking its work apart.
-          if (attempt.cancelled) await attempt.last;
+          attempt.over = true;
+          if (attempt.cancelled) {
+            // Closing first is what ends a native connect that is still trying; waiting for
+            // it would take as long as the connect does. Then let the step that was in
+            // flight finish, before taking apart whatever it still did.
+            await cleanupMediaOnly();
+            await attempt.last;
+          }
           await cleanupMediaOnly();
           activeNestRef.current = null;
           setActiveNestId(null);
@@ -1137,7 +1232,7 @@ export function useRavenMediaAdapter(
       work.catch(() => undefined);
       return Promise.race([work, aborted]);
     },
-    [applyVideoJoinDefaults, callHost, cleanupMediaOnly, connectMedia, leaveMediaSession, muteLocalMicrophones, nestLabel, onStateChanged, refreshMediaDevices, refreshNativeState, registerConnectedMedia, resetSharedCallState, setDeafenMutedSources, setNonFatalError],
+    [applyVideoJoinDefaults, callHost, cleanupMediaOnly, connectMedia, adoptSession, followWithVideo, leaveMediaSession, muteLocalMicrophones, nestLabel, onStateChanged, refreshMediaDevices, refreshNativeState, registerInCall, resetSharedCallState, setDeafenMutedSources, setNonFatalError],
   );
 
   const cancelMediaJoin = useCallback(() => {
@@ -1169,7 +1264,7 @@ export function useRavenMediaAdapter(
   const videoLossFatal = videoLost && Boolean(videoState?.sessionLostFatal);
   audioLostRef.current = Boolean(audioLoss?.recoverable);
   videoLostRef.current = videoLost && !videoLossFatal;
-  mediaLossRef.current = audioLostRef.current || (videoLostRef.current && !audioLoss);
+  mediaLossRef.current = audioLostRef.current;
 
   const callVote = useCallVote(activeNestId, options.localUserId, () => {
     void leaveMediaSession().catch(() => undefined);
@@ -1187,6 +1282,11 @@ export function useRavenMediaAdapter(
     });
   }, [activeNestId, audioLoss, audioState?.session.error, leaveMediaSession, nestLabel, phase, setNonFatalError, videoLossFatal]);
 
+  // Losing video leaves the voice alone, so the call is not "reconnecting" over it.
+  useEffect(() => {
+    if (phase === "connected" && activeNestId && videoLostRef.current) followWithVideo(activeNestId, undefined, true);
+  }, [activeNestId, followWithVideo, phase, videoLost]);
+
   useEffect(() => {
     if (phase !== "connected" || !activeNestId) return;
     if (!mediaLossRef.current || reconnectLoopRef.current) return;
@@ -1194,16 +1294,15 @@ export function useRavenMediaAdapter(
     setReconnecting(true);
     reconnectLoopRef.current = (async () => {
       let attempt = 0;
-      // Kept across attempts: a partial failure (audio back, video not) must keep retrying
+      // Kept across attempts: a partial failure (audio back, session not) must keep retrying
       // what is left even though the audio state no longer reports a loss.
-      const pending: RejoinRoles = { audio: false, video: false, session: true };
+      const pending: RejoinRoles = { audio: false, session: true };
       // A leave during an attempt stops it at the next checkpoint, before the session is
       // registered again for a call the user already left.
       const left = { get cancelled() { return activeNestRef.current !== nestId; } };
       while (activeNestRef.current === nestId) {
         pending.audio ||= audioLostRef.current;
-        pending.video ||= videoLostRef.current;
-        if (!pending.audio && !pending.video && !pending.session) break;
+        if (!pending.audio && !pending.session) break;
         await waitForDelayOrOnline(mediaReconnectDelayMs(attempt));
         if (activeNestRef.current !== nestId) break;
         let refusedRejoin = false;
@@ -1218,8 +1317,8 @@ export function useRavenMediaAdapter(
             await cleanupMediaOnly();
             break;
           }
-          await refreshNativeState();
-          await Promise.resolve(onStateChangedRef.current?.()).catch(() => undefined);
+          void refreshNativeState().catch(() => undefined);
+          void Promise.resolve(onStateChangedRef.current?.()).catch(() => undefined);
           break;
         } catch (err) {
           if (activeNestRef.current !== nestId) {
@@ -1240,7 +1339,7 @@ export function useRavenMediaAdapter(
       reconnectLoopRef.current = null;
       setReconnecting(false);
     });
-  }, [activeNestId, audioLoss?.reason, cleanupMediaOnly, connectMedia, phase, reconnecting, refreshNativeState, videoLost]);
+  }, [activeNestId, audioLoss?.reason, cleanupMediaOnly, connectMedia, phase, reconnecting, refreshNativeState]);
 
   const ensureDefaultMic = useCallback(async (restorePreference = true): Promise<AudioSourceState> => {
     let state = await audioCommands.getState();
@@ -1888,7 +1987,10 @@ export function useRavenMediaAdapter(
             : (audioSession?.eligibleRemoteTrackCount ?? 0) > (audioSession?.activeRemoteTrackCount ?? 0)
               ? "Restoring incoming audio…"
               : "");
-  const recoveringConnection = reconnecting || Boolean(audioSession?.connectionLost?.recoverable);
+  // LiveKit restores a short break by itself; the app's own rejoin takes over after that. To
+  // the person in the call it is one thing: they may not be heard right now.
+  const voiceReconnecting = reconnecting || (phase === "connected" && audioSession?.connectionStatus === "reconnecting");
+  const recoveringConnection = voiceReconnecting || Boolean(audioSession?.connectionLost?.recoverable);
   const audioNoticeKind: RavenMediaAdapterState["audioNoticeKind"] = audioNotice
     ? !recoveringConnection
       && (audioSession?.connectionStatus === "error"
@@ -1976,7 +2078,7 @@ export function useRavenMediaAdapter(
     deviceReadiness: readinessLabel(audioCapabilities, videoCapabilities, phase, nestLabel),
     audioNotice,
     audioNoticeKind,
-    reconnecting,
+    reconnecting: voiceReconnecting,
     audioSupported: audioCapabilities?.supportsMicrophone ?? false,
     cameraSupported: videoCapabilities?.supportsCamera ?? false,
     screenShareSupported: Boolean(videoCapabilities?.supportsDisplayCapture || videoCapabilities?.supportsWindowCapture),

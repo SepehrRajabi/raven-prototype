@@ -52,6 +52,21 @@ RUN curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
     && rustc --version \
     && cargo-tauri --version
 
+# LiveKit's WebRTC needs clang 20 or newer for its C++ code; Ubuntu 22.04 has 14. LLVM's own
+# packages have it. Only `clang++` points at the new one, so the rest builds as before.
+# The key's fingerprint is 6084 F3CF 814B 57C1 CF12 EFD5 15CF 4D18 AF4F 7421.
+ARG LLVM_VERSION=21
+ARG LLVM_KEY_SHA256=8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d
+RUN curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
+      https://apt.llvm.org/llvm-snapshot.gpg.key -o /usr/share/keyrings/llvm.asc \
+    && echo "${LLVM_KEY_SHA256}  /usr/share/keyrings/llvm.asc" | sha256sum --check --strict - \
+    && echo "deb [signed-by=/usr/share/keyrings/llvm.asc] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-${LLVM_VERSION} main" \
+      > /etc/apt/sources.list.d/llvm.list \
+    && apt-get update && apt-get install -y --no-install-recommends clang-${LLVM_VERSION} \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -s /usr/bin/clang++-${LLVM_VERSION} /usr/local/bin/clang++ \
+    && clang++ --version
+
 ENV CARGO_HOME=/cargo-cache
 ENV APPIMAGE_EXTRACT_AND_RUN=1
 

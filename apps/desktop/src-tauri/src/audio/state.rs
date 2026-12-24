@@ -31,9 +31,10 @@ use crate::audio::domain::{
 };
 use crate::audio::engine::{
     measure_audio_network_totals, server_voice_limits, AudioEngine, AudioNetworkTotals,
-    OutputMixer, ServerVoiceLimits,
+    ConnectGate, OutputMixer, ServerVoiceLimits,
 };
 use crate::audio::leveler::{AutoLeveler, LevelObservation};
+use crate::audio::link::UplinkLevel;
 use crate::audio::processor::{
     AudioParameterValue, AudioProcessorRuntime, ProcessorChainRuntime, ProcessorRuntime,
 };
@@ -46,6 +47,7 @@ use crate::audio::safety::{
     clamp_safety_limiter_ceiling, health_from_meter,
 };
 use crate::media_eligibility;
+use livekit::Room;
 use tokio::sync::Mutex as AsyncMutex;
 
 pub const AUDIO_STATE_CHANGED_EVENT: &str = "audio-state-changed";
@@ -93,11 +95,17 @@ pub struct AudioRuntime {
     /// "Headset call mode" turned off. Shared with capture, whose supervisor reopens the
     /// microphone when it changes.
     avoid_headset_call_mode: Arc<AtomicBool>,
+    /// Outside `ops`, which a connect holds: a leave stops the connect first.
+    connects: ConnectGate,
+    /// A retry of a failed publish is under way.
+    publish_retry: AtomicBool,
 }
 
 pub struct AudioOps {
     pub engine: AudioEngine,
     pub capture: CaptureRuntimeManager,
+    /// The last reconcile could not publish everything it should have.
+    publish_failed: bool,
 }
 
 pub type SharedAudioRuntime = Arc<AudioRuntime>;
@@ -115,10 +123,13 @@ impl Default for AudioRuntime {
                     Arc::clone(&talk_gate),
                     Arc::clone(&avoid_headset_call_mode),
                 ),
+                publish_failed: false,
             }),
             output,
             talk_gate,
             avoid_headset_call_mode,
+            connects: ConnectGate::default(),
+            publish_retry: AtomicBool::new(false),
         }
     }
 }
@@ -2704,6 +2715,7 @@ pub async fn audio_connect_room(
         .map_err(|message| AudioStateError::MediaPublisherFailed { message })?;
     let shared = Arc::clone(state.inner());
     let runtime = audio_runtime(&shared)?;
+    let ticket = runtime.connects.ticket();
     let mut ops = runtime.ops.lock().await;
 
     let connecting = update_session(&shared, |session| {
@@ -2718,7 +2730,14 @@ pub async fn audio_connect_room(
 
     if let Err(message) = ops
         .engine
-        .connect(&app, &shared, &url, &token, held.unwrap_or(false))
+        .connect(
+            &app,
+            &shared,
+            &url,
+            &token,
+            held.unwrap_or(false),
+            ticket,
+        )
         .await
     {
         let failed = update_session(&shared, |session| {
@@ -2734,6 +2753,12 @@ pub async fn audio_connect_room(
         session.connection_status = AudioConnectionStatus::Connected;
         session.connection_lost = None;
     })?;
+    // The uplink is judged afresh on a new connection, so a camera or share still held
+    // back from the last one gets its picture back. On its own: voice never waits for video.
+    let video_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        crate::video::state::apply_uplink_level(&video_app, UplinkLevel::Full).await;
+    });
     // Before the first publish: LiveKit would leave a refused one hanging.
     let limits = ops
         .engine
@@ -2742,13 +2767,14 @@ pub async fn audio_connect_room(
         .unwrap_or_default();
     record_server_voice_limits(&shared, &mut ops, limits)?;
 
-    let media_error = reconcile_media(&app, &shared, &mut ops).await?;
+    // Connected is connected: without a working microphone you can still listen. The source
+    // says what is wrong with it, and a failed publish is tried again.
+    if let Some(message) = reconcile_media(&app, &shared, &mut ops).await? {
+        eprintln!("[audio-engine] connected without all local audio: {message}");
+    }
     drop(ops);
     let updated = snapshot_audio_state(&shared)?;
     emit_audio_state_changed(&app, &updated)?;
-    if let Some(message) = media_error {
-        return Err(AudioStateError::MediaPublisherFailed { message });
-    }
     Ok(updated)
 }
 
@@ -2777,7 +2803,7 @@ pub async fn audio_open_entry(
     )?;
     ops.engine.finish_entry();
     if let Some(message) = reconcile_media(&app, shared, &mut ops).await? {
-        return Err(AudioStateError::MediaPublisherFailed { message });
+        eprintln!("[audio-engine] entered without all local audio: {message}");
     }
     drop(ops);
     let snapshot = snapshot_audio_state(shared)?;
@@ -2805,6 +2831,7 @@ pub async fn disconnect_audio_room(
     shared: &SharedAudioEngineState,
 ) -> Result<AudioMixerState, AudioStateError> {
     let runtime = audio_runtime(shared)?;
+    runtime.connects.cancel();
     let mut ops = runtime.ops.lock().await;
     ops.engine.disconnect().await;
     {
@@ -2814,6 +2841,20 @@ pub async fn disconnect_audio_room(
     let _ = reconcile_media(app, shared, &mut ops).await?;
     drop(ops);
     snapshot_audio_state(shared)
+}
+
+/// The people a moderator deafened in this call. None of our audio goes to them, whichever
+/// of their connections asks for it.
+#[tauri::command]
+pub async fn audio_set_deafened_people(
+    state: State<'_, SharedAudioEngineState>,
+    user_ids: Vec<String>,
+) -> Result<(), AudioStateError> {
+    let runtime = audio_runtime(state.inner())?;
+    let mut ops = runtime.ops.lock().await;
+    ops.engine
+        .set_deafened_people(user_ids.into_iter().collect());
+    Ok(())
 }
 
 /// Mark the user as in a call (from join) or not (after a real leave). Local capture runs
@@ -3203,6 +3244,88 @@ pub(crate) async fn apply_server_voice_limits(app: &AppHandle, state: &SharedAud
     }
 }
 
+/// The link watcher found the uplink full, or free again: publish both engines' tracks anew
+/// with what it allows. The picture goes first, since it takes the most.
+pub(crate) async fn apply_uplink_level(
+    app: AppHandle,
+    state: SharedAudioEngineState,
+    room: Arc<Room>,
+    level: UplinkLevel,
+) {
+    eprintln!("[audio-engine] uplink: {level:?}");
+    let Ok(runtime) = audio_runtime(&state) else {
+        return;
+    };
+    // The call this was measured in may be over.
+    let still_in = |engine: &AudioEngine| {
+        engine
+            .connected_room()
+            .is_some_and(|current| Arc::ptr_eq(&current, &room))
+    };
+    if !still_in(&runtime.ops.lock().await.engine) {
+        return;
+    }
+    crate::video::state::apply_uplink_level(&app, level).await;
+    let mut ops = runtime.ops.lock().await;
+    if !still_in(&ops.engine) {
+        return;
+    }
+    ops.engine.set_uplink_level(level);
+    if let Ok(Some(message)) = reconcile_media(&app, &state, &mut ops).await {
+        eprintln!("[audio-engine] publishing for the uplink failed: {message}");
+    }
+    drop(ops);
+    if let Ok(snapshot) = snapshot_audio_state(&state) {
+        let _ = emit_audio_state_changed(&app, &snapshot);
+    }
+}
+
+const PUBLISH_RETRY_DELAYS: [Duration; 5] = [
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+];
+const PUBLISH_FAILED: &str = "Raven could not send your audio. Trying again…";
+
+/// Publish again what LiveKit refused or lost, until it works or the room is gone.
+fn schedule_publish_retry(app: &AppHandle, state: &SharedAudioEngineState) {
+    let Ok(runtime) = audio_runtime(state) else {
+        return;
+    };
+    if runtime.publish_retry.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let app = app.clone();
+    let state = Arc::clone(state);
+    tauri::async_runtime::spawn(async move {
+        for attempt in 0_usize.. {
+            let delay = PUBLISH_RETRY_DELAYS[attempt.min(PUBLISH_RETRY_DELAYS.len() - 1)];
+            tokio::time::sleep(delay).await;
+            let mut ops = runtime.ops.lock().await;
+            let failed = ops.engine.is_connected()
+                && reconcile_media(&app, &state, &mut ops).await.is_ok()
+                && ops.publish_failed;
+            drop(ops);
+            let updated = update_session(&state, |session| {
+                if failed {
+                    session.error = Some(PUBLISH_FAILED.to_string());
+                } else if session.error.as_deref() == Some(PUBLISH_FAILED) {
+                    session.error = None;
+                }
+            });
+            if let Ok(updated) = updated {
+                let _ = emit_audio_state_changed(&app, &updated);
+            }
+            if !failed {
+                break;
+            }
+        }
+        runtime.publish_retry.store(false, Ordering::Release);
+    });
+}
+
 fn audio_runtime(state: &SharedAudioEngineState) -> Result<SharedAudioRuntime, AudioStateError> {
     let guard = state.read().map_err(|_| AudioStateError::StatePoisoned)?;
     Ok(Arc::clone(&guard.runtime))
@@ -3263,6 +3386,10 @@ async fn reconcile_media(
         &sources
     };
     let publication_error = ops.engine.reconcile_publications(publishable).await.err();
+    ops.publish_failed = publication_error.is_some();
+    if ops.publish_failed {
+        schedule_publish_retry(app, state);
+    }
     let sinks = ops.engine.sink_map();
     let render_reference = ops.engine.render_reference();
     let capture = &mut ops.capture;

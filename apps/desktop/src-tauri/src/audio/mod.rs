@@ -6,6 +6,7 @@ pub mod dynamics;
 pub mod engine;
 pub(crate) mod headset;
 pub mod leveler;
+pub mod link;
 pub mod playback;
 pub mod processor;
 pub mod publisher;

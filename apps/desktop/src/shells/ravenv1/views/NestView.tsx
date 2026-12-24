@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { HouseRulesLine } from "./HouseRules";
 import { PortsControl } from "@/components/workshop/PortsPanel";
 import { api, ApiError, type LauncherNest, type Nest } from "@/lib/api";
-import { knownConnectedPeerIds } from "@/lib/callArrivals";
+import { knownConnectedPeerIds, voicePeople } from "@/lib/callArrivals";
 import { callStatesByUser, callStateSupported, voiceModerationSupported } from "@/lib/callState";
 import { remoteMicTracks } from "@/lib/voiceOverlay";
 import { canModerateVoice } from "@/lib/permissions";
@@ -82,6 +82,11 @@ export function NestView({
   );
   const localUserId = data.user?.id;
   const { localAway, localDeafened, localHand } = media;
+  // Only while video cannot say who is here itself.
+  const peopleByVoice = useMemo(
+    () => (inside && !media.videoState?.viewerConnected ? voicePeople(activeSession, media.audioState, localUserId) : undefined),
+    [activeSession, inside, localUserId, media.audioState, media.videoState?.viewerConnected],
+  );
   const callStates = useMemo(
     () => (inside && callStateSupported(activeSession)
       ? callStatesByUser(activeSession?.participants, localUserId ? { userId: localUserId, away: localAway, deafened: localDeafened, hand: localHand } : undefined)
@@ -156,6 +161,8 @@ export function NestView({
         audioNotice={media.audioNotice}
         audioNoticeKind={media.audioNoticeKind}
         videoState={media.videoState}
+        voiceReconnecting={media.reconnecting}
+        voicePeople={peopleByVoice}
         speakingActivity={media.speakingActivity}
         videoStreamEndpoint={media.videoStreamEndpoint}
         selfMediaPreviewMode={media.selfMediaPreviewMode}

@@ -48,6 +48,34 @@ export function knownConnectedPeerIds(input: Parameters<typeof connectedPeerIds>
   return connectedPeerIds(input);
 }
 
+/** Someone in the call as the voice side knows them, before video can list them. */
+export type VoicePerson = { userId: string; displayName: string; muted: boolean };
+
+/**
+ * The other people in the call without asking video. Voice enters first and stands on its
+ * own, so the room can show who is here while video is still connecting or was lost.
+ */
+export function voicePeople(session: SessionSummary | null | undefined, audioState: AudioMixerState | null | undefined, localUserId: string | undefined): VoicePerson[] {
+  const people = new Map<string, VoicePerson>();
+  const micMuted = new Map<string, boolean>();
+  for (const participant of audioState?.remoteParticipants ?? []) {
+    const userId = stripSidecarIdentity(participant.participantId);
+    if (!userId || userId === localUserId) continue;
+    const mics = participant.tracks.filter(({ track }) => track.sourceType === "microphone");
+    micMuted.set(userId, mics.every(({ track }) => track.muted));
+    people.set(userId, { userId, displayName: participant.displayName ?? "", muted: micMuted.get(userId)! });
+  }
+  for (const participant of session?.participants ?? []) {
+    if (participant.userId === localUserId) continue;
+    people.set(participant.userId, {
+      userId: participant.userId,
+      displayName: participant.displayName || people.get(participant.userId)?.displayName || "",
+      muted: micMuted.get(participant.userId) ?? true,
+    });
+  }
+  return [...people.values()];
+}
+
 /** Whether a person the room lists is still connecting. You are never "connecting" to yourself. */
 export function isConnecting(participantId: string, isLocal: boolean, connected: ReadonlySet<string> | null) {
   if (isLocal || !connected) return false;

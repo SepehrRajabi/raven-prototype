@@ -66,10 +66,14 @@ services:
         log_level: info
         rtc:
           tcp_port: 7881
-          port_range_start: 50002
-          port_range_end: 50100
+          # Every call shares this one UDP port, so the number of people is not limited by
+          # a port range.
+          udp_port: 50002
           use_external_ip: false
           node_ip: ${LIVEKIT_NODE_IP:?LIVEKIT_NODE_IP is required}
+          # Without this LiveKit sends everyone who joins to Google's and Twilio's STUN
+          # servers. People reach this server directly, so nobody needs to ask one.
+          stun_servers: ["${LIVEKIT_NODE_IP:?LIVEKIT_NODE_IP is required}:50002"]
         redis:
           address: redis:6379
         room:
@@ -80,7 +84,7 @@ services:
         condition: service_healthy
     ports:
       - "7881:7881/tcp"
-      - "50002-50100:50002-50100/udp"
+      - "50002:50002/udp"
     healthcheck:
       test:
         - CMD

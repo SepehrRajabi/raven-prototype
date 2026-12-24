@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { videoCommands } from "@/lib/video";
 import {
   acquireVideoContext,
   chromaSize,
@@ -7,6 +9,7 @@ import {
   RAW_HEADER_BYTES,
   rawStreamUrl,
   releaseVideoContext,
+  streamUrlForView,
 } from "@/lib/videoFrames";
 
 type VideoSurfaceProps = {
@@ -45,6 +48,52 @@ void main() {
 }`;
 
 const RETRY_MS = 1000;
+/** A view that is being resized reports once it holds still this long. */
+const RESIZE_SETTLE_MS = 200;
+
+let nextView = 0;
+
+/** The box an element is laid out in, in device pixels. Transforms (a face lifting) do not count. */
+function boxOf(element: HTMLElement | null) {
+  const scale = window.devicePixelRatio || 1;
+  return {
+    width: Math.round((element?.offsetWidth ?? 0) * scale),
+    height: Math.round((element?.offsetHeight ?? 0) * scale),
+    cover: element ? getComputedStyle(element).objectFit === "cover" : false,
+  };
+}
+
+/** Gives a picture an id and keeps the engine told how large it is drawn. */
+function useStreamView(element: () => HTMLElement | null, mode: string) {
+  const [id] = useState(() => `v${(nextView += 1)}`);
+  const urlFor = useCallback(
+    (url: string) => streamUrlForView(url, { id, window: getCurrentWindow().label, ...boxOf(element()) }),
+    [element, id],
+  );
+  useEffect(() => {
+    const target = element();
+    if (!target) return;
+    let timer: number | undefined;
+    let told = JSON.stringify(boxOf(target));
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const box = boxOf(target);
+        const now = JSON.stringify(box);
+        if (now === told) return;
+        told = now;
+        void videoCommands.setViewSize(id, box.width, box.height, box.cover).catch(() => undefined);
+      }, RESIZE_SETTLE_MS);
+    });
+    observer.observe(target);
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+    // `mode` swaps the canvas for an image, which is another element.
+  }, [element, id, mode]);
+  return urlFor;
+}
 
 /** Draws each canvas's last frame again: WebGL keeps no picture to copy once a frame is shown. */
 const redrawLast = new WeakMap<HTMLCanvasElement, () => void>();
@@ -155,6 +204,13 @@ function createRenderer(canvas: HTMLCanvasElement): Renderer | null {
 export function VideoSurface({ src, className, onFirstFrame, onFrameSize, onStreamError }: VideoSurfaceProps) {
   const [mode, setMode] = useState<"raw" | "mjpeg">("raw");
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
+  const surface = useCallback((): HTMLElement | null => canvasRef.current ?? imageRef.current, []);
+  const urlFor = useStreamView(surface, mode);
+  const [imageUrl, setImageUrl] = useState<string>();
+  useEffect(() => {
+    if (mode === "mjpeg") setImageUrl(urlFor(src));
+  }, [mode, src, urlFor]);
   const callbacks = useRef({ onFirstFrame, onFrameSize, onStreamError });
   callbacks.current = { onFirstFrame, onFrameSize, onStreamError };
 
@@ -190,7 +246,7 @@ export function VideoSurface({ src, className, onFirstFrame, onFrameSize, onStre
       const head = new Uint8Array(RAW_HEADER_BYTES);
       abort = new AbortController();
       try {
-        const response = await fetch(rawStreamUrl(src), { signal: abort.signal, cache: "no-store" });
+        const response = await fetch(urlFor(rawStreamUrl(src)), { signal: abort.signal, cache: "no-store" });
         if (!response.ok || !response.body) throw new Error("video stream refused");
         const reader = new ExactReader(response.body.getReader());
         let first = true;
@@ -233,13 +289,14 @@ export function VideoSurface({ src, className, onFirstFrame, onFrameSize, onStre
       renderer.dispose();
       releaseVideoContext();
     };
-  }, [src, mode]);
+  }, [src, mode, urlFor]);
 
   if (mode === "mjpeg") {
     return (
       <img
+        ref={imageRef}
         data-video-surface
-        src={src}
+        src={imageUrl}
         alt=""
         draggable={false}
         onLoad={(event) => {

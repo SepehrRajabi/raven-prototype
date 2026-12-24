@@ -163,8 +163,7 @@ func (v outsideVisibility) session(summary SessionSummary, reports map[string]ou
 
 // sessionSeenBy is the wire boundary for live session summaries.
 func (s *Server) sessionSeenBy(summary SessionSummary, viewerID string) (SessionSummary, error) {
-	s.outsideMu.Lock()
-	defer s.outsideMu.Unlock()
+	defer s.outsideLocks.lock(summary.NestID)()
 	nest, err := s.findNest(summary.NestID)
 	if err != nil {
 		return SessionSummary{}, err
@@ -173,7 +172,7 @@ func (s *Server) sessionSeenBy(summary SessionSummary, viewerID string) (Session
 	if err != nil {
 		return SessionSummary{}, err
 	}
-	return outsideView(nest, inside && sessionHasViewer(summary, viewerID)).session(summary, s.outsideReports[nest.ID]), nil
+	return outsideView(nest, inside && sessionHasViewer(summary, viewerID)).session(summary, s.outsideReports.of(nest.ID)), nil
 }
 
 func sessionHasViewer(summary SessionSummary, viewerID string) bool {
@@ -182,8 +181,7 @@ func sessionHasViewer(summary SessionSummary, viewerID string) bool {
 
 // setNestOutside shares the occupancy lock used by session lifecycle writes.
 func (s *Server) setNestOutside(nestID string, requested OutsideSettings) (Nest, error) {
-	s.outsideMu.Lock()
-	defer s.outsideMu.Unlock()
+	defer s.outsideLocks.lock(nestID)()
 	nest, err := s.findNest(nestID)
 	if err != nil {
 		return Nest{}, err
@@ -212,7 +210,7 @@ func (s *Server) setNestOutside(nestID string, requested OutsideSettings) (Nest,
 		return Nest{}, err
 	}
 	flags := outsideSettings(effective)
-	for id, report := range s.outsideReports[nestID] {
+	for id, report := range s.outsideReports.of(nestID) {
 		if !flags.Speaking {
 			report.Speaking = nil
 			report.spokenAt = time.Time{}
@@ -227,13 +225,10 @@ func (s *Server) setNestOutside(nestID string, requested OutsideSettings) (Nest,
 			report.Screen = nil
 		}
 		if report.outsideSignals == (outsideSignals{}) {
-			delete(s.outsideReports[nestID], id)
+			s.outsideReports.forget(nestID, id)
 		} else {
-			s.outsideReports[nestID][id] = report
+			s.outsideReports.put(nestID, id, report)
 		}
-	}
-	if len(s.outsideReports[nestID]) == 0 {
-		delete(s.outsideReports, nestID)
 	}
 	s.broadcastNestUpdate(nestID, "nest.changed")
 	s.broadcastInsideSessionUpdate(nestID, "", "nest.outside_changed")
@@ -247,8 +242,7 @@ func applyOutsidePending(tx *database.Tx, nestID string) error {
 }
 
 func (s *Server) applyOutsideReport(nestID, userID string, patch outsideSignals, now time.Time) error {
-	s.outsideMu.Lock()
-	defer s.outsideMu.Unlock()
+	defer s.outsideLocks.lock(nestID)()
 	nest, err := s.findNest(nestID)
 	if err != nil {
 		return err
@@ -264,7 +258,7 @@ func (s *Server) applyOutsideReport(nestID, userID string, patch outsideSignals,
 	view := outsideView(nest, false)
 	// Keep the database-owned ID as the map key. Fiber can reuse the buffer
 	// behind a request parameter when it serves a later request.
-	reports := s.outsideReports[nest.ID]
+	reports := s.outsideReports.of(nest.ID)
 	anonymousScreen := !view.Names && view.Screen
 	sharedBefore := anonymousScreen && screenIsShared(reports)
 	report := reports[userID]
@@ -293,14 +287,8 @@ func (s *Server) applyOutsideReport(nestID, userID string, patch outsideSignals,
 	if !changed {
 		return nil
 	}
-	if s.outsideReports == nil {
-		s.outsideReports = map[string]map[string]outsideReport{}
-	}
-	if reports == nil {
-		reports = map[string]outsideReport{}
-		s.outsideReports[nest.ID] = reports
-	}
-	reports[userID] = report
+	s.outsideReports.put(nest.ID, userID, report)
+	reports = s.outsideReports.of(nest.ID)
 	if view.Names || anonymousScreen && sharedBefore != screenIsShared(reports) {
 		s.publishSessionForViewers(nest, sessionID, "participant.state", sessionOutsideOnly)
 	}

@@ -326,6 +326,9 @@ export const videoCommands = {
   connectRoom: (url: string, token: string, viewerToken: string, rejoin = false, held = false) =>
     invoke<VideoMixerState>("video_connect_room", { url, token, viewerToken, rejoin, held }),
   openEntry: () => invoke<VideoMixerState>("video_open_entry"),
+  /** A picture changed size on screen, in device pixels. Its `view` is the id in its stream URL. */
+  setViewSize: (view: string, width: number, height: number, cover: boolean) =>
+    invoke<void>("video_set_view_size", { view, width, height, cover }),
 
   /** Disconnect the native video sidecar (on leaving the nest). */
   disconnectRoom: () => invoke<VideoMixerState>("video_disconnect_room"),

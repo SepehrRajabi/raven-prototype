@@ -129,6 +129,10 @@ pub const SHARE_PAUSED_ATTRIBUTE: &str = "raven.share.paused";
 /// viewer's connection, so a closed app stops "watching" at once. An empty value means none.
 pub const WATCHING_ATTRIBUTE: &str = "raven.watching";
 
+/// Set to "1" by a viewer that keeps [`WATCHING_ATTRIBUTE`] up to date. It tells "watches no
+/// share" from "an older Raven that does not say", which must be assumed to watch.
+pub const REPORTS_WATCHING_ATTRIBUTE: &str = "raven.reports_watching";
+
 const MAX_WATCHED_SHARES: usize = 32;
 const MAX_WATCHED_ID_LEN: usize = 64;
 
@@ -426,6 +430,32 @@ impl VideoPublishTuning {
             max_bitrate_bps,
             simulcast,
         }
+    }
+}
+
+/// What a picture may take while the uplink is full: enough to recognise a face or read a
+/// slide, small enough to leave the voice its room.
+const SPARE_CAMERA: (u32, f64, u64) = (640, 15.0, 200_000);
+const SPARE_SHARE: (u32, f64, u64) = (1280, 5.0, 300_000);
+
+impl VideoPublishTuning {
+    /// The same picture made small for a full uplink.
+    pub fn spared(mut self) -> Self {
+        let (long_side, frame_rate, bitrate) = match self.source {
+            VideoTrackSource::Camera => SPARE_CAMERA,
+            VideoTrackSource::Screenshare => SPARE_SHARE,
+        };
+        let longest = self.width.max(self.height);
+        if longest > long_side {
+            let scale = f64::from(long_side) / f64::from(longest);
+            let fit = |side: u32| ((f64::from(side) * scale / 2.0).round() as u32 * 2).max(2);
+            self.width = fit(self.width);
+            self.height = fit(self.height);
+        }
+        self.frame_rate = self.frame_rate.min(frame_rate);
+        self.max_bitrate_bps = self.max_bitrate_bps.min(bitrate);
+        self.simulcast = false;
+        self
     }
 }
 
@@ -804,6 +834,26 @@ mod tests {
                 bitrate
             );
         }
+    }
+
+    #[test]
+    fn a_spared_picture_is_smaller_in_every_way_and_keeps_its_shape() {
+        let profile = VideoQualityProfile {
+            profile_id: VideoQualityProfileId::Balanced,
+            width: 1280,
+            height: 720,
+            ..VideoQualityProfile::default()
+        };
+        let full = profile.publish_tuning(VideoTrackSource::Camera);
+        let spared = full.clone().spared();
+        assert_eq!((spared.width, spared.height), (640, 360));
+        assert!(spared.frame_rate <= full.frame_rate);
+        assert!(spared.max_bitrate_bps < full.max_bitrate_bps);
+        assert!(!spared.simulcast);
+        let mut small = full;
+        (small.width, small.height) = (320, 180);
+        let small = small.spared();
+        assert_eq!((small.width, small.height), (320, 180), "never enlarged");
     }
 
     #[test]

@@ -24,6 +24,7 @@ description = "Picture-in-picture windows: read the video state and the loopback
 permissions = [
   "allow-video-get-state",
   "allow-video-get-stream-endpoint",
+  "allow-video-set-view-size",
   "allow-window-lock-aspect",
   "allow-window-show-main",
   "allow-diagnostics-log-ui-error",

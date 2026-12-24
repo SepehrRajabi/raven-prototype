@@ -1,6 +1,9 @@
 package http
 
-import "sync"
+import (
+	"strings"
+	"sync"
+)
 
 // keyedMutex gives each key its own lock and forgets a key once nobody holds or waits
 // for it.
@@ -28,6 +31,9 @@ func newKeyedMutex() *keyedMutex {
 
 // lock blocks until the key is free and returns the function that releases it.
 func (k *keyedMutex) lock(key string) func() {
+	// A key from the request path points into a buffer Fiber reuses once that request
+	// ends, while others may still be waiting under it here.
+	key = strings.Clone(key)
 	k.mu.Lock()
 	entry := k.locks[key]
 	if entry == nil {

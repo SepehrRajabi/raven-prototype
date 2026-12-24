@@ -256,7 +256,7 @@ Realtime token response:
 
 Only users with joined Nest membership can request a realtime token. Pass `?identity=audio` or `?identity=video` for the tokens of the desktop app's native audio and video sidecars (`<user-id>#audio`, `<user-id>#video`).
 
-Unheld tokens can be used to connect for 5 minutes. LiveKit checks it only when connecting and refreshes the token of a connected client by itself, so clients fetch a new token for every join and rejoin rather than keeping one. Every 30 seconds the API lists the participants of each Raven room in LiveKit, removes those whose person may no longer be in that call (removed, suspended, voted out, no longer a joined member, or the nest ended), and applies server mute and deafen again where a participant's permissions differ from them. It preserves hidden participants that match a live hold and removes orphaned hidden participants, including after an API restart.
+Unheld tokens can be used to connect for 5 minutes. LiveKit checks it only when connecting and refreshes the token of a connected client by itself, so clients fetch a new token for every join and rejoin rather than keeping one. Every 10 seconds the API lists the participants of each Raven room in LiveKit, removes those whose person may no longer be in that call (removed, suspended, voted out, no longer a joined member, or the nest ended), and applies server mute and deafen again where a participant's permissions differ from them. It preserves hidden participants that match a live hold and removes orphaned hidden participants, including after an API restart. Someone who is connected and visible in LiveKit but never registered in the session is added to it at the second check, so nobody listens to a call without being shown in it. A room that cannot be read is skipped until the next check; the others are still checked.
 
 ## Presence and entering a Nest
 
@@ -283,7 +283,7 @@ A heartbeat keeps the caller's presence fresh and leaves the state they chose al
 
 Only the caller is told that they are Invisible. Everyone else gets `"presenceState": "offline"`, `"reachability": "unavailable"` and no `activeNestId` for them, in `friends[]` and in a space's members alike, exactly as for someone who is offline; owners and moderators see no more. Joining a Nest makes someone visible to the people in the call and, if the room shows names, to people who can enter it.
 
-A client that is in a Nest sends its `nestId`. The response then includes `nestActive`; `false` means the server timed the client out of the Nest (45 seconds without a heartbeat) and it should rejoin (`/join`, `/session/join`, `/presence/join`) to be listed again.
+A client that is in a Nest sends its `nestId`. The response then includes `nestActive`; `false` means the server timed the client out of the Nest and it should rejoin (`/join`, `/session/join`, `/presence/join`) to be listed again. After 45 seconds without a heartbeat the API asks LiveKit whether that person is still connected to the call. If so they stay; if not they are timed out. While LiveKit does not answer they stay for up to 3 minutes.
 
 `/presence/goodbye` marks the caller offline immediately when its app closes. The status the user chose is kept for their next session. Signing out does the same.
 
@@ -292,6 +292,11 @@ Servers that advertise `properties.heldNestEntry: true` on `GET /v1/server/prope
 1. Complete `/join` and obtain the viewer, audio and video tokens with `held=1`. These tokens share a 60-second hold for the caller and Nest. Their LiveKit grants hide each participant and deny publishing, subscribing, data and metadata updates.
 2. Connect all three participants, then `POST /entry-notice?held=1`. The API verifies all three are active and match the live hold. Its reply includes the number of people told and how long to wait. `DELETE /entry-notice?held=1` cancels the hold and withdraws the notice from its original recipients. The client also closes its connections.
 3. `POST /enter` after the returned delay, or immediately if the room is empty. The API rechecks admission, the door, removals and the hold. If people are inside it requires the notice and allows one second of tolerance on the delay. It applies the current LiveKit permissions, including moderation limits, and returns `204`. The client then registers the session and presence and enables local media.
+
+Servers that also advertise `properties.voiceFirstEntry: true` accept two shortcuts, so a slow connection waits for fewer round trips:
+
+- `POST /entry-notice?held=1` and `POST /enter` with `{"video": false}` need only the audio participant. The client enters with its voice and connects the video roles afterwards with unheld tokens.
+- `POST /enter` and `POST /session/join` take `{"presence": {"state": "in_nest", "reachability": "around"}}`. The API then registers the session, the Nest presence and the person's own presence at once and answers with `{"session": …}` instead of `204` for `/enter`. Repeating `/enter` after a lost answer returns the same result.
 
 Unheld tokens and the original notice endpoints remain available to older clients. Rejoins use unheld tokens and skip the notice. On a server without the capability, the client sends the notice before connecting.
 

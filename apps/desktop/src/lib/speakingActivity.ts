@@ -355,9 +355,11 @@ function roundIntensity(value: number) {
 }
 
 // Meters arrive every 120 ms per source and these maps feed the whole shell, so a level
-// that moved less than this keeps the previous map and nothing re-renders. Reaching or
-// leaving zero always counts.
-const INTENSITY_RENDER_STEP = 0.1;
+// that moved less than this keeps the person's previous entry, and nothing re-renders when
+// that is true of everyone. What the shell draws from it is the strength of a thin ring;
+// the light that follows a voice closely reads `subscribeVoiceLevels`. Reaching or leaving
+// zero always counts.
+const INTENSITY_RENDER_STEP = 0.25;
 
 function sameIntensity(a: number, b: number) {
   if (a === 0 || b === 0) return a === b;
@@ -368,31 +370,32 @@ function setActivityIfChanged(
   setActivity: React.Dispatch<React.SetStateAction<ParticipantVoiceActivityMap>>,
   next: ParticipantVoiceActivityMap,
 ) {
-  setActivity((current) => activityMapsEqual(current, next) ? current : next);
+  setActivity((current) => keepUnchanged(current, next, (a, b) =>
+    a.speaking === b.speaking && a.meterObserved === b.meterObserved && sameIntensity(a.intensity, b.intensity)));
 }
 
-function activityMapsEqual(left: ParticipantVoiceActivityMap, right: ParticipantVoiceActivityMap) {
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  if (leftKeys.length !== rightKeys.length) return false;
-  return leftKeys.every((key) => {
-    const a = left[key];
-    const b = right[key];
-    return b != null
-      && a.speaking === b.speaking
-      && sameIntensity(a.intensity, b.intensity)
-      && a.meterObserved === b.meterObserved;
-  });
+/** `next` with every entry that has not changed enough taken from `current`; `current` itself when none has. */
+export function keepUnchanged<T>(
+  current: Readonly<Record<string, T>>,
+  next: Readonly<Record<string, T>>,
+  same: (a: T, b: T) => boolean,
+): Readonly<Record<string, T>> {
+  let changed = Object.keys(current).length !== Object.keys(next).length;
+  const kept: Record<string, T> = {};
+  for (const [key, value] of Object.entries(next)) {
+    const before = current[key];
+    if (before !== undefined && same(before, value)) kept[key] = before;
+    else {
+      kept[key] = value;
+      changed = true;
+    }
+  }
+  return changed ? kept : current;
 }
 
 function setSourcesIfChanged(
   setSources: React.Dispatch<React.SetStateAction<SourceActivityMap>>,
   next: SourceActivityMap,
 ) {
-  setSources((current) => {
-    const currentKeys = Object.keys(current);
-    if (currentKeys.length !== Object.keys(next).length) return next;
-    const same = currentKeys.every((key) => next[key] != null && next[key].active === current[key].active && sameIntensity(next[key].intensity, current[key].intensity));
-    return same ? current : next;
-  });
+  setSources((current) => keepUnchanged(current, next, (a, b) => a.active === b.active && sameIntensity(a.intensity, b.intensity)));
 }

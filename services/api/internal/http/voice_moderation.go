@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"log"
@@ -246,13 +247,33 @@ func (s *Server) applyVoiceLimits(nest Nest, userID string, limits auth.VoiceLim
 }
 
 func (s *Server) sendVoiceLimits(nestID, userID string, limits auth.VoiceLimits) {
-	if s.activeEntryHold(nestID, userID, time.Now()) != nil {
-		return
-	}
 	room := liveKitSessionName(nestID)
-	s.setParticipantPermission(room, userID, auth.CallGrantsFor(auth.IdentityViewer, limits).Permission())
-	s.setParticipantPermission(room, audioParticipantIdentity(userID), auth.CallGrantsFor(auth.IdentityAudio, limits).Permission())
-	s.setParticipantPermission(room, videoParticipantIdentity(userID), auth.CallGrantsFor(auth.IdentityVideo, limits).Permission())
+	waiting := map[string]bool{}
+	if s.activeEntryHold(nestID, userID, time.Now()) != nil {
+		// A connection waiting to enter gets its limits when it opens; sending them now
+		// would open it early. A hold covers only those: asking for one must not put off a
+		// mute on connections that are already in the call.
+		ctx, cancel := context.WithTimeout(context.Background(), liveKitCallTimeout)
+		defer cancel()
+		participants, err := s.listLiveKitParticipants(ctx, room)
+		if err != nil && !liveKitNotFound(err) {
+			log.Printf("voice limits: participants: %v", err)
+		}
+		for _, participant := range participants {
+			if participant != nil && participant.Permission.GetHidden() {
+				waiting[participant.Identity] = true
+			}
+		}
+	}
+	for identity, kind := range map[string]auth.IdentityKind{
+		userID:                           auth.IdentityViewer,
+		audioParticipantIdentity(userID): auth.IdentityAudio,
+		videoParticipantIdentity(userID): auth.IdentityVideo,
+	} {
+		if !waiting[identity] {
+			s.setParticipantPermission(room, identity, auth.CallGrantsFor(kind, limits).Permission())
+		}
+	}
 }
 
 // reapplyVoiceLimits runs on someone's heartbeat in a call. Nothing here may fail the

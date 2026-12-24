@@ -5,6 +5,7 @@ pub mod directshow;
 pub mod domain;
 pub mod engine;
 pub mod pacing;
+pub mod layers;
 pub mod preview;
 pub mod state;
 pub mod stream;

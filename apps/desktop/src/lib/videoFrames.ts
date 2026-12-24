@@ -18,6 +18,21 @@ export function rawStreamUrl(mjpegUrl: string): string {
   return mjpegUrl.replace(/\.mjpg(?=$|[?#])/, ".i420");
 }
 
+/** Where a picture is drawn: its id, its window, and its box in device pixels. */
+export type StreamView = { id: string; window: string; width: number; height: number; cover: boolean };
+
+/** The stream URL with its view, so the engine asks LiveKit for no more than fits it. */
+export function streamUrlForView(url: string, view: StreamView): string {
+  const query = new URLSearchParams({
+    view: view.id,
+    win: view.window,
+    w: String(view.width),
+    h: String(view.height),
+    fit: view.cover ? "cover" : "contain",
+  });
+  return `${url}${url.includes("?") ? "&" : "?"}${query}`;
+}
+
 /** Parse a frame header; null when it is malformed (wrong magic, odd or empty size, bad length). */
 export function parseFrameHeader(bytes: Uint8Array): RawFrameHeader | null {
   if (bytes.length < RAW_HEADER_BYTES) return null;

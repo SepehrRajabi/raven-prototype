@@ -11,6 +11,8 @@ const TRACE_PITCH = 5;
 const NAMES_AWAY_MS = 220;
 /** Without motion a voice is a steady light instead of one that follows it. */
 const STEADY_LEVEL = 0.6;
+/** The smallest change in a speaker's light worth drawing. */
+const GLOW_STEP = 0.12;
 
 interface FaceParts {
   root: HTMLElement;
@@ -212,8 +214,9 @@ export class StageEngine {
       } else moving = true;
       this.writeFrame(key, body, Boolean(rests));
     }
-    if (moving) this.container.dataset.moving = "";
-    else delete this.container.dataset.moving;
+    if (moving) {
+      if (this.container.dataset.moving === undefined) this.container.dataset.moving = "";
+    } else delete this.container.dataset.moving;
     const drawing = this.stepCanvas(dt);
     return moving || drawing;
   }
@@ -244,19 +247,25 @@ export class StageEngine {
     const face = this.faces.get(key);
     if (!face) return;
     const { style, dataset } = face.root;
-    style.setProperty("--r", String(place.r));
-    style.setProperty("--round", String(place.round));
-    style.setProperty("--name-width", `${place.nameWidth}px`);
+    // A new layout often leaves most faces as they are, and writing the same value again
+    // still makes the page work its styles out anew.
+    const set = (name: string, value: string) => {
+      if (style.getPropertyValue(name) !== value) style.setProperty(name, value);
+    };
+    set("--r", String(place.r));
+    set("--round", String(place.round));
+    set("--name-width", `${place.nameWidth}px`);
     if (place.row) {
-      style.setProperty("--row-x", `${place.row.left - place.x}px`);
-      style.setProperty("--row-y", `${place.row.top - place.y}px`);
-      style.setProperty("--row-width", `${place.row.width}px`);
-      style.setProperty("--row-height", `${place.row.height}px`);
+      set("--row-x", `${place.row.left - place.x}px`);
+      set("--row-y", `${place.row.top - place.y}px`);
+      set("--row-width", `${place.row.width}px`);
+      set("--row-height", `${place.row.height}px`);
     }
-    dataset.label = place.label;
-    dataset.large = String(place.round < 1);
-    if (place.compact) dataset.compact = "";
-    else delete dataset.compact;
+    if (dataset.label !== place.label) dataset.label = place.label;
+    const large = String(place.round < 1);
+    if (dataset.large !== large) dataset.large = large;
+    if (!place.compact) delete dataset.compact;
+    else if (dataset.compact === undefined) dataset.compact = "";
   }
 
   private writeFrame(key: string, body: FaceBody, rests: boolean) {
@@ -270,18 +279,29 @@ export class StageEngine {
     const wrote = `${at(x)} ${at(y)} ${r.toFixed(2)} ${place.r} ${place.label} ${place.row?.nameX ?? ""}`;
     if (wrote === body.wrote) return;
     body.wrote = wrote;
-    face.root.style.transform = `translate(${at(x)}px, ${at(y)}px)`;
-    face.body.style.transform = Math.abs(r - place.r) < 0.01 ? "" : `scale(${(r / place.r).toFixed(4)})`;
-    face.label.style.transform = place.row
+    const move = (element: HTMLElement, transform: string) => {
+      if (element.style.transform !== transform) element.style.transform = transform;
+    };
+    move(face.root, `translate(${at(x)}px, ${at(y)}px)`);
+    move(face.body, Math.abs(r - place.r) < 0.01 ? "" : `scale(${(r / place.r).toFixed(4)})`);
+    move(face.label, place.row
       ? `translate(${place.row.nameX - place.x}px, -50%)`
       : place.label === "above"
         ? `translate(-50%, calc(${at(-r - 6)}px - 100%))`
-        : `translate(-50%, ${at(r + 6)}px)`;
+        : `translate(-50%, ${at(r + 6)}px)`);
   }
 
   private writeLight(key: string) {
+    const face = this.faces.get(key);
+    if (!face) return;
     const voice = this.voices.get(key);
-    this.faces.get(key)?.light.style.setProperty("--glow", voice?.speaking ? (0.4 + 0.6 * voice.level).toFixed(2) : "0");
+    const glow = voice?.speaking ? 0.4 + 0.6 * voice.level : 0;
+    // CSS fades between the steps. A change too small to see would only restart the fade,
+    // and with a few people talking that kept the page busy on every frame.
+    const shown = Number(face.light.style.getPropertyValue("--glow"));
+    const switched = glow === 0 || shown === 0;
+    if (glow === shown || (!switched && Math.abs(glow - shown) < GLOW_STEP)) return;
+    face.light.style.setProperty("--glow", glow.toFixed(2));
   }
 
   // ---------- Canvas: the table, and the voice traces ----------

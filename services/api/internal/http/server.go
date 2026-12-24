@@ -72,8 +72,12 @@ type Server struct {
 	setParticipantName func(room, identity, name string)
 	voiceLimitsSeen    *voiceLimitTracker
 	callVotes          *callVotes
-	outsideMu          sync.Mutex
-	outsideReports     map[string]map[string]outsideReport
+	// outsideLocks keeps who is in a nest's call and what outsiders are shown of it in
+	// step, one nest at a time.
+	outsideLocks   *keyedMutex
+	outsideReports outsideReportStore
+	// unregistered remembers who was found in a call without a seat in it.
+	unregistered unregisteredListeners
 	loginThrottle      *loginThrottle
 	events             *eventBroker
 	metrics            *serverMetrics
@@ -287,6 +291,7 @@ func New(db *database.DB) *Server {
 	s.spaceLocks = newKeyedMutex()
 	s.entryLocks = newKeyedMutex()
 	s.entryVoiceLocks = newKeyedMutex()
+	s.outsideLocks = newKeyedMutex()
 	s.updateLiveKitEntry = s.liveKitRooms.UpdateParticipant
 	s.closeRoom = s.liveKitDeleteRoom
 	s.setParticipantPermission = s.liveKitSetParticipantPermission
@@ -514,6 +519,9 @@ func (s *Server) routes() {
 		ExposeHeaders: "X-Session-ID, X-Request-ID, Retry-After",
 		// PUT carries the bytes of a chat attachment's variant.
 		AllowMethods: "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+		// Without an age a webview asks again before almost every request, which doubles
+		// the round trips of a slow link. Two hours is the most Chromium keeps.
+		MaxAge: 7200,
 	}))
 	s.app.Get("/healthz", func(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{
@@ -651,6 +659,8 @@ func (s *Server) getServerProperties(c *fiber.Ctx) error {
 	properties := map[string]any{
 		"chat":          chat,
 		"heldNestEntry": true,
+		// Entry can go ahead with voice alone, and register in the same request.
+		"voiceFirstEntry": true,
 		"outsideView":   true,
 		// Which ways in the sign-in screen may offer before anyone is signed in.
 		"accounts": map[string]any{"signUp": accounts.SignUpOpen, "invitations": accounts.InvitationsOpen},
@@ -1172,8 +1182,7 @@ func (s *Server) listNests(c *fiber.Ctx) error {
 }
 
 func (s *Server) getNest(c *fiber.Ctx) error {
-	s.outsideMu.Lock()
-	defer s.outsideMu.Unlock()
+	defer s.outsideLocks.lock(c.Params("id"))()
 	user := currentUser(c)
 	nest, err := s.findNest(c.Params("id"))
 	if err != nil {
@@ -1236,6 +1245,12 @@ func (s *Server) joinNest(c *fiber.Ctx) error {
 	}
 	result, err := s.joinOrRequest(nest, user)
 	if err != nil {
+		return err
+	}
+	// An app that closed without leaving is still seated here from its last call. Coming
+	// back is a sign of life: otherwise the end of that old seat could land while they are
+	// joining and take the new membership with it.
+	if err := s.touchNestActivity(nest.ID, user.ID); err != nil {
 		return err
 	}
 	return c.JSON(result)

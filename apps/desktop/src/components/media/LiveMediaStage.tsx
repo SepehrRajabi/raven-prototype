@@ -11,7 +11,7 @@ import { sameSpeakers, type ParticipantVoiceActivityMap } from "@/lib/speakingAc
 import { pipKey, pipTargetForTile, type PipTarget } from "@/lib/pictureInPicture";
 import { othersSpeaking, useYourTurn } from "@/lib/raisedHand";
 import type { LocalCallVote } from "@/lib/callVote";
-import { isConnecting } from "@/lib/callArrivals";
+import { isConnecting, type VoicePerson } from "@/lib/callArrivals";
 import { useKeepScreenAwake } from "@/lib/useKeepScreenAwake";
 import { EMPTY_SATELLITES, type AudioSatellites, type SatelliteActions } from "./audioSatellites";
 import { CallVotePill } from "./CallVotePill";
@@ -77,6 +77,8 @@ export function LiveMediaStage({
   callVote,
   localUserId,
   localDisplayName = "",
+  voicePeople,
+  voiceReconnecting = false,
   pictureInPictureKeys = NO_PICTURE_IN_PICTURE,
   onOpenPictureInPicture,
   onClosePictureInPicture,
@@ -123,6 +125,10 @@ export function LiveMediaStage({
   localUserId?: string;
   /** Your name in this place, shown until the engine lists you. */
   localDisplayName?: string;
+  /** The others in the call as the voice side knows them, for while video is not connected. */
+  voicePeople?: VoicePerson[];
+  /** Your own voice connection is being restored: people may not hear you. */
+  voiceReconnecting?: boolean;
   /** Videos in their own window (`pipKey`). */
   pictureInPictureKeys?: ReadonlySet<string>;
   onOpenPictureInPicture?: (target: PipTarget) => void;
@@ -150,6 +156,7 @@ export function LiveMediaStage({
     selfMediaPreviewMode,
     speakersRef.current,
     localDisplayName,
+    voicePeople,
   );
   const viewerConnected = connected && Boolean(videoState?.viewerConnected);
   const presentationProfile = videoState?.presentation.profile ?? "balanced";
@@ -299,7 +306,7 @@ export function LiveMediaStage({
     };
   };
 
-  const status = phase === "leaving" ? "Leaving…" : reconnecting ? "Reconnecting…" : "";
+  const status = phase === "leaving" ? "Leaving…" : voiceReconnecting ? "Reconnecting…" : reconnecting ? "Connecting video…" : "";
 
   return (
     <section
@@ -312,7 +319,7 @@ export function LiveMediaStage({
           <h1 className="truncate text-title-sm font-semibold"><bdi>{title}</bdi></h1>
           {subtitle ? <span className="raven-stage-aside min-w-0 shrink-[99] truncate text-small text-muted-foreground">{subtitle}</span> : null}
           {status ? (
-            <span className={cn("shrink-0 text-caption", reconnecting && phase !== "leaving" ? "text-warning" : "text-muted-foreground")} role="status">{status}</span>
+            <span className={cn("shrink-0 text-caption", voiceReconnecting && phase !== "leaving" ? "text-warning" : "text-muted-foreground")} role="status">{status}</span>
           ) : callTime ? <span className="shrink-0 text-caption text-muted-foreground">{callTime}</span> : null}
         </div>
         <div className="flex shrink-0 items-center gap-1">

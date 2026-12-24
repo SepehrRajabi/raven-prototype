@@ -76,6 +76,8 @@ return the fresh snapshot; the UI sets state from the return value and from even
 
 1. Complete membership. When switching calls, leave the old room before connecting to the next one.
 2. Apply video and microphone join defaults, open the call host and start eligible local capture.
+   Where the server advertises `voiceFirstEntry`, steps 3 to 5 concern the audio role only,
+   registration is part of `/enter`, and video follows once the call is open.
 3. Get held tokens for the audio, video and viewer roles and run the native connects. Reapply deafen and self-preview preferences. The native engines keep their media paths closed during the hold.
 4. Send the entry notice after all three roles connect, then wait the returned delay if people were told. Cancel closes the connections and withdraws the notice.
 5. Ask the API to open entry and register the session and presence. Then call `audio_open_entry` and `video_open_entry`. The commands wait for the LiveKit permission update and run the normal publication and subscription reconciliation.
@@ -151,7 +153,9 @@ leaving the user as a ghost who is in LiveKit but not in the Nest.
   membership state `joined`; returns `url`, `token`, `sessionName`, `identity`.
 - `POST /v1/nests/:id/enter` checks the door, notice, hold and voice limits before opening the connected roles.
 - `POST /v1/presence/heartbeat` — accepts `nestId`, returns `nestActive`
-  (`domain.go`). `staleNestActivityTimeout` is 45 s (`sessions.go`).
+  (`domain.go`). `staleNestActivityTimeout` is 45 s (`sessions.go`); someone LiveKit
+  still shows as connected stays, and nobody is timed out while LiveKit cannot answer
+  (up to 3 minutes).
 - `maintenance.go` — a 10 s ticker expires stale presence and broadcasts
   `presence.changed`; `POST /v1/presence/goodbye`; `POST|DELETE
   /v1/nests/:id/entry-notice` for the knock (`nest.entering`,

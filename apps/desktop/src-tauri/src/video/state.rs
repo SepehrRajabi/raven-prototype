@@ -16,6 +16,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -29,6 +30,8 @@ use crate::audio::state::{
     add_and_publish_shared_audio_source, linked_app_audio_name, remove_shared_audio_source,
     resolve_app_identity, AudioStateError, SharedAudioEngineState,
 };
+use crate::audio::engine::ConnectGate;
+use crate::audio::link::UplinkLevel;
 use crate::media_eligibility;
 use crate::video::capture::{
     list_cameras, list_displays, list_windows, screen_capture_runtime_readiness, window_share_size,
@@ -74,6 +77,8 @@ pub struct NativeVideoCapabilityReport {
 pub struct VideoRuntime {
     ops: AsyncMutex<VideoOps>,
     link: VideoLinkFlags,
+    /// Outside `ops`, which a connect holds: a leave stops the connect first.
+    connects: ConnectGate,
 }
 
 pub struct VideoOps {
@@ -118,6 +123,7 @@ impl VideoEngineState {
                     capture: VideoCaptureManager::default(),
                 }),
                 link,
+                connects: ConnectGate::default(),
             }),
             preview: VideoPreviewController::new(hub, Arc::clone(&presentation)),
             presentation,
@@ -468,6 +474,7 @@ pub async fn video_connect_room(
     media_eligibility::require_call(&app)
         .map_err(|message| VideoStateError::EngineFailed { message })?;
     let runtime = video_runtime(&state)?;
+    let ticket = runtime.connects.ticket();
     let mut ops = runtime.ops.lock().await;
     let preferences = {
         let guard = state.read().map_err(|_| VideoStateError::StatePoisoned)?;
@@ -483,6 +490,7 @@ pub async fn video_connect_room(
             &preferences,
             rejoin.unwrap_or(false),
             held.unwrap_or(false),
+            ticket,
         )
         .await
         .map_err(|message| VideoStateError::EngineFailed { message })?;
@@ -491,7 +499,24 @@ pub async fn video_connect_room(
         guard.mixer.session_lost = false;
         guard.mixer.session_lost_fatal = false;
     }
-    finish_video_mutation(&app, &state, &mut ops).await
+    settle_connected(&app, &state, &mut ops).await
+}
+
+/// Reconcile right after connecting. A camera that will not open is not a failed connection:
+/// its source says what is wrong, and others' video still arrives.
+async fn settle_connected(
+    app: &AppHandle,
+    state: &SharedVideoEngineState,
+    ops: &mut VideoOps,
+) -> Result<VideoMixerState, VideoStateError> {
+    match finish_video_mutation(app, state, ops).await {
+        Err(error @ (VideoStateError::EngineFailed { .. } | VideoStateError::Capture(_))) => {
+            eprintln!("[video-engine] connected without all local video: {error}");
+            let guard = state.read().map_err(|_| VideoStateError::StatePoisoned)?;
+            Ok(guard.snapshot())
+        }
+        result => result,
+    }
 }
 
 /// Open the local video paths after the API has registered the call.
@@ -514,7 +539,19 @@ pub async fn video_open_entry(
         )
     };
     ops.engine.apply_viewer_subscriptions(mode, &preferences);
-    finish_video_mutation(&app, state.inner(), &mut ops).await
+    settle_connected(&app, state.inner(), &mut ops).await
+}
+
+/// A picture on screen changed size, so its stream can be asked for at that size.
+#[tauri::command]
+pub fn video_set_view_size(
+    service: State<'_, VideoFrameService>,
+    view: String,
+    width: u32,
+    height: u32,
+    cover: bool,
+) {
+    service.hub().set_view_size(&view, width, height, cover);
 }
 
 #[tauri::command]
@@ -533,6 +570,8 @@ pub async fn disconnect_video_room(
     state: &SharedVideoEngineState,
     audio_state: &SharedAudioEngineState,
 ) -> Result<VideoMixerState, VideoStateError> {
+    let runtime = video_runtime(state)?;
+    runtime.connects.cancel();
     // Tear down any audio sources created by active shares, then drop all video sources.
     let linked: Vec<AudioSourceId> = {
         let guard = state.read().map_err(|_| VideoStateError::StatePoisoned)?;
@@ -547,9 +586,9 @@ pub async fn disconnect_video_room(
         let _ = remove_shared_audio_source(app, audio_state, audio_id).await;
     }
 
-    let runtime = video_runtime(state)?;
     let mut ops = runtime.ops.lock().await;
     ops.engine.disconnect().await;
+    ops.engine.set_spare_uplink(false);
     {
         let mut guard = state.write().map_err(|_| VideoStateError::StatePoisoned)?;
         guard.mixer.local_sources.clear();
@@ -827,6 +866,71 @@ fn capture_events(app: &AppHandle, state: &SharedVideoEngineState) -> CaptureEve
 /// Re-run the publication / capture reconcile outside any user action. The engine calls
 /// this after LiveKit reports a reconnect so tracks that were not restored are published
 /// again.
+/// Someone came, left or changed what they watch.
+pub(crate) async fn follow_audience(state: &SharedVideoEngineState) {
+    let Ok(runtime) = video_runtime(state) else {
+        return;
+    };
+    let ops = runtime.ops.lock().await;
+    let Ok(mode) = state.read().map(|guard| guard.mixer.self_preview_mode) else {
+        return;
+    };
+    ops.engine.follow_audience(mode);
+}
+
+/// Whether a picture of ours is on its way out, so it can give way to the voice.
+pub(crate) fn is_sending_video(app: &AppHandle) -> bool {
+    app.try_state::<SharedVideoEngineState>()
+        .is_some_and(|state| {
+            state.read().is_ok_and(|guard| {
+                guard.runtime.link.connected.load(Ordering::Acquire)
+                    && guard
+                        .mixer
+                        .local_sources
+                        .iter()
+                        .any(|source| source.publishing)
+            })
+        })
+}
+
+const UPLINK_REPUBLISH_DELAYS: [Duration; 3] = [
+    Duration::from_secs(3),
+    Duration::from_secs(8),
+    Duration::from_secs(20),
+];
+
+/// The voice connection found the uplink full, or free again.
+pub(crate) async fn apply_uplink_level(app: &AppHandle, level: UplinkLevel) {
+    let Some(state) = app.try_state::<SharedVideoEngineState>() else {
+        return;
+    };
+    let state = state.inner().clone();
+    let Ok(runtime) = video_runtime(&state) else {
+        return;
+    };
+    let mut ops = runtime.ops.lock().await;
+    if !ops.engine.set_spare_uplink(level.spares_video()) {
+        return;
+    }
+    let Err(error) = finish_video_mutation(app, &state, &mut ops).await else {
+        return;
+    };
+    drop(ops);
+    eprintln!("[video-engine] publishing for the uplink failed: {error}");
+    // The old track is already down, so on a link this full the new one is tried again
+    // rather than leaving people without a picture. On its own: voice is next in line.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for delay in UPLINK_REPUBLISH_DELAYS {
+            tokio::time::sleep(delay).await;
+            let mut ops = runtime.ops.lock().await;
+            if finish_video_mutation(&app, &state, &mut ops).await.is_ok() {
+                return;
+            }
+        }
+    });
+}
+
 pub(crate) async fn resync_video(app: &AppHandle, state: &SharedVideoEngineState) {
     let Ok(runtime) = video_runtime(state) else {
         return;
@@ -866,9 +970,13 @@ async fn finish_video_mutation(
     state: &SharedVideoEngineState,
     ops: &mut VideoOps,
 ) -> Result<VideoMixerState, VideoStateError> {
-    let (mut sources, preview) = {
+    let (mut sources, preview, self_preview_mode) = {
         let guard = state.read().map_err(|_| VideoStateError::StatePoisoned)?;
-        (guard.mixer.local_sources.clone(), guard.preview.clone())
+        (
+            guard.mixer.local_sources.clone(),
+            guard.preview.clone(),
+            guard.mixer.self_preview_mode,
+        )
     };
     let camera_blocked = media_eligibility::require_camera(app).err();
     // Blocked before a call is not a fault: the runtime stays idle and joining starts the camera.
@@ -886,6 +994,7 @@ async fn finish_video_mutation(
     // Publish/unpublish LiveKit tracks first so the capture manager can attach the
     // matching publish sinks to the capture threads it starts.
     let publication_error = ops.engine.reconcile_publications(&sources).await.err();
+    ops.engine.follow_audience(self_preview_mode);
     let source_types = sources
         .iter()
         .map(|source| (source.id, VideoTrackSource::from_kind(source.kind)))

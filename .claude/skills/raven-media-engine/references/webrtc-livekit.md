@@ -1,12 +1,12 @@
 # WebRTC and LiveKit
 
-Raven does not implement WebRTC. It uses the LiveKit Rust SDK (`livekit` 0.7.45), which
-wraps Google's libwebrtc (`libwebrtc` 0.3.36, prebuilt, statically linked) and talks to
+Raven does not implement WebRTC. It uses the LiveKit Rust SDK (`livekit` 0.15.0), which
+wraps Google's libwebrtc (`libwebrtc` 0.5.2, WebRTC m150, prebuilt, statically linked) and talks to
 a LiveKit SFU. Raven supplies raw audio and video frames and consumes decoded ones;
 codecs, RTP, ICE, DTLS/SRTP, congestion control and the jitter buffer live in libwebrtc.
 
 When SDK behaviour matters, read the SDK source for the locked version under
-`~/.cargo/registry/src/*/livekit-0.7.45` and `libwebrtc-0.3.36`. Do not reason from the
+`~/.cargo/registry/src/*/livekit-0.15.0` and `libwebrtc-0.5.2`. Do not reason from the
 JavaScript SDK's documentation; the Rust SDK exposes less and behaves differently.
 
 ## Topology
@@ -55,6 +55,11 @@ every change is broadcast to each peer).
 ## Held entry
 
 On servers advertising `properties.heldNestEntry`, the three initial tokens carry `hidden` and deny publishing, subscribing and data and metadata updates. The API requires all three active participants with the current hold's attribute before it sends a notice. Opening replaces their permissions in place using `UpdateParticipant` and current call grants. The audio participant appears last, triggering the existing arrival cue. Reconcile removes hidden participants with no matching live hold. The engines enable their media paths after session registration.
+
+With `properties.voiceFirstEntry` the audio role alone is held, announced and opened
+(`{"video": false}`), and `/enter` registers the session and presence in the same request.
+The video roles connect afterwards with unheld tokens (`followWithVideo` in the adapter).
+A joining that is over (`JoinAttempt.over`) must never let a late video connect through.
 
 ## Subscriptions
 
@@ -108,12 +113,11 @@ blank, later joiners were fine).
 
 - `NativeVideoSource::new(VideoResolution { width, height }, is_screencast)` takes I420
   frames. It spawns a keep-alive task, so it must be created inside the engine runtime.
-- `TrackPublishOptions`: `video_encoding { max_bitrate, max_framerate }` and
-  `simulcast` are the only knobs that reach the encoder. The Rust SDK does not expose
-  content hints or degradation preference; `is_screencast` is the only screen-content
-  signal. The codec is the SDK default (not overridden): VP8 with
+- `TrackPublishOptions`: Raven sets `video_encoding { max_bitrate, max_framerate }` and
+  `simulcast`. `degradation_preference` is left to the SDK: a camera keeps its frame rate, a
+  share keeps its resolution and drops frames. The codec is the SDK default (not overridden): VP8 with
   `VideoEncoderBackend::Auto`, which on Windows means software libvpx, because
-  webrtc-sys 0.3.34 compiles no hardware encoder there (its NVENC path is Linux-only).
+  webrtc-sys 0.4.2 compiles no hardware encoder there (its NVENC path is Linux-only).
   Hardware encoding would need a patched webrtc-sys (NVENC, H.264, NVIDIA only) or a
   Media Foundation encoder of our own (any vendor, and the only way to pick a GPU).
 - Frame rate is enforced by Raven's capture pacer, not by `max_framerate`. Every paced
@@ -125,6 +129,50 @@ blank, later joiners were fine).
 - Simulcast is on only for camera sources at 960 px or larger on the long edge, and not
   for the Low or Presentation profiles. Screen shares are single-layer.
 
+- Received size: `publication.update_video_dimensions` picks the simulcast layer. It
+  overwrites what `publication.dimension()` returns, so keep the published size yourself.
+  `set_enabled(true)` sends the last requested size again.
+- A published track's bitrate cannot change. Unpublish, then publish anew, in that order:
+  listeners key tracks by name.
+
+## Weak links (`audio/link.rs`)
+
+`watch` reads `room.get_stats()` once a second while the audio room is up:
+
+- `LinkStall` reports `reconnecting` when nothing arrives for 3 s (7 s in a quiet room), or
+  when none of our packets is answered for 8 s. The second catches a dead uplink while
+  others are still heard.
+- `UplinkGovernor` steps `Full → SpareVideo → SpareVoice` when the round trip is 200 ms over
+  its own minimum of the last minute, or loss is 15 %, for 3 s. It raises after 60 s without
+  trouble and doubles that wait after a relapse. A level change republishes tracks, so the
+  statistics keep the replaced track's last report for good: `FreshReports` drops it.
+
+Measured 2026-12-24, 400 kbit/s uplink with a moving window shared: voice round trip
+1,394 ms, share cut after about 5 s, then about 20 ms; full quality again after 60 s.
+
+## ICE servers and certificates
+
+- LiveKit with no `stun_servers` hands every client Google's and Twilio's. Raven's compose
+  files name the server itself instead. Keep it that way in any new deployment file.
+- libwebrtc checks a TURN/TLS certificate against a list built into it. Let's Encrypt is not
+  on it and fails silently; Google Trust Services, ZeroSSL and DigiCert are. The changelog
+  says it now falls back to the system's list, but only the Windows library contains that: on
+  Linux a certificate the system trusted was still refused as "unknown ca" (2026-12-25,
+  webrtc-a6e4448). Windows and macOS were not tried.
+- LiveKit's TURN refuses private peer addresses, so testing a relay on a LAN needs
+  `allow_restricted_peer_cidrs`.
+
+## How Raven connects (`room_options`)
+
+- One peer connection carries both directions (the SDK default). Against two, connecting with
+  300 ms of delay took 2.9 s instead of 3.2 s. `get_stats()` then reports the same connection
+  as publisher and subscriber, so code that needs totals must read both and not assume a split.
+- FlexFEC is off. With 200 ms of delay and 5 % loss the share fell below 1 picture a second
+  for a while in both runs with it, and never below 6 without it (2026-12-25).
+- Versions before 0.8.2 could lock a connection for good when two publish changes overlapped
+  within one round trip. The spare-video republish on a slow uplink triggers exactly that, so
+  do not go back below it.
+
 ## Connection lifecycle
 
 | SDK event | Audio engine | Video engine |
@@ -134,7 +182,8 @@ blank, later joiners were fine).
 | `Disconnected { reason }` | if not client-initiated: abort readers, clear remote tracks, set `session.connection_lost`, status `error` | `mark_session_lost` → `mixer.session_lost = true` |
 
 What the SDK does on its own: on a signalling or transport failure it tries to resume,
-then to fully reconnect, for about 10 attempts over roughly 50 s. A **full reconnect
+then to fully reconnect: 10 attempts, waiting 0.3, 1.2, 2.7, 4.8 and then 7 s between them, and
+no new attempt after 60 s. A **full reconnect
 republishes local tracks with new SIDs**. Therefore:
 
 - Never store a publication SID. Look it up by track name when needed
@@ -154,7 +203,7 @@ Connects and closes are bounded so `ops` is never held behind a dead network:
 `connect_room_bounded` (`audio/engine.rs`, also used by the video publisher and viewer)
 gives up after `ROOM_CONNECT_TIMEOUT = 30 s` (LiveKit bounds each step, 5 s signal, 5 s
 join, 15 s ICE, but retries the join three times), and the connect fails with an error
-the supervisor retries. `close_room_bounded` waits `ROOM_CLOSE_WAIT = 3 s` for the close,
+the supervisor retries. Leave and Cancel end a connect at once (`ConnectGate`). `close_room_bounded` waits `ROOM_CLOSE_WAIT = 3 s` for the close,
 then leaves it to finish in the background (abandoned after 15 s).
 
 On app exit, `leave_rooms_before_exit` (`lib.rs`, `RunEvent::Exit`) disconnects video

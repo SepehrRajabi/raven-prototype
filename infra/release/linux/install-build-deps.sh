@@ -11,6 +11,10 @@
 set -euo pipefail
 
 rust_toolchain=${RUST_TOOLCHAIN:-1.96.0}
+# LiveKit's WebRTC needs clang 20 or newer for its C++ code. Where the distro's own is older,
+# this version is installed beside it. The key hash is the one in Dockerfile.linux-appimage.
+llvm_version=21
+llvm_key_sha256=8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d
 
 # shellcheck disable=SC1091
 . /etc/os-release
@@ -36,6 +40,17 @@ case "$family" in
       build-essential ca-certificates clang curl file git libclang-dev nasm pkg-config \
       libasound2-dev libayatana-appindicator3-dev libdbus-1-dev libgtk-3-dev \
       librsvg2-dev libwebkit2gtk-4.1-dev
+    if [ "$(clang++ -dumpversion | cut -d. -f1)" -lt 20 ]; then
+      curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
+        https://apt.llvm.org/llvm-snapshot.gpg.key -o /usr/share/keyrings/llvm.asc
+      echo "$llvm_key_sha256  /usr/share/keyrings/llvm.asc" | sha256sum --check --strict -
+      echo "deb [signed-by=/usr/share/keyrings/llvm.asc] https://apt.llvm.org/$VERSION_CODENAME/ llvm-toolchain-$VERSION_CODENAME-$llvm_version main" \
+        >/etc/apt/sources.list.d/llvm.list
+      apt-get update
+      apt-get install -y --no-install-recommends "clang-$llvm_version"
+      # webrtc-sys looks for `clang++`; nothing else in the build does.
+      ln -sf "/usr/bin/clang++-$llvm_version" /usr/local/bin/clang++
+    fi
     ;;
 
   *" fedora "* | *" rhel "* | *" centos "*)
@@ -54,7 +69,7 @@ case "$family" in
   *" suse "* | *" opensuse "*)
     zypper --non-interactive refresh
     zypper --non-interactive install --no-recommends \
-      clang clang-devel curl file findutils gcc gcc-c++ git gzip linux-glibc-devel make \
+      "clang$llvm_version" "clang$llvm_version-devel" curl file findutils gcc gcc-c++ git gzip linux-glibc-devel make \
       nasm pkg-config tar \
       "${rpm_libs[@]}"
     zypper --non-interactive install --no-recommends 'pkgconfig(ayatana-appindicator3-0.1)' ||

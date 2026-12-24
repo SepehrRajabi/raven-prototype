@@ -66,7 +66,7 @@ func belongsToEntryHold(participant *livekit.ParticipantInfo, hold *entryHold) b
 		!permission.CanUpdateMetadata && participant.Attributes[auth.LiveKitHoldAttribute] == hold.id
 }
 
-func (s *Server) heldEntryParticipants(ctx context.Context, room, userID string, hold *entryHold) ([]*livekit.ParticipantInfo, []string, error) {
+func (s *Server) heldEntryParticipants(ctx context.Context, room, userID string, hold *entryHold, withVideo bool) ([]*livekit.ParticipantInfo, []string, error) {
 	participants, err := s.listLiveKitParticipants(ctx, room)
 	if err != nil {
 		if liveKitNotFound(err) {
@@ -99,6 +99,11 @@ func (s *Server) heldEntryParticipants(ctx context.Context, room, userID string,
 			}
 		}
 	}
+	if !withVideo {
+		// Voice enters alone. Video connections still being made are not opened with it:
+		// the client replaces them once it is in.
+		held = held[len(held)-1:]
+	}
 	for _, participant := range held {
 		if participant == nil {
 			return nil, nil, errEntryPending
@@ -126,6 +131,10 @@ func (s *Server) heldEntryOccupants(nestID, userID string, connected []string) (
 
 func (s *Server) announceHeldEntry(c *fiber.Ctx) error {
 	user := currentUser(c)
+	options, err := parseCallEntryOptions(c)
+	if err != nil {
+		return err
+	}
 	nestID := c.Params("id")
 	unlock := s.entryLocks.lock(nestID)
 	defer unlock()
@@ -147,7 +156,7 @@ func (s *Server) announceHeldEntry(c *fiber.Ctx) error {
 	readyBy := time.Now().Add(time.Second)
 	var connected []string
 	for {
-		_, connected, err = s.heldEntryParticipants(ctx, liveKitSessionName(nestID), user.ID, hold)
+		_, connected, err = s.heldEntryParticipants(ctx, liveKitSessionName(nestID), user.ID, hold, options.withVideo())
 		if err == nil {
 			break
 		}
@@ -195,8 +204,15 @@ func (s *Server) cancelHeldEntry(c *fiber.Ctx) error {
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
+// openNestEntry lets a held entry into the call. A client that sends its presence is
+// registered in the same request and gets the session back; otherwise it registers itself
+// afterwards, and the answer is empty.
 func (s *Server) openNestEntry(c *fiber.Ctx) error {
 	user := currentUser(c)
+	options, err := parseCallEntryOptions(c)
+	if err != nil {
+		return err
+	}
 	nestID := c.Params("id")
 	unlock := s.entryLocks.lock(nestID)
 	defer unlock()
@@ -210,12 +226,17 @@ func (s *Server) openNestEntry(c *fiber.Ctx) error {
 	}
 	hold := s.activeEntryHold(nestID, user.ID, time.Now())
 	if hold == nil {
+		if options.Presence != nil && s.entryOpened(nestID, user.ID, time.Now()) {
+			// The answer to the first request was lost on the way and the client asked
+			// again. Its connections are open; seating them twice changes nothing.
+			return s.finishNestEntry(c, nest, user, options)
+		}
 		return errEntryPending
 	}
 	room := liveKitSessionName(nestID)
 	ctx, cancel := context.WithTimeout(c.UserContext(), liveKitCallTimeout)
 	defer cancel()
-	held, connected, err := s.heldEntryParticipants(ctx, room, user.ID, hold)
+	held, connected, err := s.heldEntryParticipants(ctx, room, user.ID, hold, options.withVideo())
 	if err != nil {
 		return err
 	}
@@ -271,5 +292,26 @@ func (s *Server) openNestEntry(c *fiber.Ctx) error {
 	// Retain the original audience until expiry so a failure during session or
 	// native media registration can still withdraw the notice.
 	hold.opened.Store(true)
-	return c.SendStatus(fiber.StatusNoContent)
+	return s.finishNestEntry(c, nest, user, options)
+}
+
+func (s *Server) finishNestEntry(c *fiber.Ctx, nest Nest, user User, options callEntryOptions) error {
+	if options.Presence == nil {
+		return c.SendStatus(fiber.StatusNoContent)
+	}
+	summary, err := s.registerInCall(nest, user, options.Presence)
+	if err != nil {
+		return err
+	}
+	return s.replyWithSession(c, &summary)
+}
+
+// entryOpened says whether this person's latest hold was opened and has not expired.
+func (s *Server) entryOpened(nestID, userID string, now time.Time) bool {
+	value, ok := s.entryHolds.Load(entryHoldKey{nestID, userID})
+	if !ok {
+		return false
+	}
+	hold := value.(*entryHold)
+	return hold.opened.Load() && now.Before(hold.expiresAt)
 }

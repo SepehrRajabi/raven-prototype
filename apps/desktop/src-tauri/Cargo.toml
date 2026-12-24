@@ -29,7 +29,7 @@ tauri-build = { version = "2.2.0", features = [] }
 # build.rs asks it where LiveKit put libwebrtc.a, to load all of it on macOS. Keep it at
 # the version webrtc-sys itself builds with, so both name the same download.
 [target.'cfg(target_os = "macos")'.build-dependencies]
-webrtc-sys-build = "=0.3.18"
+webrtc-sys-build = "=0.3.22"
 
 [dependencies]
 socket2 = "0.6"
@@ -58,11 +58,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 img-parts = "0.4"
 fast_image_resize = "6"
 thumbhash = "0.1"
-# The LiveKit crates stay as locked (livekit 0.7.45, livekit-api 0.5.1, livekit-protocol
-# 0.7.8, webrtc-sys 0.3.34): a plain `cargo update` moves them to a set that does not
-# build (livekit-api 0.5.6 against livekit-protocol 0.7.13). Use `cargo update -p <crate>`
-# for other crates until the move to livekit 0.10.
-livekit = { version = "0.7", features = ["rustls-tls-webpki-roots"] }
+# `webrtc-sys-build` above is pinned to the version this livekit was released with: move
+# the two together.
+livekit = { version = "0.15", features = ["rustls-tls-webpki-roots"] }
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "sync", "macros", "net", "time", "io-util", "fs"] }
 # The Workshop's port sharing talks to the server's relay over QUIC. Same versions livekit already
 # builds; roots are the webpki ones, so the relay needs a publicly trusted certificate.

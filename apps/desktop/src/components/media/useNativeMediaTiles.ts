@@ -8,6 +8,7 @@ import {
   type VideoTrackSource,
   videoStreamUrl,
 } from "@/lib/video";
+import type { VoicePerson } from "@/lib/callArrivals";
 import { stripSidecarIdentity } from "@/lib/mediaIdentity";
 import { sharesWatchedBy, watchersOfShare, type WatchPerson, type WatchTarget } from "./watchers";
 import {
@@ -64,6 +65,28 @@ export type NativeMediaTile = {
   handOrder?: number;
 };
 
+const NO_VOICE_PEOPLE: VoicePerson[] = [];
+
+/**
+ * Everyone to draw. Video's own list is the one to trust while its connection stands; until
+ * then, and while it is lost, the people known from the voice side keep their place.
+ */
+export function peopleOnStage(state: Pick<VideoMixerState, "participants" | "viewerConnected">, voice: readonly VoicePerson[]) {
+  if (state.viewerConnected || voice.length === 0) return state.participants;
+  const listed = new Set(state.participants.map((participant) => stripSidecarIdentity(participant.participantId)));
+  return [
+    ...state.participants,
+    ...voice.filter((person) => !listed.has(person.userId)).map((person) => ({
+      participantId: person.userId,
+      displayName: person.displayName,
+      isLocal: false,
+      audioMuted: person.muted,
+      speaking: false,
+      connectionQuality: "unknown" as const,
+    })),
+  ];
+}
+
 export function useNativeMediaTiles(
   state: VideoMixerState | null,
   endpoint: VideoStreamEndpoint | null,
@@ -71,6 +94,8 @@ export function useNativeMediaTiles(
   speakingActivity: ParticipantVoiceActivityMap,
   /** Your name in this place, for the moment before the engine lists you. */
   localDisplayName = "",
+  /** The others in the call as the voice side knows them. */
+  voice: VoicePerson[] = NO_VOICE_PEOPLE,
 ) {
   const shareStartOrderRef = useRef(new Map<string, number>());
   const shareSequenceRef = useRef(0);
@@ -78,8 +103,9 @@ export function useNativeMediaTiles(
   const tiles = useMemo(() => {
     if (!state) return [];
     const localParticipant = state.participants.find((participant) => participant.isLocal);
+    const people = peopleOnStage(state, voice);
     const participants = localParticipant
-      ? state.participants
+      ? people
       : [{
           participantId: "local",
           displayName: localDisplayName,
@@ -87,7 +113,7 @@ export function useNativeMediaTiles(
           audioMuted: true,
           speaking: false,
           connectionQuality: "unknown" as const,
-        }, ...state.participants];
+        }, ...people];
     const localCamera = state.localSources.find((source) => source.kind === "camera" && source.publishing);
     const localScreen = state.localSources.find(
       (source) => (source.kind === "display" || source.kind === "window") && source.publishing,
@@ -192,7 +218,7 @@ export function useNativeMediaTiles(
       if (!activeShareKeys.has(key)) shareStartOrderRef.current.delete(key);
     }
     return next;
-  }, [endpoint, localDisplayName, selfPreviewMode, speakingActivity, state]);
+  }, [endpoint, localDisplayName, selfPreviewMode, speakingActivity, state, voice]);
 
   return { tiles };
 }

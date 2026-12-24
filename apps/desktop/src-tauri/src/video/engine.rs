@@ -18,7 +18,7 @@ use futures_util::StreamExt;
 use livekit::options::{TrackPublishOptions, VideoEncoding};
 use livekit::prelude::{
     ConnectionQuality, LocalTrack, LocalVideoTrack, Participant, RemoteTrack, Room, RoomEvent,
-    RoomOptions, TrackDimension, TrackKind, TrackSource,
+    TrackDimension, TrackKind, TrackSource,
 };
 use livekit::webrtc::prelude::VideoBuffer;
 use livekit::webrtc::stats::RtcStats;
@@ -33,18 +33,25 @@ use tokio::runtime::{Handle, Runtime};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use crate::audio::engine::{close_room_bounded, connect_room_bounded};
+use crate::audio::engine::{
+    close_room_bounded, connect_room_bounded, room_options, ConnectTicket,
+};
 use crate::audio::state::{follow_watched_shares, SharedAudioEngineState};
 use crate::video::capture::{VideoCaptureCounters, VideoFrameSink};
-use crate::video::convert::I420Frame;
+use crate::video::convert::{resize_i420_filtered_reusing, I420Frame};
 use crate::video::domain::{
     decode_watching, encode_watching, PublishedVideoTrackId, RemoteVideoTrackState,
     SelfPreviewMode, VideoConnectionQuality, VideoParticipantState, VideoPauseReason,
-    VideoPresentationSettings, VideoQualityProfile, VideoSourceId, VideoSourceRuntimeStatus,
-    VideoSourceState, VideoTrackSource, SHARE_PAUSED_ATTRIBUTE, WATCHING_ATTRIBUTE,
+    VideoPresentationSettings, VideoPublishTuning, VideoQualityProfile, VideoSourceId,
+    VideoSourceRuntimeStatus, VideoSourceState, VideoTrackSource, REPORTS_WATCHING_ATTRIBUTE,
+    SHARE_PAUSED_ATTRIBUTE, WATCHING_ATTRIBUTE,
 };
+use crate::video::layers::{follow_views, LayerBook};
+use crate::video::pacing::{FramePacer, DISPLAY_TOLERANCE};
 use crate::video::state::{SharedVideoEngineState, VIDEO_STATE_CHANGED_EVENT};
-use crate::video::stream::{PresentationCounters, VideoFrameHub, VideoFramePublisher};
+use crate::video::stream::{
+    fit_dimensions, PresentationCounters, VideoFrameHub, VideoFramePublisher,
+};
 
 /// How long to wait after each repeat of a subscribe request lost in a full reconnect.
 const SUBSCRIPTION_RESEND_DELAYS: [Duration; 3] = [
@@ -71,13 +78,39 @@ pub fn stable_video_track_id(track_id: PublishedVideoTrackId) -> String {
 pub struct VideoPublishSink {
     source: NativeVideoSource,
     started: Instant,
+    /// Frames are made to fit this before they are encoded; `None` sends them as captured.
+    limit: Option<SpareLimit>,
+    /// Set while nobody can receive this picture: nothing is encoded or uploaded, and the
+    /// newest frame waits here for the first person who can.
+    unwatched: Mutex<Unwatched>,
+}
+
+#[derive(Default)]
+struct Unwatched {
+    active: bool,
+    latest: Option<I420Frame>,
+}
+
+/// The size and pace of a picture sent over a full uplink.
+struct SpareLimit {
+    width: u32,
+    height: u32,
+    interval: Duration,
+    pacer: Mutex<FramePacer>,
 }
 
 impl VideoPublishSink {
-    fn new(source: NativeVideoSource) -> Self {
+    fn new(source: NativeVideoSource, spare: Option<&VideoPublishTuning>) -> Self {
         Self {
             source,
             started: Instant::now(),
+            limit: spare.map(|tuning| SpareLimit {
+                width: tuning.width,
+                height: tuning.height,
+                interval: FramePacer::interval_for(tuning.frame_rate),
+                pacer: Mutex::new(FramePacer::new()),
+            }),
+            unwatched: Mutex::default(),
         }
     }
 }
@@ -88,8 +121,59 @@ impl std::fmt::Debug for VideoPublishSink {
     }
 }
 
+impl VideoPublishSink {
+    fn set_unwatched(&self, active: bool) {
+        let latest = {
+            let Ok(mut unwatched) = self.unwatched.lock() else {
+                return;
+            };
+            unwatched.active = active;
+            unwatched.latest.take()
+        };
+        // A still screen may not send another frame for a while.
+        if let (false, Some(frame)) = (active, latest) {
+            self.push_frame(frame);
+        }
+    }
+}
+
 impl VideoFrameSink for VideoPublishSink {
     fn push_frame(&self, frame: I420Frame) {
+        if let Ok(mut unwatched) = self.unwatched.lock() {
+            if unwatched.active {
+                unwatched.latest = Some(frame);
+                return;
+            }
+        }
+        let frame = match &self.limit {
+            None => frame,
+            Some(limit) => {
+                let now = Instant::now();
+                let Ok(mut pacer) = limit.pacer.lock() else {
+                    return;
+                };
+                if !pacer.is_due(now, limit.interval, DISPLAY_TOLERANCE) {
+                    return;
+                }
+                pacer.accept(now, limit.interval);
+                drop(pacer);
+                let (width, height) =
+                    fit_dimensions(frame.width, frame.height, limit.width, limit.height);
+                if (width, height) == (frame.width, frame.height) {
+                    frame
+                } else {
+                    let mut resized = I420Frame {
+                        width: 2,
+                        height: 2,
+                        y: Vec::new(),
+                        u: Vec::new(),
+                        v: Vec::new(),
+                    };
+                    resize_i420_filtered_reusing(&frame, width, height, &mut resized);
+                    resized
+                }
+            }
+        };
         let mut buffer = I420Buffer::new(frame.width, frame.height);
         let (stride_y, stride_u, stride_v) = buffer.strides();
         let (dst_y, dst_u, dst_v) = buffer.data_mut();
@@ -150,6 +234,38 @@ struct RoomConnection {
     event_loop: JoinHandle<()>,
 }
 
+/// Whether anyone in the publisher's room can be receiving a picture of ours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Audience {
+    camera: bool,
+    share: bool,
+}
+
+/// Work out the [`Audience`] from the viewers present, as `(identity, attributes)`. Cameras
+/// arrive by themselves, so any other viewer counts. A share needs someone who watches it.
+fn audience<'a>(
+    local_identity: &str,
+    viewers: impl Iterator<Item = (&'a str, &'a HashMap<String, String>)>,
+) -> Audience {
+    let local = base_participant_identity(local_identity);
+    let mut found = Audience {
+        camera: false,
+        share: false,
+    };
+    for (identity, attributes) in viewers {
+        // The publisher and audio connections receive no video, and neither do you.
+        if identity.contains('#') || identity == local {
+            continue;
+        }
+        found.camera = true;
+        found.share |= !attributes.contains_key(REPORTS_WATCHING_ATTRIBUTE)
+            || attributes
+                .get(WATCHING_ATTRIBUTE)
+                .is_some_and(|value| decode_watching(value).iter().any(|id| id == local));
+    }
+    found
+}
+
 /// A running remote video reader and what its presentation stream has shown.
 struct RemoteReader {
     task: JoinHandle<()>,
@@ -169,6 +285,8 @@ struct ViewerConnection {
     event_loop: JoinHandle<()>,
     readers: RemoteReaders,
     watching: Arc<WatchingSync>,
+    layers: LayerBook,
+    layer_task: JoinHandle<()>,
 }
 
 /// What the viewer last told the room it is watching ([`WATCHING_ATTRIBUTE`]); `None` when
@@ -179,6 +297,8 @@ struct WatchingSync {
     /// What the audio engine was last told, so it receives the same shares' sound.
     heard: Mutex<Vec<String>>,
     sent: tokio::sync::Mutex<Option<String>>,
+    /// The room knows this viewer reports what it watches.
+    announced: AtomicBool,
     /// Set by the event loop when `sent` stopped being true (a reconnect) without waiting
     /// for the lock a send in flight holds; the next sync clears it and forces a send.
     invalidated: AtomicBool,
@@ -190,6 +310,7 @@ impl WatchingSync {
             app,
             heard: Mutex::default(),
             sent: tokio::sync::Mutex::new(Some(String::new())),
+            announced: AtomicBool::new(false),
             invalidated: AtomicBool::new(false),
         })
     }
@@ -245,7 +366,7 @@ fn sync_watching(handle: &Handle, room: &Arc<Room>, watching: &Arc<WatchingSync>
     let owners = watched_share_owners(room);
     let desired = encode_watching(&owners);
     watching.tell_audio(handle, owners);
-    if !watching.invalidated.load(Ordering::Acquire) {
+    if !watching.invalidated.load(Ordering::Acquire) && watching.announced.load(Ordering::Acquire) {
         if let Ok(sent) = watching.sent.try_lock() {
             if sent.as_deref() == Some(desired.as_str()) {
                 return;
@@ -259,17 +380,24 @@ fn sync_watching(handle: &Handle, room: &Arc<Room>, watching: &Arc<WatchingSync>
         if watching.invalidated.swap(false, Ordering::AcqRel) {
             *sent = None;
         }
+        if !watching.announced.load(Ordering::Acquire) {
+            *sent = None;
+        }
         let desired = encode_watching(&watched_share_owners(&room));
         if sent.as_deref() == Some(desired.as_str()) {
             return;
         }
-        let attributes = HashMap::from([(WATCHING_ATTRIBUTE.to_string(), desired.clone())]);
+        let attributes = HashMap::from([
+            (WATCHING_ATTRIBUTE.to_string(), desired.clone()),
+            (REPORTS_WATCHING_ATTRIBUTE.to_string(), "1".to_string()),
+        ]);
         *sent = room
             .local_participant()
             .set_attributes(attributes)
             .await
             .ok()
             .map(|()| desired);
+        watching.announced.store(sent.is_some(), Ordering::Release);
     });
 }
 
@@ -324,6 +452,8 @@ struct PublishEntry {
     source: VideoTrackSource,
     sink: Arc<VideoPublishSink>,
     profile: VideoQualityProfile,
+    /// Published small, for a full uplink.
+    spared: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -773,6 +903,8 @@ pub struct VideoEngine {
     /// The [`SHARE_PAUSED_ATTRIBUTE`] value the publisher last set ("" when live). A new
     /// connection starts without attributes.
     share_paused_attribute: String,
+    /// The uplink is full: publish pictures small so the voice gets through.
+    spare_uplink: bool,
 }
 
 impl std::fmt::Debug for VideoEngine {
@@ -798,6 +930,7 @@ impl VideoEngine {
             presentation,
             stream_stats: VideoStreamStatsCache::default(),
             share_paused_attribute: String::new(),
+            spare_uplink: false,
         }
     }
 
@@ -900,12 +1033,16 @@ impl VideoEngine {
                     .as_ref()
                     .and_then(|readers| readers.get(&stream_id))
                     .map(|reader| Arc::clone(&reader.presentation));
+                let published = viewer.layers.published(&stream_id).map_or_else(
+                    || publication.dimension(),
+                    |(width, height)| TrackDimension(width, height),
+                );
                 handles.push(RemoteStreamHandle {
                     stream_id,
                     participant_id: participant_id.clone(),
                     source,
                     track,
-                    published: publication.dimension(),
+                    published,
                     presentation,
                 });
             }
@@ -935,6 +1072,7 @@ impl VideoEngine {
         remote_preferences: &HashMap<String, bool>,
         rejoin: bool,
         held: bool,
+        ticket: ConnectTicket,
     ) -> Result<(), String> {
         self.entry_held.store(held, Ordering::Release);
         // A rejoin keeps a role whose room is still up, so a lost viewer does not restart
@@ -959,12 +1097,19 @@ impl VideoEngine {
             self.disconnect_viewer().await;
         }
         if !keep_publisher {
-            self.connect_publisher(app, shared, url, publisher_token)
+            self.connect_publisher(app, shared, url, publisher_token, ticket.clone())
                 .await?;
         }
         if !keep_viewer {
             if let Err(error) = self
-                .connect_viewer(app, shared, url, viewer_token, remote_preferences)
+                .connect_viewer(
+                    app,
+                    shared,
+                    url,
+                    viewer_token,
+                    remote_preferences,
+                    ticket,
+                )
                 .await
             {
                 // A fresh join is all or nothing; a rejoin keeps what did come back.
@@ -983,16 +1128,17 @@ impl VideoEngine {
         shared: &SharedVideoEngineState,
         url: &str,
         publisher_token: &str,
+        ticket: ConnectTicket,
     ) -> Result<(), String> {
         let handle = self.handle();
-        let mut options = RoomOptions::default();
         // The publisher role never subscribes; the separate native viewer below owns receive.
-        options.auto_subscribe = false;
+        let options = room_options();
         let (room, events) = connect_room_bounded(
             &handle,
             url.to_string(),
             publisher_token.to_string(),
             options,
+            ticket,
         )
         .await?;
         let room = Arc::new(room);
@@ -1011,15 +1157,15 @@ impl VideoEngine {
         url: &str,
         viewer_token: &str,
         remote_preferences: &HashMap<String, bool>,
+        ticket: ConnectTicket,
     ) -> Result<(), String> {
         let handle = self.handle();
-        let mut viewer_options = RoomOptions::default();
-        viewer_options.auto_subscribe = false;
         let (viewer_room, viewer_events) = connect_room_bounded(
             &handle,
             url.to_string(),
             viewer_token.to_string(),
-            viewer_options,
+            room_options(),
+            ticket,
         )
         .await?;
         let viewer_room = Arc::new(viewer_room);
@@ -1027,6 +1173,7 @@ impl VideoEngine {
         let viewer_connected = Arc::clone(&self.link.viewer_connected);
         viewer_connected.store(true, Ordering::Release);
         let watching = WatchingSync::new(app.clone());
+        let layers = LayerBook::default();
         let viewer_event_loop = self.spawn_viewer_event_loop(
             app,
             shared,
@@ -1035,12 +1182,22 @@ impl VideoEngine {
             &readers,
             &viewer_connected,
             &watching,
+            &layers,
         );
+        let layer_task = handle.spawn(follow_views(
+            app.clone(),
+            Arc::clone(&viewer_room),
+            layers.clone(),
+            self.hub.clone(),
+            Arc::clone(&self.presentation),
+        ));
         self.viewer = Some(ViewerConnection {
             room: Arc::clone(&viewer_room),
             event_loop: viewer_event_loop,
             readers,
             watching,
+            layers,
+            layer_task,
         });
         self.apply_viewer_subscriptions(SelfPreviewMode::Local, remote_preferences);
         Ok(())
@@ -1069,6 +1226,11 @@ impl VideoEngine {
         self.disconnect_viewer().await;
     }
 
+    /// Returns whether that changed anything.
+    pub fn set_spare_uplink(&mut self, spare: bool) -> bool {
+        std::mem::replace(&mut self.spare_uplink, spare) != spare
+    }
+
     async fn disconnect_publisher(&mut self) {
         self.publications.clear();
         self.share_paused_attribute.clear();
@@ -1086,6 +1248,7 @@ impl VideoEngine {
         let handle = self.handle();
         if let Some(viewer) = self.viewer.take() {
             viewer.event_loop.abort();
+            viewer.layer_task.abort();
             viewer.watching.tell_audio(&handle, Vec::new());
             for (stream_id, reader) in viewer.readers.lock().unwrap().drain() {
                 reader.abort();
@@ -1204,7 +1367,7 @@ impl VideoEngine {
             .iter()
             .filter_map(|(id, entry)| {
                 let desired_source = desired.get(id)?;
-                if entry.profile != desired_source.profile {
+                if entry.profile != desired_source.profile || entry.spared != self.spare_uplink {
                     Some(*id)
                 } else {
                     None
@@ -1272,6 +1435,39 @@ impl VideoEngine {
         Ok(())
     }
 
+    /// Hold back what nobody can receive: a share no one watches, any picture while you are
+    /// alone. Costs no publish or unpublish, so it starts again at once.
+    pub fn follow_audience(&self, self_preview_mode: SelfPreviewMode) {
+        let Some(connection) = self.connection.as_ref() else {
+            return;
+        };
+        let people: Vec<_> = connection
+            .room
+            .remote_participants()
+            .into_values()
+            .map(|participant| (participant.identity().0, participant.attributes()))
+            .collect();
+        let mut audience = audience(
+            &connection.room.local_participant().identity().0,
+            people
+                .iter()
+                .map(|(identity, attributes)| (identity.as_str(), attributes)),
+        );
+        if self_preview_mode == SelfPreviewMode::Rtc {
+            // Your own preview comes back through the server.
+            audience = Audience {
+                camera: true,
+                share: true,
+            };
+        }
+        for entry in self.publications.values() {
+            entry.sink.set_unwatched(match entry.source {
+                VideoTrackSource::Camera => !audience.camera,
+                VideoTrackSource::Screenshare => !audience.share,
+            });
+        }
+    }
+
     async fn publish_source(
         &mut self,
         room: &Arc<Room>,
@@ -1286,7 +1482,11 @@ impl VideoEngine {
 
         let profile = source.profile.clone();
         let track_source = VideoTrackSource::from_kind(source.kind);
-        let publish_tuning = profile.publish_tuning(track_source);
+        let spared = self.spare_uplink;
+        let mut publish_tuning = profile.publish_tuning(track_source);
+        if spared {
+            publish_tuning = publish_tuning.spared();
+        }
         let width = publish_tuning.width.max(2);
         let height = publish_tuning.height.max(2);
         let is_screencast = matches!(track_source, VideoTrackSource::Screenshare);
@@ -1334,7 +1534,10 @@ impl VideoEngine {
             .await
             .map_err(|error| error.to_string())??;
 
-        let sink = Arc::new(VideoPublishSink::new(native));
+        let sink = Arc::new(VideoPublishSink::new(
+            native,
+            spared.then_some(&publish_tuning),
+        ));
         self.publications.insert(
             source.id,
             PublishEntry {
@@ -1342,11 +1545,13 @@ impl VideoEngine {
                 source: track_source,
                 sink,
                 profile,
+                spared,
             },
         );
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn spawn_viewer_event_loop(
         &mut self,
         app: &AppHandle,
@@ -1356,9 +1561,11 @@ impl VideoEngine {
         readers: &RemoteReaders,
         connected: &Arc<AtomicBool>,
         watching: &Arc<WatchingSync>,
+        layers: &LayerBook,
     ) -> JoinHandle<()> {
         let app = app.clone();
         let watching = Arc::clone(watching);
+        let layers = layers.clone();
         // A weak state reference prevents `state -> engine -> task -> state` from
         // forming a cycle if the app shuts down without an explicit leave command.
         let shared = Arc::downgrade(shared);
@@ -1403,6 +1610,7 @@ impl VideoEngine {
                             continue;
                         };
                         let stream_id = remote_stream_id(&publication.sid().to_string());
+                        layers.restarted(&stream_id);
                         let source = video_track_source(publication.source())
                             .unwrap_or(VideoTrackSource::Camera);
                         let publisher = VideoFramePublisher::new(
@@ -1462,6 +1670,7 @@ impl VideoEngine {
                         // A full reconnect is a new participant with no attributes. Flagged,
                         // not locked: a send stuck on the dead connection holds the lock.
                         watching.invalidated.store(true, Ordering::Release);
+                        layers.reconnected();
                         if !entry_held.load(Ordering::Acquire) {
                             resend_lost_subscriptions(&runtime, &room);
                         }
@@ -1507,6 +1716,15 @@ impl VideoEngine {
         handle.spawn(async move {
             while let Some(event) = events.recv().await {
                 match event {
+                    RoomEvent::ParticipantConnected(_)
+                    | RoomEvent::ParticipantDisconnected(_)
+                    | RoomEvent::ParticipantAttributesChanged { .. } => {
+                        if let Some(shared) = shared.upgrade() {
+                            resync_handle.spawn(async move {
+                                crate::video::state::follow_audience(&shared).await;
+                            });
+                        }
+                    }
                     RoomEvent::Reconnected
                     | RoomEvent::ParticipantPermissionChanged {
                         participant: Participant::Local(_),
@@ -1787,7 +2005,7 @@ fn copy_tight_plane(source: &[u8], stride: u32, width: u32, height: u32, output:
     }
 }
 
-fn video_track_source(source: TrackSource) -> Option<VideoTrackSource> {
+pub(crate) fn video_track_source(source: TrackSource) -> Option<VideoTrackSource> {
     match source {
         TrackSource::Camera => Some(VideoTrackSource::Camera),
         TrackSource::Screenshare => Some(VideoTrackSource::Screenshare),
@@ -1806,7 +2024,7 @@ pub fn subscription_key(participant_id: &str, source: VideoTrackSource) -> Strin
     format!("{participant_id}:{source:?}")
 }
 
-fn remote_stream_id(track_sid: &str) -> String {
+pub(crate) fn remote_stream_id(track_sid: &str) -> String {
     format!("remote-{track_sid}")
 }
 
@@ -1843,6 +2061,38 @@ fn worse_quality(
 mod tests {
     use super::*;
     use crate::video::domain::{VideoSourceKind, VideoSourceRuntimeState};
+
+    #[test]
+    fn pictures_are_sent_only_while_someone_can_receive_them() {
+        let attributes = |watching: Option<&str>, reports: bool| {
+            let mut map = HashMap::new();
+            if let Some(value) = watching {
+                map.insert(WATCHING_ATTRIBUTE.to_string(), value.to_string());
+            }
+            if reports {
+                map.insert(REPORTS_WATCHING_ATTRIBUTE.to_string(), "1".to_string());
+            }
+            map
+        };
+        let of = |people: &[(&str, HashMap<String, String>)]| {
+            let audience = audience(
+                "me#video",
+                people.iter().map(|(identity, map)| (*identity, map)),
+            );
+            (audience.camera, audience.share)
+        };
+        let none = attributes(None, true);
+        // Alone, with only your own other connections.
+        let alone = [("me", none.clone()), ("me#audio", none.clone())];
+        assert_eq!(of(&alone), (false, false));
+        // Someone who joined by voice only receives no video yet.
+        assert_eq!(of(&[("ana#audio", none.clone())]), (false, false));
+        assert_eq!(of(&[("ana", none)]), (true, false));
+        assert_eq!(of(&[("ana", attributes(Some("ben"), true))]), (true, false));
+        assert_eq!(of(&[("ana", attributes(Some("ben,me"), true))]), (true, true));
+        // An older Raven does not say, so it may be watching.
+        assert_eq!(of(&[("ana", attributes(None, false))]), (true, true));
+    }
 
     #[test]
     fn watched_owners_are_other_people_sorted_and_unique() {

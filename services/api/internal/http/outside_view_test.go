@@ -167,7 +167,7 @@ func TestOutsideReportsAndPendingSettings(t *testing.T) {
 		t.Fatal("outside settings notice audience")
 	}
 	report(f.bob.token, map[string]bool{"speaking": true, "camera": true}, http.StatusNoContent)
-	if hasUpdate(drainUpdates(t, ownerStream), "participant.state", f.study) || len(s.outsideReports) != 0 {
+	if hasUpdate(drainUpdates(t, ownerStream), "participant.state", f.study) || !s.outsideReports.empty() {
 		t.Fatal("disabled reports were retained or published")
 	}
 	report(f.alice.token, map[string]bool{"speaking": true}, http.StatusNotFound)
@@ -197,7 +197,7 @@ func TestOutsideReportsAndPendingSettings(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT updated_at FROM session_participants WHERE nest_id = ? AND user_id = ? AND left_at IS NULL`, f.study, f.bob.user.ID).Scan(&after); err != nil || after != before {
 		t.Fatalf("report wrote to participant row: %s -> %s (%v)", before, after, err)
 	}
-	reported := s.outsideReports[f.study][f.bob.user.ID]
+	reported := s.outsideReports.of(f.study)[f.bob.user.ID]
 	no := false
 	if err := s.applyOutsideReport(f.study, f.bob.user.ID, outsideSignals{Speaking: &no}, reported.spokenAt.Add(999*time.Millisecond)); err != nil {
 		t.Fatal(err)
@@ -246,7 +246,7 @@ func TestOutsideReportsAndPendingSettings(t *testing.T) {
 		t.Fatalf("leave returned the inside view: %s", leave)
 	}
 	postJSON(t, s, f.bob.token, f.at("/session/leave"), nil, http.StatusOK)
-	if len(s.outsideReports) != 0 {
+	if !s.outsideReports.empty() {
 		t.Fatal("reports survived the call")
 	}
 	patch(f.alice.token, OutsideSettings{Names: true})
@@ -272,7 +272,7 @@ func TestOutsideViewCallSites(t *testing.T) {
 		"activeSessionForNest":  {"activeSessionSummary", "joinActiveSession", "launcherNestForUser", "leaveActiveSession", "moderateVoice", "startCallVote", "updateParticipantState"},
 		"launcherNestForUser":   {"getTree", "launcherNestsForUser"},
 		"launcherNestsForUser":  {"home", "listLauncherNests"},
-		"replyWithSession":      {"activeSessionSummary", "disconnectFromNest", "joinCallSession", "leaveCallSession", "setCallState"},
+		"replyWithSession":      {"activeSessionSummary", "disconnectFromNest", "finishNestEntry", "joinCallSession", "leaveCallSession", "setCallState"},
 		"findTreeMember":        {"addTreeMemberCore", "joinTree", "AddUserToSpace", "setTreeMemberNameCore", "setTreeMemberRoleCore", "transferTreeOwnership"},
 		"treeMembers":           {"getTree"},
 		"memberSeenBy":          {"addTreeMember", "updateTreeMemberName", "transferTreeOwnership", "treeMembers", "updateTreeMemberRole"},

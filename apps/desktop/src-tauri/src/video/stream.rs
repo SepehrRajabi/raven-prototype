@@ -5,7 +5,7 @@
 //! only an `<img>` presentation surface; LiveKit, decoding, backpressure, and frame lifetime
 //! remain native.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -24,7 +24,80 @@ use crate::video::pacing::{FramePacer, DISPLAY_TOLERANCE};
 
 const BOUNDARY: &str = "ravenframe";
 type EncodedFrame = Arc<Vec<u8>>;
-type StreamSubscribers = HashMap<Uuid, (FrameFormat, SyncSender<EncodedFrame>)>;
+type StreamSubscribers = HashMap<Uuid, Subscriber>;
+
+/// The box a picture is drawn in, in device pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewBox {
+    /// Nothing was said about it: assume it is large.
+    Unknown,
+    Sized {
+        width: u32,
+        height: u32,
+        /// The picture fills the box and is cropped, instead of fitting inside it.
+        cover: bool,
+    },
+}
+
+struct Subscriber {
+    format: FrameFormat,
+    sender: SyncSender<EncodedFrame>,
+    /// Id the page gave this picture, to report its size with later.
+    view: String,
+    /// Label of the window it is in.
+    window: String,
+    shown: ViewBox,
+}
+
+/// The `view`, `win`, `w`, `h` and `fit` query parameters of a stream URL. All optional.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ViewQuery {
+    view: String,
+    window: String,
+    width: u32,
+    height: u32,
+    cover: bool,
+}
+
+impl ViewQuery {
+    fn parse(query: &str) -> Self {
+        let mut parsed = Self::default();
+        for (key, value) in query.split('&').filter_map(|pair| pair.split_once('=')) {
+            let plain = value.len() <= 64
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
+            if !plain {
+                continue;
+            }
+            match key {
+                "view" => parsed.view = value.to_string(),
+                "win" => parsed.window = value.to_string(),
+                "w" => parsed.width = value.parse().unwrap_or(0),
+                "h" => parsed.height = value.parse().unwrap_or(0),
+                "fit" => parsed.cover = value == "cover",
+                _ => {}
+            }
+        }
+        parsed
+    }
+
+    fn shown(&self) -> ViewBox {
+        view_box(self.width, self.height, self.cover)
+    }
+}
+
+fn view_box(width: u32, height: u32, cover: bool) -> ViewBox {
+    if width == 0 || height == 0 {
+        ViewBox::Unknown
+    } else {
+        ViewBox::Sized {
+            width,
+            height,
+            cover,
+        }
+    }
+}
 
 /// What a viewer connection wants: raw I420 frames (`.i420`, drawn by WebGL) or JPEG parts
 /// (`.mjpg`, the `<img>` fallback).
@@ -61,6 +134,8 @@ pub struct VideoStreamEndpoint {
 #[derive(Clone, Default)]
 pub struct VideoFrameHub {
     subscribers: Arc<Mutex<HashMap<String, StreamSubscribers>>>,
+    /// Windows nobody can see now (minimised, or hidden in the tray).
+    hidden: Arc<Mutex<HashSet<String>>>,
 }
 
 impl std::fmt::Debug for VideoFrameHub {
@@ -72,7 +147,76 @@ impl std::fmt::Debug for VideoFrameHub {
 }
 
 impl VideoFrameHub {
+    #[cfg(test)]
     fn subscribe(&self, stream_id: &str, format: FrameFormat) -> (Uuid, Receiver<EncodedFrame>) {
+        self.subscribe_view(stream_id, format, ViewQuery::default())
+    }
+
+    /// The boxes a stream is drawn in, in windows that can be seen. Empty: nobody sees it.
+    pub fn views(&self, stream_id: &str) -> Vec<ViewBox> {
+        let hidden = self.hidden.lock().map(|hidden| hidden.clone());
+        let hidden = hidden.unwrap_or_default();
+        self.subscribers
+            .lock()
+            .ok()
+            .and_then(|streams| {
+                Some(
+                    streams
+                        .get(stream_id)?
+                        .values()
+                        .filter(|subscriber| !hidden.contains(&subscriber.window))
+                        .map(|subscriber| subscriber.shown)
+                        .collect(),
+                )
+            })
+            .unwrap_or_default()
+    }
+
+    /// The page measured one of its pictures again.
+    pub fn set_view_size(&self, view: &str, width: u32, height: u32, cover: bool) {
+        if view.is_empty() {
+            return;
+        }
+        let Ok(mut streams) = self.subscribers.lock() else {
+            return;
+        };
+        for subscriber in streams.values_mut().flat_map(HashMap::values_mut) {
+            if subscriber.view == view {
+                subscriber.shown = view_box(width, height, cover);
+            }
+        }
+    }
+
+    /// Note which of the windows that show video cannot be seen.
+    pub fn set_hidden_windows(&self, is_hidden: impl Fn(&str) -> bool) {
+        let windows: HashSet<String> = self
+            .subscribers
+            .lock()
+            .map(|streams| {
+                streams
+                    .values()
+                    .flat_map(HashMap::values)
+                    .map(|subscriber| subscriber.window.clone())
+                    .filter(|window| !window.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Asked without the lock: the answer comes from the window's own thread.
+        let now_hidden: HashSet<String> = windows
+            .into_iter()
+            .filter(|window| is_hidden(window))
+            .collect();
+        if let Ok(mut hidden) = self.hidden.lock() {
+            *hidden = now_hidden;
+        }
+    }
+
+    fn subscribe_view(
+        &self,
+        stream_id: &str,
+        format: FrameFormat,
+        query: ViewQuery,
+    ) -> (Uuid, Receiver<EncodedFrame>) {
         let (sender, receiver) = sync_channel(1);
         let subscriber_id = Uuid::new_v4();
         self.subscribers
@@ -80,7 +224,16 @@ impl VideoFrameHub {
             .expect("video frame subscribers poisoned")
             .entry(stream_id.to_string())
             .or_default()
-            .insert(subscriber_id, (format, sender));
+            .insert(
+                subscriber_id,
+                Subscriber {
+                    format,
+                    sender,
+                    shown: query.shown(),
+                    view: query.view,
+                    window: query.window,
+                },
+            );
         (subscriber_id, receiver)
     }
 
@@ -97,15 +250,9 @@ impl VideoFrameHub {
         }
     }
 
+    /// Whether anyone can see this stream now.
     pub fn has_subscribers(&self, stream_id: &str) -> bool {
-        self.subscribers
-            .lock()
-            .map(|streams| {
-                streams
-                    .get(stream_id)
-                    .is_some_and(|items| !items.is_empty())
-            })
-            .unwrap_or(false)
+        !self.views(stream_id).is_empty()
     }
 
     pub fn has_subscribers_for(&self, stream_id: &str, format: FrameFormat) -> bool {
@@ -113,7 +260,7 @@ impl VideoFrameHub {
             .lock()
             .map(|streams| {
                 streams.get(stream_id).is_some_and(|items| {
-                    items.values().any(|(subscriber, _)| *subscriber == format)
+                    items.values().any(|subscriber| subscriber.format == format)
                 })
             })
             .unwrap_or(false)
@@ -130,11 +277,11 @@ impl VideoFrameHub {
             return 0;
         };
         let mut delivered = 0;
-        subscribers.retain(|_, (subscribed, subscriber)| {
-            if *subscribed != format {
+        subscribers.retain(|_, subscriber| {
+            if subscriber.format != format {
                 return true;
             }
-            match subscriber.try_send(Arc::clone(&frame)) {
+            match subscriber.sender.try_send(Arc::clone(&frame)) {
                 Ok(()) => {
                     delivered += 1;
                     true
@@ -239,10 +386,10 @@ fn serve_connection(mut stream: TcpStream, token: &str, hub: VideoFrameHub) {
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         return;
     }
-    let name = path[prefix.len()..]
-        .split(['?', '#'])
-        .next()
-        .unwrap_or_default();
+    let (name, query) = path[prefix.len()..]
+        .split_once('?')
+        .unwrap_or((&path[prefix.len()..], ""));
+    let query = ViewQuery::parse(query);
     let (stream_id, format) = match name.strip_suffix(".i420") {
         Some(id) => (id, FrameFormat::Raw),
         None => (name.trim_end_matches(".mjpg"), FrameFormat::Jpeg),
@@ -258,7 +405,7 @@ fn serve_connection(mut stream: TcpStream, token: &str, hub: VideoFrameHub) {
         return;
     }
 
-    let (subscriber_id, receiver) = hub.subscribe(stream_id, format);
+    let (subscriber_id, receiver) = hub.subscribe_view(stream_id, format, query);
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
     if format == FrameFormat::Raw {
@@ -652,7 +799,7 @@ fn empty_i420_frame() -> I420Frame {
     }
 }
 
-fn fit_dimensions(width: u32, height: u32, max_width: u32, max_height: u32) -> (u32, u32) {
+pub(crate) fn fit_dimensions(width: u32, height: u32, max_width: u32, max_height: u32) -> (u32, u32) {
     let width = width.max(2);
     let height = height.max(2);
     let scale = (max_width as f64 / width as f64)
@@ -670,6 +817,37 @@ fn fit_dimensions(width: u32, height: u32, max_width: u32, max_height: u32) -> (
 mod tests {
     use super::*;
     use crate::video::domain::VideoPresentationProfile;
+
+    #[test]
+    fn a_view_is_known_by_its_url_follows_its_size_and_is_unseen_in_a_hidden_window() {
+        let hub = VideoFrameHub::default();
+        let query = ViewQuery::parse("view=v1&win=main&w=208&h=208&fit=cover&x=../..");
+        let (id, _receiver) = hub.subscribe_view("track", FrameFormat::Raw, query);
+        assert_eq!(
+            hub.views("track"),
+            [ViewBox::Sized {
+                width: 208,
+                height: 208,
+                cover: true
+            }]
+        );
+        hub.set_view_size("v1", 900, 500, false);
+        assert_eq!(
+            hub.views("track"),
+            [ViewBox::Sized {
+                width: 900,
+                height: 500,
+                cover: false
+            }]
+        );
+        hub.set_hidden_windows(|label| label == "main");
+        assert!(hub.views("track").is_empty());
+        assert!(!hub.has_subscribers("track"));
+        hub.set_hidden_windows(|_| false);
+        assert!(hub.has_subscribers("track"));
+        hub.unsubscribe("track", id);
+        assert!(hub.views("track").is_empty());
+    }
 
     #[test]
     fn presentation_dimensions_are_bounded_without_upscaling() {

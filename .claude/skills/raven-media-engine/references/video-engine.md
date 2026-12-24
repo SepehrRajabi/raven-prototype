@@ -70,7 +70,7 @@ that need the device reopened restart a capture.
 | `Low` | 854×480 | 15 | 750 kbps |
 | `Custom` | 2…7680 × 2…4320, 1…120 fps | | pixels × fps × 0.10 (camera) or 0.12 (screen), clamped 0.3…8 Mbps |
 
-The encoder is libwebrtc's software VP8 (`libvpx`) on Windows: webrtc-sys 0.3.34 builds
+The encoder is libwebrtc's software VP8 (`libvpx`) on Windows: webrtc-sys 0.4.2 builds
 no hardware encoder there, and Raven leaves `TrackPublishOptions` at the default codec and
 `VideoEncoderBackend::Auto`. The quality report shows `encoderImplementation` /
 `powerEfficientEncoder` (outbound) and `decoderImplementation` (inbound), and the dock's
@@ -118,6 +118,24 @@ Frames never cross Tauri's JSON bridge. `stream.rs` runs a tiny HTTP server:
   ~25% larger, irrelevant on loopback). `presentation_cost` in `stream.rs` is an ignored
   benchmark: `cargo.ps1 test --release --lib presentation_cost '--' --ignored --nocapture`.
   `PresentationCounters` (shown, encoded, encode time) feed the per-stream stats.
+
+Size and visibility (`layers.rs`): `VideoSurface` puts its view id, window label and box in
+device pixels in the stream URL, and sends changes with `video_set_view_size`. `follow_views`
+looks every 300 ms, leaves out hidden and minimised windows, asks LiveKit for the largest box
+that is left (`wanted_size`) and pauses a track nobody has shown for 1.5 s. Streams with a
+subscriber but no box count as full size.
+
+Measured 2026-12-24 (Ryzen 9 9950X, release build), four 720p30 cameras, native process, % of
+one core: Drops 73 → 20, minimised 72 → 11 (nothing received); Close-up with one at 720p and
+three at 180p, 27. Again on 2026-12-25 with livekit 0.15, two voices talking throughout and
+other programs running: 13 to 28 visible, 13 to 18 minimised, what the server sends falling from
+2,030 to 310 kbit/s. On these figures hardware decoding was left out: it would need a patched
+webrtc-sys and H.264 instead of VP8.
+
+What is sent (`follow_audience`): the camera sink drops frames while no other viewer is in
+the room, a share's while nobody watches it. A viewer that sets `raven.reports_watching`
+must list a share in its watching attribute to count; one that does not always counts.
+A test bot with only an `#audio` identity is not a viewer, so nothing is sent to it.
 
 For a remote track the viewer loop does: `TrackSubscribed` →
 `NativeVideoStream::new(rtc_track)` → for each decoded frame, if wanted, `to_i420()` →
@@ -225,7 +243,7 @@ on a WebGL canvas (MJPEG in an `<img>` as the fallback).
 `video_connect_room(url, publisherToken, viewerToken)`, `video_disconnect_room`,
 `video_start_camera`, `video_start_display_share`, `video_start_window_share`,
 `video_set_source_profile`, `video_stop_source`, `video_set_self_preview_mode`,
-`video_set_presentation_profile`, `video_set_remote_video_receiving`,
+`video_set_presentation_profile`, `video_set_remote_video_receiving`, `video_set_view_size`,
 `video_set_local_preview_enabled`, `video_get_stream_endpoint`, `video_list_cameras`,
 `video_list_displays`, `video_list_windows`, `video_get_state`,
 `video_get_capabilities`, `video_get_network_totals`, `video_get_quality_report`,

@@ -13,7 +13,7 @@ volume; no S3 is needed.
   `rtc.example.org` (calls) and `admin.example.org` (dashboard).
 - A reverse proxy on that machine that terminates TLS. The example below uses nginx and
   certbot; any proxy that supports WebSockets and streaming responses works.
-- Open to the internet: `443/tcp`, `7881/tcp` and `50002-50100/udp` (call media). Port `80/tcp`
+- Open to the internet: `443/tcp`, `7881/tcp` and `50002/udp` (call media). Port `80/tcp`
   too if certbot uses it.
 
 ## Set up
@@ -164,11 +164,72 @@ Things to know:
 - A restart ends every share; clients show "The relay restarted. Share the port again."
 - The two capabilities `workshop.share_ports` and `workshop.use_ports` are allowed by default and can be changed per account in the admin dashboard.
 
+## Calls: ports and limits
+
+- All call media uses one UDP port, `50002`. Earlier versions of `compose.yaml` opened the
+  range `50002-50100`, which ran out at about 12 people in calls at once. If you are upgrading,
+  copy the `livekit` service from the new file; you can then close `50003-50100/udp`.
+- `7881/tcp` is the way in for people whose network blocks UDP. Calls work over it, but on a
+  lossy connection voices arrive about half a second later than over UDP.
+- For more than a few dozen people in calls, let the system keep larger UDP buffers:
+  `sysctl -w net.core.rmem_max=5000000 net.core.wmem_max=5000000` (put it in
+  `/etc/sysctl.d/` to keep it). LiveKit logs a warning at start while they are smaller.
+- `stun_servers` in `compose.yaml` names your own server on purpose. Without it, LiveKit sends
+  everyone who joins a call to Google's and Twilio's servers to learn their own address, which
+  Raven does not need and which tells those companies who is joining a call.
+
+## Calls on networks that only allow the web
+
+Some offices, hotels and mobile networks let nothing out but port 443. People there can sign in
+and chat, but calls never connect. LiveKit can relay their calls through port 443 (TURN over
+TLS). It is off by default, because it needs one more name, a certificate and a change to your
+proxy.
+
+1. Add a DNS name for it, for example `turn.example.org`, pointing at the machine. Not through
+   a CDN: CDNs do not carry this.
+2. Get a certificate for that name from an authority Raven's call library knows. **Let's Encrypt
+   does not work here**, although it does everywhere else in this guide: the library has its own
+   short list of authorities, Let's Encrypt is not on it, and at least on Linux the connection
+   then fails without a message. Google Trust Services and ZeroSSL are on it and are free with certbot
+   (`--server`, `--eab-kid` and `--eab-hmac-key`; both explain how to get the keys).
+3. nginx must share port 443 between your sites and the relay. Move your sites' `listen 443 ssl`
+   to `listen 127.0.0.1:8443 ssl proxy_protocol`, and put this in `nginx.conf` beside the `http` block, not
+   inside it:
+
+   ```nginx
+   stream {
+     map $ssl_preread_server_name $raven_tls {
+       turn.example.org 127.0.0.1:5350;
+       default          127.0.0.1:8443;
+     }
+     server { listen 443; ssl_preread on; proxy_pass $raven_tls; proxy_protocol on; }
+     server {
+       listen 127.0.0.1:5350 ssl proxy_protocol;
+       ssl_certificate     /etc/letsencrypt/live/turn.example.org/fullchain.pem;
+       ssl_certificate_key /etc/letsencrypt/live/turn.example.org/privkey.pem;
+       proxy_pass 127.0.0.1:5349;
+       proxy_timeout 10m;
+     }
+   }
+   ```
+
+   Give each site `set_real_ip_from 127.0.0.1;` and `real_ip_header proxy_protocol;` as well.
+   Without them every visitor seems to come from `127.0.0.1`, and one person's failed sign-ins
+   slow everyone down.
+4. Set `LIVEKIT_TURN_ENABLED=true` and `LIVEKIT_TURN_DOMAIN=turn.example.org` in `.env`, then
+   `docker compose up -d livekit`. LiveKit logs "Starting TURN server".
+5. Check the certificate:
+   `openssl s_client -connect turn.example.org:443 -servername turn.example.org`.
+
+Raven tries UDP first, then `7881/tcp`, and uses the relay only when neither works. Relayed audio
+and video are encrypted between each person and your server, as always. The relay needs
+`LIVEKIT_NODE_IP` to be a public address: LiveKit refuses to relay to private ones.
+
 ## Troubleshooting
 
 - **"Server unreachable" on the sign-in screen**: the proxy or certificate is wrong. Open
   `https://raven.example.org/healthz` in a browser; check `docker compose ps` and the proxy log.
-- **Calls connect but nobody hears anyone**: UDP `50002-50100` and TCP `7881` are blocked, or
+- **Calls connect but nobody hears anyone**: UDP `50002` and TCP `7881` are blocked, or
   `LIVEKIT_NODE_IP` is not the machine's public IP. Behind a home router, forward those ports.
 - **Calls never connect**: `LIVEKIT_URL` must be the public `wss://` name of the `rtc` proxy
   block, and the proxy must pass WebSocket upgrades.

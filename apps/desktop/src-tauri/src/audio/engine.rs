@@ -33,6 +33,7 @@ use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::stats::{IceCandidatePairState, RtcStats};
+use livekit::participant::ParticipantTrackPermission;
 use livekit::{ConnectionState, DisconnectReason};
 use tauri::{AppHandle, Emitter};
 use tokio::runtime::{Handle, Runtime};
@@ -48,6 +49,7 @@ use crate::audio::domain::{
     PublishedTrackId, PublishedTrackMetadata,
 };
 use crate::audio::leveler::SpeechLoudnessMeter;
+use crate::audio::link::{SharedUplinkLevel, UplinkLevel};
 pub use crate::audio::playback::{OutputMixer, RenderCursor, RenderReference, UiSound};
 use crate::audio::processor::{
     linear_to_db, meter_samples, AudioBuffer, AudioProcessorPrepareConfig, ProcessorChainRuntime,
@@ -171,6 +173,70 @@ const PUBLISH_BACKLOG_FRAMES: usize = 12;
 const PUBLISH_IDLE_AFTER: Duration = Duration::from_millis(60);
 /// Bitrate for shared system / application audio, which is usually music or video sound.
 const SHARED_AUDIO_BITRATE_BPS: u64 = 128_000;
+/// Shared audio while the uplink is full: thinner, still stereo.
+const SHARED_AUDIO_SPARE_BITRATE_BPS: u64 = 48_000;
+/// A voice while the uplink is full. LiveKit's redundancy stays on, so the voice still
+/// survives loss; measured on a 100 kbit/s uplink this took the delay from 757 to 42 ms.
+const VOICE_SPARE_BITRATE_BPS: u64 = 24_000;
+
+/// The bitrate a source is published with. `None` keeps LiveKit's own default for speech.
+fn audio_bitrate(source_type: &AudioSourceType, level: UplinkLevel) -> Option<u64> {
+    match (source_type, level) {
+        (AudioSourceType::Microphone, level) => {
+            level.spares_voice().then_some(VOICE_SPARE_BITRATE_BPS)
+        }
+        (_, level) if level.spares_video() => Some(SHARED_AUDIO_SPARE_BITRATE_BPS),
+        _ => Some(SHARED_AUDIO_BITRATE_BPS),
+    }
+}
+
+/// Keeps this user's audio from people a moderator deafened.
+///
+/// LiveKit's own limit covers only the connection a client listens with. Their video
+/// connection may still subscribe, because a deafened person keeps seeing video, and a
+/// changed client could take sound through it. So every sender refuses them too.
+#[derive(Debug, Default)]
+struct ListenerGate {
+    deafened: Mutex<HashSet<String>>,
+    /// Held while telling LiveKit, so the last word is always the newest list. True while
+    /// LiveKit holds a restriction of ours.
+    restricted: tokio::sync::Mutex<bool>,
+}
+
+impl ListenerGate {
+    async fn sync(&self, room: &Room) {
+        let mut restricted = self.restricted.lock().await;
+        let deafened = self.deafened.lock().unwrap().clone();
+        if deafened.is_empty() && !*restricted {
+            return;
+        }
+        let allowed = if deafened.is_empty() {
+            Vec::new()
+        } else {
+            room.remote_participants()
+                .into_keys()
+                .filter(|identity| may_hear(&identity.0, &deafened))
+                .map(|participant_identity| ParticipantTrackPermission {
+                    participant_identity,
+                    allow_all: true,
+                    allowed_track_sids: Vec::new(),
+                })
+                .collect()
+        };
+        match room
+            .local_participant()
+            .set_track_subscription_permissions(deafened.is_empty(), allowed)
+            .await
+        {
+            Ok(()) => *restricted = !deafened.is_empty(),
+            Err(error) => eprintln!("[audio-engine] could not limit who hears this: {error}"),
+        }
+    }
+}
+
+fn may_hear(identity: &str, deafened: &HashSet<String>) -> bool {
+    !deafened.contains(base_participant_identity(identity))
+}
 /// How often each remote reader publishes a meter update for its Incoming Tracks strip.
 const METER_INTERVAL: Duration = Duration::from_millis(120);
 /// How often a remote reader refreshes receiver-local controls from mixer state.
@@ -202,15 +268,60 @@ const ROOM_CLOSE_WAIT: Duration = Duration::from_secs(3);
 /// After this the background close is abandoned and the room dropped.
 const ROOM_CLOSE_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Connect to a LiveKit room on `handle`, giving up after [`ROOM_CONNECT_TIMEOUT`].
+/// Lets a leave stop a connect that is still under way. The connect holds the engine's `ops`
+/// lock, so on a dead network the leave would otherwise wait behind it for up to
+/// [`ROOM_CONNECT_TIMEOUT`].
+#[derive(Debug)]
+pub(crate) struct ConnectGate(tokio::sync::watch::Sender<u64>);
+
+impl Default for ConnectGate {
+    fn default() -> Self {
+        Self(tokio::sync::watch::channel(0).0)
+    }
+}
+
+impl ConnectGate {
+    /// Take this before waiting for `ops`: a leave from then on cancels the connect.
+    pub(crate) fn ticket(&self) -> ConnectTicket {
+        ConnectTicket(self.0.subscribe())
+    }
+
+    /// Cancel every connect asked for so far. Later ones are not affected.
+    pub(crate) fn cancel(&self) {
+        self.0.send_modify(|generation| *generation += 1);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ConnectTicket(tokio::sync::watch::Receiver<u64>);
+
+impl ConnectTicket {
+    async fn cancelled(&mut self) {
+        // The gate lives as long as the app; without it nothing can cancel.
+        if self.0.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// Connect to a LiveKit room on `handle`, giving up after [`ROOM_CONNECT_TIMEOUT`] or as soon
+/// as `ticket` is cancelled.
 pub(crate) async fn connect_room_bounded(
     handle: &Handle,
     url: String,
     token: String,
     options: RoomOptions,
+    mut ticket: ConnectTicket,
 ) -> Result<(Room, mpsc::UnboundedReceiver<RoomEvent>), String> {
     let mut task = handle.spawn(async move { Room::connect(&url, &token, options).await });
-    match tokio::time::timeout(ROOM_CONNECT_TIMEOUT, &mut task).await {
+    let finished = tokio::select! {
+        finished = tokio::time::timeout(ROOM_CONNECT_TIMEOUT, &mut task) => finished,
+        () = ticket.cancelled() => {
+            task.abort();
+            return Err("the call was left before it connected".to_string());
+        }
+    };
+    match finished {
         Ok(joined) => joined
             .map_err(|error| error.to_string())
             .and_then(|result| result.map_err(|error| error.to_string())),
@@ -223,6 +334,16 @@ pub(crate) async fn connect_room_bounded(
             ))
         }
     }
+}
+
+/// How every one of Raven's connections joins. Each subscribes to what it needs itself.
+pub(crate) fn room_options() -> RoomOptions {
+    let mut options = RoomOptions::default();
+    options.auto_subscribe = false;
+    // Repair packets cost upload, and on slow, lossy links they made the picture worse, not
+    // better (measured 2026-12-25). Lost video packets are sent again on request instead.
+    options.flex_fec = false;
+    options
 }
 
 /// Close a room, waiting at most [`ROOM_CLOSE_WAIT`]. A close that takes longer (the
@@ -385,6 +506,52 @@ mod disconnect_reason_tests {
 }
 
 #[cfg(test)]
+mod uplink_tests {
+    use super::*;
+
+    #[test]
+    fn a_full_uplink_thins_shared_sound_first_and_the_voice_last() {
+        let voice = AudioSourceType::Microphone;
+        let shared = AudioSourceType::SystemAudio;
+        assert_eq!(audio_bitrate(&voice, UplinkLevel::Full), None);
+        assert_eq!(audio_bitrate(&voice, UplinkLevel::SpareVideo), None);
+        assert_eq!(
+            audio_bitrate(&voice, UplinkLevel::SpareVoice),
+            Some(VOICE_SPARE_BITRATE_BPS)
+        );
+        assert_eq!(
+            audio_bitrate(&shared, UplinkLevel::Full),
+            Some(SHARED_AUDIO_BITRATE_BPS)
+        );
+        assert_eq!(
+            audio_bitrate(&shared, UplinkLevel::SpareVideo),
+            Some(SHARED_AUDIO_SPARE_BITRATE_BPS)
+        );
+    }
+
+    #[test]
+    fn a_deafened_person_is_refused_on_every_connection() {
+        let deafened = HashSet::from(["ana".to_string()]);
+        for identity in ["ana", "ana#audio", "ana#video"] {
+            assert!(!may_hear(identity, &deafened), "{identity}");
+        }
+        assert!(may_hear("ben", &deafened));
+        assert!(may_hear("ben#audio", &deafened));
+    }
+
+    #[tokio::test]
+    async fn leaving_cancels_connects_already_asked_for_and_no_later_ones() {
+        let gate = ConnectGate::default();
+        let mut waiting = gate.ticket();
+        gate.cancel();
+        let mut later = gate.ticket();
+        let soon = Duration::from_millis(50);
+        assert!(tokio::time::timeout(soon, waiting.cancelled()).await.is_ok());
+        assert!(tokio::time::timeout(soon, later.cancelled()).await.is_err());
+    }
+}
+
+#[cfg(test)]
 mod subscription_policy_tests {
     use super::*;
 
@@ -483,8 +650,10 @@ fn quality_word(quality: ConnectionQuality) -> &'static str {
 
 pub async fn measure_audio_network_totals(room: Arc<Room>) -> Result<AudioNetworkTotals, String> {
     let stats = room.get_stats().await.map_err(|error| error.to_string())?;
+    // LiveKit sends and receives over one connection when the server can, two otherwise.
+    let stats = || stats.publisher_stats.iter().chain(&stats.subscriber_stats);
     let mut totals = AudioNetworkTotals::default();
-    for stat in &stats.publisher_stats {
+    for stat in stats() {
         match stat {
             RtcStats::OutboundRtp(outbound) => {
                 totals.sent_bytes += outbound.sent.bytes_sent;
@@ -506,13 +675,9 @@ pub async fn measure_audio_network_totals(room: Arc<Room>) -> Result<AudioNetwor
     // The ICE pair's own measurement when libwebrtc reports a nominated one. On this SDK
     // against a LiveKit server it often reports only an unanswered pair (measured
     // 2026-10-25), so the server's RTCP receiver reports for our audio stand in for it.
-    totals.round_trip_ms =
-        active_pair_round_trip_ms(stats.publisher_stats.iter().chain(&stats.subscriber_stats))
-            .or(totals.sent_round_trip_ms);
+    totals.round_trip_ms = active_pair_round_trip_ms(stats()).or(totals.sent_round_trip_ms);
     totals.connection_quality = Some(quality_word(room.local_participant().connection_quality()));
-    totals.received_bytes = stats
-        .subscriber_stats
-        .iter()
+    totals.received_bytes = stats()
         .filter_map(|stat| match stat {
             RtcStats::InboundRtp(inbound) => Some(inbound.inbound.bytes_received),
             _ => None,
@@ -831,6 +996,8 @@ struct PublishEntry {
     track_name: String,
     track: LocalAudioTrack,
     muted: bool,
+    /// What it was published with. LiveKit cannot change it on a live track.
+    bitrate: Option<u64>,
     sink: Arc<PublishSink>,
     drain: JoinHandle<()>,
 }
@@ -855,6 +1022,8 @@ struct RoomConnection {
     active: Arc<AtomicBool>,
     /// Steps Auto-level while the room is up.
     auto_level: JoinHandle<()>,
+    /// Watches for a silent connection and a full uplink.
+    link_watch: JoinHandle<()>,
 }
 
 /// Received frames queued for a track's DSP thread: 80 ms. More means the thread is
@@ -911,6 +1080,8 @@ pub struct AudioEngine {
     entry_held: bool,
     /// Last participant-metadata JSON we pushed, so we only re-send on change.
     published_meta: String,
+    uplink: SharedUplinkLevel,
+    listeners: Arc<ListenerGate>,
 }
 
 impl std::fmt::Debug for AudioEngine {
@@ -935,6 +1106,8 @@ impl Default for AudioEngine {
             subscribe_revoked: false,
             entry_held: false,
             published_meta: String::new(),
+            uplink: SharedUplinkLevel::default(),
+            listeners: Arc::new(ListenerGate::default()),
         }
     }
 }
@@ -979,6 +1152,7 @@ impl AudioEngine {
         url: &str,
         token: &str,
         held: bool,
+        ticket: ConnectTicket,
     ) -> Result<(), String> {
         if self.connection.is_some() {
             self.disconnect().await;
@@ -986,17 +1160,19 @@ impl AudioEngine {
         self.entry_held = held;
         self.apply_remote_receiving();
         self.published_meta.clear();
+        self.uplink.set(UplinkLevel::Full);
+        *self.listeners.restricted.lock().await = false;
         // Playback comes up on its own worker and keeps retrying; a missing or busy
         // speaker must not stop the user from joining and being heard.
         self.output.start(app, shared);
 
-        let mut options = RoomOptions::default();
         // Subscribe selectively in the event loop. The audio sidecar must never receive
         // video tracks or another sidecar belonging to the same user.
-        options.auto_subscribe = false;
+        let options = room_options();
         let handle = self.handle();
         let connected =
-            connect_room_bounded(&handle, url.to_string(), token.to_string(), options).await;
+            connect_room_bounded(&handle, url.to_string(), token.to_string(), options, ticket)
+                .await;
         let (room, events) = match connected {
             Ok(connected) => connected,
             Err(error) => {
@@ -1027,6 +1203,12 @@ impl AudioEngine {
         let auto_level = self
             .handle()
             .spawn(run_auto_level(app.clone(), Arc::clone(shared)));
+        let link_watch = self.handle().spawn(crate::audio::link::watch(
+            app.clone(),
+            Arc::clone(shared),
+            Arc::clone(&room),
+        ));
+        self.sync_listeners(&room);
 
         self.connection = Some(RoomConnection {
             room,
@@ -1034,8 +1216,35 @@ impl AudioEngine {
             readers,
             active,
             auto_level,
+            link_watch,
         });
         Ok(())
+    }
+
+    fn sync_listeners(&mut self, room: &Arc<Room>) {
+        let listeners = Arc::clone(&self.listeners);
+        let room = Arc::clone(room);
+        self.handle()
+            .spawn(async move { listeners.sync(&room).await });
+    }
+
+    /// The people a moderator deafened in this call, by user id. They get no audio from us.
+    pub fn set_deafened_people(&mut self, people: HashSet<String>) {
+        {
+            let mut deafened = self.listeners.deafened.lock().unwrap();
+            if *deafened == people {
+                return;
+            }
+            *deafened = people;
+        }
+        if let Some(room) = self.connected_room() {
+            self.sync_listeners(&room);
+        }
+    }
+
+    /// Change how much of the uplink audio may take. The next reconcile publishes with it.
+    pub fn set_uplink_level(&mut self, level: UplinkLevel) {
+        self.uplink.set(level);
     }
 
     pub fn entry_held(&self) -> bool {
@@ -1057,6 +1266,7 @@ impl AudioEngine {
             connection.active.store(false, Ordering::SeqCst);
             connection.event_loop.abort();
             connection.auto_level.abort();
+            connection.link_watch.abort();
             for (_, reader) in connection.readers.lock().unwrap().drain() {
                 reader.abort();
             }
@@ -1221,12 +1431,19 @@ impl AudioEngine {
             }
         }
 
-        // Unpublish sources that are no longer publishing.
+        // Unpublish sources that are no longer publishing, and those whose bitrate changed:
+        // they are published again below. Unpublished first, because listeners know a track
+        // by its name and would drop the new one with the old.
+        let level = self.uplink.get();
         let stale: Vec<AudioSourceId> = self
             .publications
-            .keys()
-            .copied()
-            .filter(|id| !desired.contains_key(id))
+            .iter()
+            .filter(|(id, entry)| {
+                desired
+                    .get(id)
+                    .is_none_or(|source| audio_bitrate(&source.source_type, level) != entry.bitrate)
+            })
+            .map(|(id, _)| *id)
             .collect();
         for id in stale {
             if let Some(entry) = self.publications.remove(&id) {
@@ -1349,14 +1566,13 @@ impl AudioEngine {
         );
 
         let shared_audio = !matches!(source.source_type, AudioSourceType::Microphone);
+        let bitrate = audio_bitrate(&source.source_type, self.uplink.get());
         let publish_options = TrackPublishOptions {
             source: lk_track_source(&source.source_type),
             stream: format!("raven-source-{}", source.id),
             // Shared system / app audio is programme material: give it a music bitrate
             // and keep it continuous. Voice keeps the SDK default with DTX.
-            audio_encoding: shared_audio.then_some(AudioEncoding {
-                max_bitrate: SHARED_AUDIO_BITRATE_BPS,
-            }),
+            audio_encoding: bitrate.map(|max_bitrate| AudioEncoding { max_bitrate }),
             dtx: !shared_audio,
             ..Default::default()
         };
@@ -1394,6 +1610,7 @@ impl AudioEngine {
                 track_name: webrtc_track_id,
                 track,
                 muted,
+                bitrate,
                 sink,
                 drain,
             },
@@ -1419,6 +1636,7 @@ impl AudioEngine {
         let retrying_subscriptions = Arc::clone(retrying_subscriptions);
         let output = Arc::clone(&self.output);
         let receive_remote_audio = Arc::clone(&self.receive_remote_audio);
+        let listeners = Arc::clone(&self.listeners);
         let runtime_handle = self.runtime().handle().clone();
         // Who is in the room, for the joined and left sound cues.
         let presence = Arc::new(Mutex::new(PresenceCues::default()));
@@ -1970,6 +2188,10 @@ impl AudioEngine {
                     }
                     RoomEvent::ParticipantConnected(participant) => {
                         let identity = participant.identity().0;
+                        // While someone is deafened only listed people may hear: add this one.
+                        let listeners = Arc::clone(&listeners);
+                        let listening_room = Arc::clone(&room);
+                        runtime_handle.spawn(async move { listeners.sync(&listening_room).await });
                         if let Some(peer) = audio_peer_identity(&identity, &local_identity) {
                             let cue = presence
                                 .lock()
@@ -1982,6 +2204,12 @@ impl AudioEngine {
                     }
                     RoomEvent::ParticipantDisconnected(participant) => {
                         let identity = participant.identity().0;
+                        // A person is up to three connections. Their video ones come and go
+                        // on their own, and must not take the voice with them.
+                        let Some(base) = identity.strip_suffix("#audio").map(str::to_string)
+                        else {
+                            continue;
+                        };
                         if let Some(peer) = audio_peer_identity(&identity, &local_identity) {
                             let token = presence
                                 .lock()
@@ -1998,10 +2226,6 @@ impl AudioEngine {
                                 );
                             }
                         }
-                        let base = identity
-                            .strip_suffix("#audio")
-                            .unwrap_or(&identity)
-                            .to_string();
                         if let Some(participant_id) = ParticipantId::parse(&base) {
                             let prefix = format!("{base}|");
                             let removed: Vec<String> = readers
@@ -2050,6 +2274,9 @@ impl AudioEngine {
                         if let Ok(mut presence) = presence.lock() {
                             presence.reconnected(present, Instant::now());
                         }
+                        let listeners = Arc::clone(&listeners);
+                        let listening_room = Arc::clone(&room);
+                        runtime_handle.spawn(async move { listeners.sync(&listening_room).await });
                         // A full reconnect republishes local tracks inside the SDK; if any
                         // of that failed, a reconcile pass publishes the missing ones.
                         let resync_app = app.clone();
@@ -2569,6 +2796,34 @@ fn update_connection_health(
         };
         guard.mixer.session.connection_status = status;
         guard.mixer.session.error = error;
+        guard.snapshot()
+    };
+    let _ = app.emit(AUDIO_STATE_CHANGED_EVENT, snapshot);
+}
+
+/// The link watcher saw the server fall silent, or speak again. LiveKit's own word on the
+/// connection comes later and wins.
+pub(crate) fn report_stall(app: &AppHandle, shared: &SharedAudioEngineState, stalled: bool) {
+    let (from, to) = if stalled {
+        (
+            AudioConnectionStatus::Connected,
+            AudioConnectionStatus::Reconnecting,
+        )
+    } else {
+        (
+            AudioConnectionStatus::Reconnecting,
+            AudioConnectionStatus::Connected,
+        )
+    };
+    let snapshot = {
+        let Ok(mut guard) = shared.write() else {
+            return;
+        };
+        let session = &mut guard.mixer.session;
+        if session.connection_status != from || session.connection_lost.is_some() {
+            return;
+        }
+        session.connection_status = to;
         guard.snapshot()
     };
     let _ = app.emit(AUDIO_STATE_CHANGED_EVENT, snapshot);

@@ -1,3 +1,4 @@
+import { REQUEST_TIMEOUT_MS, RequestTimeoutError, timeoutSignal } from "@/lib/requestResilience";
 import {
   readAccounts,
   readStoredAccounts,
@@ -29,6 +30,12 @@ export const RAVEN_CLIENT_CAPABILITIES = [
   // Tells the server this client understands chat events on the event stream.
   "chat-v1",
 ];
+
+/** How you are shown while in a call. */
+export interface CallPresence {
+  state: UserPresenceState;
+  reachability: UserReachability;
+}
 
 export class ApiError extends Error {
   /** How long the server asked us to wait before trying again (HTTP 429). */
@@ -1529,8 +1536,12 @@ export class ApiClient {
     return this.request<void>(`/v1/nests/${nestId}/presence/leave`, { method: "POST" });
   }
 
-  joinSession(nestId: string) {
-    return this.request<{ session: SessionSummary }>(`/v1/nests/${nestId}/session/join`, { method: "POST" });
+  /** `presence` also shows you in the nest, on servers with `voiceFirstEntry`. */
+  joinSession(nestId: string, presence?: CallPresence) {
+    return this.request<{ session: SessionSummary }>(`/v1/nests/${nestId}/session/join`, {
+      method: "POST",
+      ...(presence ? { body: JSON.stringify({ presence }) } : {}),
+    });
   }
 
   workshopConfig() {
@@ -1609,8 +1620,11 @@ export class ApiClient {
   }
 
   /** Tell the people inside a Nest that you are about to enter. Returns how long to wait. */
-  announceNestEntry(nestId: string, held = false) {
-    return this.request<{ notified: number; delaySeconds: number }>(`/v1/nests/${nestId}/entry-notice${held ? "?held=1" : ""}`, { method: "POST" });
+  announceNestEntry(nestId: string, held = false, video = true) {
+    return this.request<{ notified: number; delaySeconds: number }>(`/v1/nests/${nestId}/entry-notice${held ? "?held=1" : ""}`, {
+      method: "POST",
+      ...(video ? {} : { body: JSON.stringify({ video: false }) }),
+    });
   }
 
   /** Withdraw a pending entry announcement. */
@@ -1618,8 +1632,15 @@ export class ApiClient {
     return this.request<void>(`/v1/nests/${nestId}/entry-notice${held ? "?held=1" : ""}`, { method: "DELETE" });
   }
 
-  openNestEntry(nestId: string) {
-    return this.request<void>(`/v1/nests/${nestId}/enter`, { method: "POST" });
+  /**
+   * Opens a held entry. With `entry`, on servers with `voiceFirstEntry`, it also registers
+   * you in the call and answers with the session. Safe to repeat then.
+   */
+  openNestEntry(nestId: string, entry?: { presence: CallPresence; video: boolean }) {
+    return this.request<{ session: SessionSummary } | undefined>(`/v1/nests/${nestId}/enter`, {
+      method: "POST",
+      ...(entry ? { body: JSON.stringify(entry) } : {}),
+    });
   }
 
   activeSession(nestId: string) {
@@ -1780,7 +1801,23 @@ export class ApiClient {
     setClientDeviceHeaders(headers);
     addClientCompatibilityHeaders(headers);
 
-    const response = await fetch(this.url(path), { ...requestInit, headers });
+    // Uploads and downloads take as long as the link needs; everything else is short, and a
+    // request that never ends would leave whatever waits for it waiting too.
+    const limit = responseMode !== "blob" && (init.body == null || typeof init.body === "string")
+      ? timeoutSignal(REQUEST_TIMEOUT_MS, init.signal)
+      : null;
+    try {
+      return await this.exchange<T>(path, { ...requestInit, headers, ...(limit ? { signal: limit.signal } : {}) }, startsSession, responseMode);
+    } catch (error) {
+      if (limit?.timedOut()) throw new RequestTimeoutError();
+      throw error;
+    } finally {
+      limit?.done();
+    }
+  }
+
+  private async exchange<T>(path: string, init: RequestInit, startsSession: boolean, responseMode: "json" | "none" | "blob"): Promise<T> {
+    const response = await fetch(this.url(path), init);
     // Only signing in gives the app a session. Servers up to 0.1.12 put the session on every
     // response, and the webview keeps the headers of an image it caches: taking a session
     // from one brought an ended session back days later.
@@ -1794,7 +1831,11 @@ export class ApiClient {
       return undefined as T;
     }
     if (response.ok && responseMode === "blob") return (await response.blob()) as T;
-    const payload: Record<string, unknown> = await response.json().catch(() => ({}));
+    const payload: Record<string, unknown> = await response.json().catch((error: unknown) => {
+      // A body cut off by the time limit is not an empty answer.
+      if (init.signal?.aborted) throw error;
+      return {};
+    });
     if (!response.ok) {
       const error = apiErrorFromPayload(payload, response.status);
       const retryAfter = Number(response.headers.get("Retry-After"));

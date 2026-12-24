@@ -401,7 +401,8 @@ That is the only server-side update setting.
   to `/etc/docker/daemon.json`, as on Saye.
 
 The Linux build runs in a pinned Ubuntu 22.04 image
-(`infra/release/Dockerfile.linux-appimage`), so the AppImage works on Ubuntu 22.04,
+(`infra/release/Dockerfile.linux-appimage`, with clang 21 from apt.llvm.org because
+LiveKit's WebRTC needs 20 or newer), so the AppImage works on Ubuntu 22.04,
 Debian 12 and anything newer. The first build takes a while; later ones reuse
 `~/raven-build/cache` inside WSL.
 
@@ -457,7 +458,7 @@ The Compose file, edge config and firewall scripts are kept in `infra/raven/`.
   to it, and `mimir`, `admin` and `rtc` to the API, the dashboard and LiveKit.
 - `latest.json` is served with `Cache-Control: no-cache`; versioned files are cacheable.
 - Ports 80 and 443 are open only to ArvanCloud's CDN ranges, and 7881/tcp and
-  50002-50100/udp to everyone. The rules are `raven-firewall.service`; see
+  50002-50100/udp to everyone. Calls use only 50002/udp. The rules are `raven-firewall.service`; see
   `infra/raven/firewall/`. Nothing listens on 443 until origin TLS is switched on (below).
 - The edge takes the client's address from `X-Forwarded-For` only past ArvanCloud's
   ranges (nginx `set_real_ip_from`), and sends the API that one address, so a client

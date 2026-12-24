@@ -15,6 +15,8 @@ import { stopAllSessions } from "@/lib/workshop";
 import { knockAge, loadNotificationSettings, newProfileKnocks, notificationCommands, type SeenKnocks } from "@/lib/notifications";
 import type { NestEntryNotice, PendingItem, RavenShellData, SelectablePresence, ShellPerson, UILabelCopy } from "./state";
 import { defaultPreferences, displayNameFor, labelsForPreference, presenceFromApi } from "./state";
+import { keepSame, keepSameEntries } from "@/lib/keepSame";
+import { retryTransient } from "@/lib/requestResilience";
 import { ApiError, type KnockReply, type NestDoor, type NestOutsideSettings, type ProfileKnockState, type TreeStatusSharing } from "@/lib/api";
 import { toast } from "@/components/ui/toast";
 import { answerToast, answerUntil, knockAnswers, newKnockAnswers } from "./knockReplies";
@@ -29,6 +31,10 @@ const ENTRY_NOTICE_TTL_MS = ENTRY_CONNECTING_TTL_MS;
 const NONE: never[] = [];
 /** Every this many presence heartbeats, also refresh the people shown from Trees. */
 const TREE_PRESENCE_REFRESH_EVERY = 4;
+/** Updates that arrive together are answered with one refresh. */
+const UPDATE_SETTLE_MS = 150;
+/** Refreshing who is online fetches home and every tree, so not more often than this. */
+const PRESENCE_REFRESH_EVERY_MS = 3000;
 
 /** Apply a live "someone is entering" update to the visible notices. */
 export function applyEntryUpdate(
@@ -160,7 +166,8 @@ export function useRavenShellData(): RavenShellData {
         }
       }),
     );
-    setTreeDetails(Object.fromEntries(entries.filter(Boolean) as Array<readonly [string, TreeDetails]>));
+    const next = Object.fromEntries(entries.filter(Boolean) as Array<readonly [string, TreeDetails]>);
+    setTreeDetails((current) => keepSameEntries(current, next));
   }, []);
 
   const hydrateNests = useCallback(async (nextHome: HomeState) => {
@@ -179,7 +186,8 @@ export function useRavenShellData(): RavenShellData {
         }
       }),
     );
-    setNestDetails(Object.fromEntries(detailEntries.filter(Boolean) as Array<readonly [string, NestDetails]>));
+    const nextDetails = Object.fromEntries(detailEntries.filter(Boolean) as Array<readonly [string, NestDetails]>);
+    setNestDetails((current) => keepSameEntries(current, nextDetails));
 
     const sessionEntries = await Promise.all(
       [...nestIds].map(async (nestId) => {
@@ -191,7 +199,8 @@ export function useRavenShellData(): RavenShellData {
         }
       }),
     );
-    setActiveSessions(Object.fromEntries(sessionEntries));
+    const nextSessions = Object.fromEntries(sessionEntries);
+    setActiveSessions((current) => keepSameEntries(current, nextSessions));
   }, []);
 
   const refreshServerProperties = useCallback(async () => {
@@ -248,16 +257,17 @@ export function useRavenShellData(): RavenShellData {
     const nextHome = await fetchHome();
     setServerUnreachable(false);
     if (!nextHome) return;
-    setHome(nextHome);
+    setHome((current) => keepSame(current, nextHome));
     await hydrateTrees(nextHome);
   }, [fetchHome, hydrateTrees]);
 
-  const refreshNestUpdates = useCallback(async (updates: NestLiveUpdate[]) => {
+  /** With `everywhere`, home and the trees were just fetched: only the nests are left. */
+  const refreshNestUpdates = useCallback(async (updates: NestLiveUpdate[], everywhere = false) => {
     const nestIds = [...new Set(updates.map((update) => update.nestId).filter((id): id is string => Boolean(id)))];
     if (nestIds.length === 0) return;
 
     const [homeResult, detailResults, sessionResults] = await Promise.all([
-      fetchHome()
+      (everywhere ? Promise.resolve(null) : fetchHome())
         .then((value) => ({ status: "fulfilled" as const, value }))
         .catch((reason: unknown) => ({ status: "rejected" as const, reason })),
       Promise.all(nestIds.map(async (nestId) => {
@@ -280,7 +290,8 @@ export function useRavenShellData(): RavenShellData {
     ]);
 
     if (homeResult.status === "rejected") throw homeResult.reason;
-    if (homeResult.value) setHome(homeResult.value);
+    const freshHome = homeResult.value;
+    if (freshHome) setHome((current) => keepSame(current, freshHome));
     setServerUnreachable(false);
     setNestDetails((current) => {
       const next = { ...current };
@@ -288,16 +299,17 @@ export function useRavenShellData(): RavenShellData {
         if (details) next[nestId] = details;
         else if (isGone) delete next[nestId];
       });
-      return next;
+      return keepSameEntries(current, next);
     });
     setActiveSessions((current) => {
       const next = { ...current };
       sessionResults.forEach(([nestId, session]) => {
         next[nestId] = session;
       });
-      return next;
+      return keepSameEntries(current, next);
     });
 
+    if (everywhere) return;
     const gone = detailResults.flatMap(([nestId, , isGone]) => (isGone ? [nestId] : []));
     const treeIds = new Set(detailResults.flatMap(([, details]) => details?.nest.treeId ? [details.nest.treeId] : []));
     // A nest that was ended has no details to name its tree, but the update does. Its tree
@@ -311,7 +323,7 @@ export function useRavenShellData(): RavenShellData {
           return null;
         }
       }));
-      setTreeDetails((current) => ({
+      setTreeDetails((current) => keepSameEntries(current, {
         ...current,
         ...Object.fromEntries(trees.filter(Boolean) as Array<readonly [string, TreeDetails]>),
       }));
@@ -465,10 +477,22 @@ export function useRavenShellData(): RavenShellData {
     let presenceRefreshQueued = false;
     let accessChanged = false;
     const nestUpdates = new Map<string, NestLiveUpdate>();
+    let presenceRefreshedAt = 0;
+    let timerDue = 0;
 
+    /** Someone's online dot alone can wait: on a busy server one changes all the time. */
+    const delay = () => {
+      if (broadRefreshQueued || nestUpdates.size > 0) return UPDATE_SETTLE_MS;
+      return Math.max(UPDATE_SETTLE_MS, presenceRefreshedAt + PRESENCE_REFRESH_EVERY_MS - Date.now());
+    };
     const schedule = () => {
-      if (cancelled || running || timer !== null) return;
-      timer = window.setTimeout(() => void flush(), 150);
+      if (cancelled || running) return;
+      const due = Date.now() + delay();
+      // Only ever brought forward: a steady stream of updates must not put it off.
+      if (timer !== null && due >= timerDue) return;
+      if (timer !== null) window.clearTimeout(timer);
+      timerDue = due;
+      timer = window.setTimeout(() => void flush(), due - Date.now());
     };
 
     const flush = async () => {
@@ -476,9 +500,13 @@ export function useRavenShellData(): RavenShellData {
       if (cancelled || running) return;
       running = true;
       const runBroadRefresh = broadRefreshQueued;
-      const runPresenceRefresh = presenceRefreshQueued;
+      const presenceDue = Date.now() - presenceRefreshedAt >= PRESENCE_REFRESH_EVERY_MS;
+      const runPresenceRefresh = presenceRefreshQueued && presenceDue;
+      if (runPresenceRefresh || runBroadRefresh) {
+        presenceRefreshQueued = false;
+        presenceRefreshedAt = Date.now();
+      }
       broadRefreshQueued = false;
-      presenceRefreshQueued = false;
       const afterAccessChange = accessChanged;
       accessChanged = false;
       const updates = [...nestUpdates.values()];
@@ -490,7 +518,7 @@ export function useRavenShellData(): RavenShellData {
         if (runBroadRefresh) await refresh();
         else {
           if (runPresenceRefresh) await refreshPresence();
-          await refreshNestUpdates(updates);
+          await refreshNestUpdates(updates, runPresenceRefresh);
         }
       } catch (err) {
         if (!cancelled) setError(messageFromError(err));
@@ -687,8 +715,9 @@ export function useRavenShellData(): RavenShellData {
       setBusy(true);
       setError("");
       try {
-        const result = await api.joinNest(nestId);
-        await refresh();
+        const result = await retryTransient(() => api.joinNest(nestId));
+        // Entering the call does not wait for the rest of the app to catch up.
+        void refresh().catch(() => undefined);
         return result.status;
       } catch (err) {
         // The threshold turns this into its knock state; it is not a failure to report.

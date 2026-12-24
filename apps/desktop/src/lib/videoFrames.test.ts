@@ -7,6 +7,7 @@ import {
   parseFrameHeader,
   rawStreamUrl,
   releaseVideoContext,
+  streamUrlForView,
 } from "./videoFrames";
 
 function header(width: number, height: number, payload = (width * height * 3) / 2) {
@@ -45,6 +46,12 @@ describe("raw video frames", () => {
 
   test("swaps only the stream suffix", () => {
     expect(rawStreamUrl("http://127.0.0.1:1/tok/abc-1.mjpg")).toBe("http://127.0.0.1:1/tok/abc-1.i420");
+  });
+
+  test("a view's box travels in the stream URL", () => {
+    const url = streamUrlForView("http://127.0.0.1:1/tok/abc-1.i420", { id: "v3", window: "main", width: 208, height: 208, cover: true });
+    expect(url).toBe("http://127.0.0.1:1/tok/abc-1.i420?view=v3&win=main&w=208&h=208&fit=cover");
+    expect(rawStreamUrl(url.replace(".i420", ".mjpg"))).toBe(url);
   });
 
   test("context budget is capped and released", () => {

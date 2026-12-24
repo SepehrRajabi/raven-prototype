@@ -27,6 +27,7 @@ import { useOutsideReport } from "./ravenv1/useOutsideReport";
 import { useNestEntry } from "./ravenv1/useNestEntry";
 import { useEntryToasts } from "./ravenv1/useEntryToasts";
 import { connectedPeerIds } from "@/lib/callArrivals";
+import { useDeafenedPeople } from "./ravenv1/useDeafenedPeople";
 import { useMessageNotifications } from "./ravenv1/useMessageNotifications";
 import { listenOnlyIn } from "./ravenv1/ownAccess";
 import { useLostRoom } from "./ravenv1/useLostRoom";
@@ -64,6 +65,7 @@ export function RavenShellV1() {
     joinWithoutScreenSharing: data.preferences.joinWithoutScreenSharing,
     nestLabel: data.labels.nestSingular,
     rtcServerUrl: data.serverProperties.rtcServerUrl,
+    voiceFirstEntry: data.serverProperties.properties.voiceFirstEntry === true,
     presenceState: data.presence?.state,
     presenceReachability: data.presence?.reachability,
     localUserId: data.user?.id,
@@ -133,6 +135,7 @@ export function RavenShellV1() {
   // The toast keeps people inside told until the joiner is really here: the same
   // "connected" the room view and the overlay use.
   const activeSession = media.activeNestId ? data.getActiveSession(media.activeNestId) : null;
+  useDeafenedPeople(activeSession);
   const activeConnectedPeers = useMemo(
     () => connectedPeerIds({ session: activeSession, audioState: media.audioState, videoState: media.videoState }),
     [activeSession, media.audioState, media.videoState],

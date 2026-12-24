@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { RemoteVideoTrackState } from "@/lib/video";
-import { participantVoiceFields, selectPresentationStreamId } from "./useNativeMediaTiles";
+import { participantVoiceFields, peopleOnStage, selectPresentationStreamId } from "./useNativeMediaTiles";
 
 const rtcTrack: RemoteVideoTrackState = {
   streamId: "remote-track",
@@ -36,5 +36,20 @@ describe("native media presentation", () => {
       speaking: true,
       speakingIntensity: 0.72,
     });
+  });
+});
+
+describe("people while video is not connected", () => {
+  const listed = { participantId: "ana", displayName: "Ana", isLocal: false, audioMuted: false, speaking: false, connectionQuality: "good" as const };
+  const voice = [{ userId: "ana", displayName: "Ana", muted: false }, { userId: "ben", displayName: "Ben", muted: true }];
+
+  test("those known by voice keep their place, once each", () => {
+    const people = peopleOnStage({ participants: [listed], viewerConnected: false }, voice);
+    expect(people.map((person) => person.participantId)).toEqual(["ana", "ben"]);
+    expect(people[1]).toMatchObject({ displayName: "Ben", audioMuted: true, isLocal: false });
+  });
+
+  test("video's own list decides once it is connected, so someone who left is not kept", () => {
+    expect(peopleOnStage({ participants: [listed], viewerConnected: true }, voice)).toEqual([listed]);
   });
 });
