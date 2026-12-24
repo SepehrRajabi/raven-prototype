@@ -73,23 +73,24 @@ export function PendingList({
             key={`${item.kind}:${item.id}`}
             className={cn(
               "flex items-center rounded-control transition-colors",
-              compact ? "gap-1 pr-1" : "gap-3 px-2 py-2",
+              // The sidebar's rows: the same height and edges as the people listed under them.
+              compact ? "h-[46px] gap-1 pr-[5px]" : "gap-3 px-2 py-2",
               surface === "popover" ? "hover:bg-accent/60" : "hover:bg-secondary/60",
             )}
           >
             <button
               type="button"
               onClick={() => open(pendingTarget(item))}
-              className={cn("flex min-w-0 flex-1 items-center text-left", compact ? "gap-2.5 py-1.5 pl-2" : "gap-3")}
+              className={cn("flex min-w-0 flex-1 items-center text-left", compact ? "h-full gap-2.5 rounded-control pl-2.5" : "gap-3")}
             >
               <span className="relative shrink-0">
-                <Avatar name={item.from} src={fromId ? api.userAvatarUrl(fromId) : undefined} className={compact ? "h-6 w-6" : "h-8 w-8"} />
+                <Avatar name={item.from} src={fromId ? api.userAvatarUrl(fromId) : undefined} className={compact ? "h-7 w-7" : "h-8 w-8"} />
                 <span className={cn("absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full text-muted-foreground", badgeSurface)}>
                   {item.kind === "knock" ? <Hand className="h-2.5 w-2.5" /> : item.kind === "answer" ? <MessageCircleReply className="h-2.5 w-2.5" /> : item.kind === "friend" ? <UserPlus className="h-2.5 w-2.5" /> : item.kind === "invite" ? <Mail className="h-2.5 w-2.5" /> : <Users className="h-2.5 w-2.5" />}
                 </span>
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-small font-medium text-foreground">{item.from}</span>
+                <span className={cn("block truncate font-medium text-foreground", compact ? "text-body" : "text-small")}>{item.from}</span>
                 <span className="flex min-w-0 gap-1 text-caption text-muted-foreground">
                   <span className="truncate">{pendingSummary(item)}</span>
                   {item.kind === "knock" ? <span className="shrink-0">· {knockAge(item.knock.createdAt, Date.now())}</span> : null}

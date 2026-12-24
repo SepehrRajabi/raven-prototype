@@ -518,6 +518,16 @@ textarea {
   background: transparent;
 }
 
+/* The sidebar's list: a scrollbar exactly as wide as the sidebar's side padding, and always
+   kept, so rows end on the same edge as the tabs whether or not the list scrolls. */
+.raven-side-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.raven-side-scroll::-webkit-scrollbar-thumb {
+  border-width: 2px;
+}
+
 /* Motion answers an action (open, confirm); nothing moves on its own. */
 @keyframes raven-fade-in {
   from {

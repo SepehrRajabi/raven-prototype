@@ -18,7 +18,7 @@ export function UnreadCount({ count, className }: { count: number; className?: s
   const label = unreadLabel(count);
   if (!label) return null;
   return (
-    <span aria-label={`${label} unread`} className={cn("shrink-0 rounded-full bg-accent px-1.5 text-caption font-medium tabular-nums text-foreground", className)}>
+    <span aria-label={`${label} unread`} className={cn("grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-foreground px-1.5 text-caption font-semibold tabular-nums text-background", className)}>
       {label}
     </span>
   );

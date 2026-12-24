@@ -33,14 +33,14 @@ reachable, what is alive, or what they are about to reveal? If not, it belongs d
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ ‹ ›        [ Search people and trees     Ctrl K ]        ⚙ bell — ☐ ✕│ 40  TopBar
+│ ‹ ›                                                      ⚙ bell — ☐ ✕│ 40  TopBar
 ├─────────────┬────────────────────────────────────────────────────────┤
-│ ◆ Server    │╭──────────────────────────────────────────────────────╮│
-│ Reaching you││ contextual view: Home, Tree lobby, Person, Nest      ││
-│ Trees     + ││ (threshold or stage), Settings page, Mixer           ││
-│ ▾ Design    ││                                                      ││
-│    Standup ●││            the only raised surface                   ││
-│ Friends     │╰──────────────────────────────────────────────────────╯│
+│ ◆ Go to   ⇤ │╭──────────────────────────────────────────────────────╮│
+│ Spaces|People││ contextual view: Home, Tree lobby, Person, Nest     ││
+│ Live        ││ (threshold or stage), Settings page, Mixer           ││
+│ Design 2 ›  ││                                                      ││
+│    Standup  ││            the only raised surface                   ││
+│ New Space   │╰──────────────────────────────────────────────────────╯│
 ├─────────────┴────────────────────────────────────────────────────────┤
 │ (you) presence      [mic▾][cam▾][share][hear▾]    ● Standup [Leave] ≋│ 64  DeviceDock
 └──────────────────────────────────────────────────────────────────────┘
@@ -61,7 +61,8 @@ the cases the rule does not name.
    buttons are the light neutral `primary`. `warning` and `destructive` report states
    (reconnecting, a failure, a cut channel). Never use `live` for a button, link,
    selection, focus ring, icon or progress bar: once the accent decorates chrome it
-   stops meaning "a person is here".
+   stops meaning "a person is here". The one button drawn in it is **Join** on a sidebar
+   or Go to row (`JoinButton`, `SidebarRow.tsx`), which takes you to those people.
 2. **One step of elevation.** Canvas (`background`) → surface (`card`) → floating
    (`popover`). Inside the panel, rows sit bare with a hover fill, or grouped on one
    fill with hairlines (`GroupedList`, `SettingsRows`). Do not put rows in darker

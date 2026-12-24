@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ChatConversation } from "@/lib/chat/types";
-import { filterPeople, friendsAndGroups, GROUP_RECENT_MS, GROUPS_SHOWN, type FriendsAndGroupsRow } from "./friendsAndGroups";
+import { filterPeople, friendsAndGroups, GROUP_RECENT_MS, GROUPS_SHOWN, nextHeld, peopleSections, type FriendsAndGroupsRow, type NewRow } from "./friendsAndGroups";
 import { strangerNamed } from "./people";
 import type { ShellPerson } from "./state";
 
@@ -135,5 +135,84 @@ describe("filterPeople", () => {
   test("a leading @ is ignored and handles match", () => {
     expect(run("@omar").rows.map(label)).toEqual(["person:omar"]);
     expect(run("zzz")).toEqual({ rows: [], inTrees: [], others: [], archived: [] });
+  });
+});
+
+describe("peopleSections", () => {
+  const rooms: Record<string, { id: string; name: string; rank: number }> = { lounge: { id: "lounge", name: "Lounge", rank: 1 }, studio: { id: "studio", name: "Studio", rank: 0 } };
+  const message = (at: number) => ({ lastActivityMs: at, lastMessage: { id: "m", seq: 1, kind: "text" as const, senderId: "x", senderName: "X", excerpt: "hi", deleted: false, createdAt: "" } });
+  const key = (row: NewRow) => (row.kind === "person" ? row.person.id : row.conversation.id);
+  const sections = (friends: ShellPerson[], conversations: ChatConversation[], heldId = "", activeId = heldId, raven?: ChatConversation) => {
+    const result = friendsAndGroups({ friends, conversations, personFor: strangerNamed, activeConversationId: activeId, now: NOW });
+    const out = peopleSections({
+      rows: [...result.shown, ...result.offline],
+      raven,
+      heldId,
+      activeId,
+      roomOf: (person) => rooms[person.activeNestIds[0] ?? ""] ?? null,
+    });
+    return {
+      fresh: out.fresh.map(key),
+      inRoom: out.inRoom.map((item) => `${item.row.person.id}@${item.room.name}`),
+      around: out.around.map((row) => row.person.id),
+      groups: out.groups.map((row) => row.conversation.id),
+      away: out.away.map((row) => row.person.id),
+    };
+  };
+
+  test("by who wrote, then who is in a room and which, who is around and who is away", () => {
+    const out = sections(
+      [person("ava", "open"), person("ben", "around", ["lounge"]), person("cy", "around", ["studio"]), person("dee", "dnd"), person("eli", "offline")],
+      [group("crew")],
+    );
+    expect(out).toEqual({ fresh: [], inRoom: ["cy@Studio", "ben@Lounge"], around: ["ava", "dee"], groups: ["crew"], away: ["eli"] });
+  });
+
+  test("unread conversations are under New, newest first, wherever the person is", () => {
+    const out = sections(
+      [person("ava", "open"), person("ben", "around", ["lounge"]), person("eli", "offline")],
+      [dm("ben", { unreadCount: 1, ...message(NOW - 20) }), dm("eli", { unreadCount: 2, ...message(NOW - 10) }), group("crew", { unreadCount: 1, ...message(NOW) }), dm("kai", { unreadCount: 1, ...message(NOW - 30) })],
+    );
+    expect(out.fresh).toEqual(["crew", "eli", "ben", "kai"]);
+    expect(out).toMatchObject({ inRoom: [], around: ["ava"], groups: [], away: [] });
+  });
+
+  test("Raven's messages are under New only while unread", () => {
+    const raven = conversation({ id: "raven", kind: "raven", unreadCount: 1, ...message(NOW) });
+    expect(sections([], [], "", "", raven).fresh).toEqual(["raven"]);
+    expect(sections([], [], "", "", { ...raven, unreadCount: 0 }).fresh).toEqual([]);
+  });
+
+  test("the one opened from New stays there after it is read", () => {
+    const out = sections([person("ava", "open"), person("ben", "open")], [dm("ben", message(NOW))], "dm-ben");
+    expect(out.fresh).toEqual(["ben"]);
+    expect(out.around).toEqual(["ava"]);
+  });
+
+  test("a message arriving in the chat you are reading does not move its row", () => {
+    const out = sections([person("ben", "open")], [dm("ben", { unreadCount: 1, ...message(NOW) })], "", "dm-ben");
+    expect(out.fresh).toEqual([]);
+    expect(out.around).toEqual(["ben"]);
+  });
+
+  test("people around are ordered by their last message, and an unwritten chat changes nothing", () => {
+    const out = sections([person("ava", "open"), person("ben", "open"), person("cy", "open")], [dm("cy", message(NOW)), dm("ben", { lastActivityMs: NOW })]);
+    expect(out.around).toEqual(["cy", "ava", "ben"]);
+  });
+});
+
+describe("nextHeld", () => {
+  const unread = (id: string) => id === "new";
+  test("holds what was unread as it was opened, until you leave it", () => {
+    const opened = nextHeld({ activeId: "", heldId: "" }, "new", unread);
+    expect(opened).toEqual({ activeId: "new", heldId: "new" });
+    expect(nextHeld(opened, "new", () => false)).toBe(opened);
+    expect(nextHeld(opened, "other", unread)).toEqual({ activeId: "other", heldId: "" });
+    expect(nextHeld(opened, "", unread)).toEqual({ activeId: "", heldId: "" });
+  });
+
+  test("does not take up a chat that turns unread while you read it", () => {
+    const read = nextHeld({ activeId: "", heldId: "" }, "old", unread);
+    expect(nextHeld(read, "old", () => true)).toBe(read);
   });
 });

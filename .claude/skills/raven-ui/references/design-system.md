@@ -34,7 +34,7 @@ of them. Change a neutral token in `styles.css` and in that table together.
 | `--muted-foreground` | `text-muted-foreground` | `36 7% 68%` | Secondary text (7.7:1 on the panel). |
 | `--subtle-foreground` | `text-subtle` | `34 6% 52%` | Captions, placeholders, section labels (4.8:1). |
 | `--primary` | `bg-primary` | `40 16% 93%` | Primary button: light fill, dark text. |
-| `--live` | `bg-live`, `text-live` | `172 42% 60%` | A person is live or speaking. Nothing else. |
+| `--live` | `bg-live`, `text-live` | `172 42% 60%` | A person is live or speaking, and the Join that takes you to them (`SidebarRow.tsx`). Nothing else. |
 | `--destructive` | `text-destructive` | `4 66% 64%` | Error text, a cut channel (muted, deafened). Tint: `bg-destructive/10`. |
 | `--destructive-fill` | `bg-destructive-fill` | `4 56% 46%` | Fill behind white text: Leave, Delete. |
 | `--warning` | `text-warning` | `38 80% 62%` | Reconnecting, weak connection. Tint: `bg-warning/10`. |
