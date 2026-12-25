@@ -289,6 +289,10 @@ textarea {
     0 0 calc(var(--r) * 0.2px + 3px) calc(var(--r) * 0.03px + 1px) hsl(var(--speaking) / 0.6),
     0 0 calc(var(--r) * 0.65px + 6px) calc(var(--r) * 0.14px + 1px) hsl(var(--speaking) / 0.42);
   transition: opacity 180ms ease-out;
+  /* The light keeps its own layer. WebKit fades it on a layer of its own and drew the light
+     again when the fade ended; for about four frames that drawing was a filled square
+     behind the picture, so a large face looked square each time someone began to speak. */
+  will-change: opacity;
 }
 
 .raven-face-picture {
