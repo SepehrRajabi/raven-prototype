@@ -43,3 +43,10 @@ apps/desktop/src-tauri/permissions/generated/
 /apps/desktop/src-tauri/gen/schemas/mobile-schema.json
 # LLM-written plans never enter the repo (see CLAUDE.md).
 docs/plans/
+
+# Flatpak builds (infra/release/flatpak): the .deb and shared modules CI puts beside the
+# manifest, and flatpak-builder's own folders.
+/infra/release/flatpak/raven.deb
+/infra/release/flatpak/shared-modules/
+/.flatpak-builder/
+/.flatpak-build/

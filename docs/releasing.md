@@ -179,6 +179,7 @@ checked:
 | `Raven_X.Y.Z_x86_64_el10.rpm` | AlmaLinux 10 | AlmaLinux 10, Rocky Linux 10 (EPEL and CRB enabled) |
 | `Raven_X.Y.Z_x86_64_opensuse.rpm` | openSUSE Leap 16.0 | Leap 16.0, Tumbleweed |
 | `raven-desktop-X.Y.Z-1-x86_64.pkg.tar.zst` | Arch Linux | Arch Linux |
+| `Raven_X.Y.Z_x86_64.flatpak` | the `.deb`, on the GNOME 51 runtime | installed in the build container, then its libraries, GStreamer elements and PipeWire tools are checked inside the sandbox (`infra/release/flatpak/check.sh`) |
 
 It runs on pushes and pull requests that touch the desktop's Rust side or the packaging,
 on every `v*` tag, and by hand. Each run keeps the packages as workflow artifacts. On a

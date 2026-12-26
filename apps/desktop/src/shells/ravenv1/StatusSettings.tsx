@@ -12,6 +12,7 @@ import {
   ACTIVITY_NAME_MAX,
   ACTIVITY_VERB,
   activityLine,
+  activityUnavailable,
   canDetectActivity,
   listRunningApps,
   onActivitySettingsChange,
@@ -185,7 +186,8 @@ function ActivitySection({
   trees: string;
 }) {
   const [settings, update] = useActivitySettings(userId);
-  const detects = canDetectActivity();
+  const unavailable = useActivityUnavailable();
+  const detects = canDetectActivity() && !unavailable;
   const showing = activityLine(shown);
   const lingers = useLasting(!settings.enabled && !invisible && Boolean(showing));
 
@@ -202,7 +204,11 @@ function ActivitySection({
       title="What you’re using"
       description={`Raven can show one of the apps you add here while it is open, like “Playing Chess”. Your friends see it, and so do the members of the ${trees} where you turned on “What you’re using” above. Raven looks at which apps are open on this computer every 15 seconds. That list stays on this computer: only the words and the name you choose for the app are sent, and only while you’re not Invisible.`}
     >
-      {!detects ? <SettingsHint>Only the desktop app can see which apps are open.</SettingsHint> : null}
+      {unavailable ? (
+        <SettingsHint>{unavailable}</SettingsHint>
+      ) : !detects ? (
+        <SettingsHint>Only the desktop app can see which apps are open.</SettingsHint>
+      ) : null}
       <SettingsToggleRow
         label="Share what you’re using"
         description={
@@ -309,6 +315,19 @@ function ActivityAppRow({
       </div>
     </div>
   );
+}
+
+/** Why the desktop app can't see open apps here, once the app has said. */
+function useActivityUnavailable() {
+  const [reason, setReason] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void activityUnavailable().then((next) => alive && setReason(next));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return reason;
 }
 
 /** Lists the apps open now, so the person can add the one they mean. */

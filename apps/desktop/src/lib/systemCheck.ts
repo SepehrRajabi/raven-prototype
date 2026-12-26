@@ -20,6 +20,8 @@ export interface SystemCheck {
   desktop: string[];
   /** Null where Raven has no such choice (everywhere but Linux). */
   softwareDrawing: boolean | null;
+  /** Raven runs in a Flatpak; `distro` is then the system around it. */
+  flatpak: boolean;
 }
 
 export interface PartReport {
@@ -61,6 +63,12 @@ const PACKAGES: Record<string, Packages> = {
   passwordStore: { arch: "gnome-keyring", debian: "gnome-keyring", fedora: "gnome-keyring", suse: "gnome-keyring", void: "gnome-keyring", gentoo: "gnome-base/gnome-keyring" },
 };
 PACKAGES.pwDump = PACKAGES.pwRecord;
+
+/** What Raven's Flatpak brings with it, so installing the system's package does not help. */
+const IN_FLATPAK = new Set(["gstLaunch", "pipewiresrc", "pwRecord", "pwDump"]);
+
+const FLATPAK_FIX =
+  "Raven’s Flatpak brings GStreamer and PipeWire’s tools with it, so this shouldn’t be missing. Update Raven with flatpak update, then restart it. If it stays, report it with the text below.";
 
 const MANAGERS: Record<keyof Packages, string> = {
   arch: "sudo pacman -S --needed",
@@ -162,12 +170,22 @@ export function describePart(part: CheckedPart, check: SystemCheck): PartReport 
     default:
       report.problem = "It doesn’t work.";
   }
+  // GIFs play through the Flatpak's own GStreamer; only what lives outside it, such as the
+  // portal, is the system's to install.
+  if (check.flatpak && (part.part === "video" || part.missing.some((name) => IN_FLATPAK.has(name)))) {
+    const outside = part.part === "video" ? [] : part.missing.filter((name) => !IN_FLATPAK.has(name));
+    report.install = installMissing(outside, check.distro, check.desktop);
+    report.fix = FLATPAK_FIX;
+  }
   return report;
 }
 
 /** Plain text for a bug report. It names parts of the system, never the person or a server. */
 export function reportText(check: SystemCheck, version: string): string {
-  const head = [`Raven ${version}`, check.distro.length ? `System: ${check.distro[0]}${check.desktop.length ? `, ${check.desktop.join(" ")}` : ""}` : null];
+  const head = [
+    `Raven ${version}${check.flatpak ? " (Flatpak)" : ""}`,
+    check.distro.length ? `System: ${check.distro[0]}${check.desktop.length ? `, ${check.desktop.join(" ")}` : ""}` : null,
+  ];
   const parts = check.parts.map((part) => describePart(part, check)).flatMap((report) => [
     `${report.works ? "[ok]" : "[!!]"} ${report.label}: ${report.state}`,
     ...(report.works ? [] : [report.problem, report.detail].filter(Boolean).map((line) => `     ${line.replace(/\n/g, "\n     ")}`)),

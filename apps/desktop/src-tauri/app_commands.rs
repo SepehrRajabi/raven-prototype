@@ -34,6 +34,7 @@ pub const APP_COMMANDS: &[&str] = &[
     "library_pick_pack",
     "read_ravenpack",
     "activity_running_apps",
+    "activity_unavailable",
     "open_theme_file",
     "save_theme_file",
     "account_export_download",
