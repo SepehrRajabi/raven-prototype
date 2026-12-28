@@ -32,6 +32,11 @@ export function loadEmoji(): Promise<EmojiData> {
   });
 }
 
+/** For pointer-enter and focus on a button that opens a picker, so the list is ready by the click. */
+export function preloadEmoji() {
+  void loadEmoji();
+}
+
 export function searchEmoji(data: EmojiData, query: string, limit = 64): EmojiEntry[] {
   const q = query.trim().replace(/^:/, "").toLowerCase();
   const rank = (entry: EmojiEntry) => {

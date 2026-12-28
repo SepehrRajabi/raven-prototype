@@ -8,7 +8,7 @@ import { keywordQuery, withoutKeyword } from "@/lib/library/keyword";
 import { PICKER_CAP } from "@/lib/library/playback";
 import { recordRecent } from "@/lib/library/picker";
 import type { LibraryItem } from "@/lib/library/types";
-import { loadEmoji, searchEmoji, withTone, type EmojiData } from "@/lib/emoji/data";
+import { loadEmoji, preloadEmoji, searchEmoji, withTone, type EmojiData } from "@/lib/emoji/data";
 import { recordEmoji, skinTone } from "@/lib/emoji/prefs";
 import { shortcodeQuery, completedShortcode } from "@/lib/emoji/shortcodes";
 import { Button } from "@/components/ui/button";
@@ -469,7 +469,7 @@ export function Composer({ conversationId, active = true, brief = false, name, r
             />
             <div className={aside}>
               <Popover open={emojiOpen} onOpenChange={setEmojiOpen}>
-                <Tooltip label="Emoji"><PopoverTrigger asChild><Button size="icon" variant="ghost" title="" aria-label="Emoji"><Smile className="h-4 w-4" /></Button></PopoverTrigger></Tooltip>
+                <Tooltip label="Emoji"><PopoverTrigger asChild><Button size="icon" variant="ghost" title="" aria-label="Emoji" onPointerEnter={preloadEmoji} onFocus={preloadEmoji}><Smile className="h-4 w-4" /></Button></PopoverTrigger></Tooltip>
                 <PopoverContent side="top" align="end" className="w-auto p-0" onCloseAutoFocus={(event) => { event.preventDefault(); field.current?.focus(); }}>
                   <EmojiPicker autoFocus onPick={(emoji) => insertEmoji(emoji)} />
                 </PopoverContent>
