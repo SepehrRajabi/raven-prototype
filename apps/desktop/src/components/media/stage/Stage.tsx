@@ -118,14 +118,14 @@ export function Stage(props: StageProps) {
       for (const key of jump) crossfade(faceRoot(containerRef.current, key), ghostsRef.current);
     }
     // The stage changing size (the sidebar folding, the window resized) is not anyone moving:
-    // everyone goes straight to their new place, as the rest of the panel does.
+    // everyone goes with their place, as the rest of the panel does.
     const resized =
       before !== null &&
       before.joinedKey === joinedKey &&
       before.focus === focus &&
       before.layout.mode === layout.mode &&
       (before.layout.width !== layout.width || before.layout.height !== layout.height);
-    engine.setLayout(layout, { instant: !before || resized || (!armed && before.joinedKey !== joinedKey), jump });
+    engine.setLayout(layout, { instant: !before || (!armed && before.joinedKey !== joinedKey), resized, jump });
     shownRef.current = { joinedKey, layout, focus };
     if (resting.mode === "drops") dropsRef.current = { input: dropsInput, layout: resting };
     slotsRef.current = { focus, slots };
