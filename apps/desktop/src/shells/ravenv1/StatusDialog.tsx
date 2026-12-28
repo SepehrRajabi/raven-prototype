@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { EmojiPicker } from "@/components/chat/EmojiPicker";
+import { preloadEmoji } from "@/lib/emoji/data";
 import {
   STATUS_CLEAR_LABEL,
   STATUS_TEXT_MAX,
@@ -129,7 +130,7 @@ export function StatusDialog({
             <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
               <Tooltip label={emoji ? "Change emoji" : "Add an emoji"}>
                 <PopoverTrigger asChild>
-                  <Button type="button" size="icon" variant="secondary" title="" aria-label={emoji ? `Emoji ${emoji}. Change it` : "Add an emoji"}>
+                  <Button type="button" size="icon" variant="secondary" title="" aria-label={emoji ? `Emoji ${emoji}. Change it` : "Add an emoji"} onPointerEnter={preloadEmoji} onFocus={preloadEmoji}>
                     {emoji ? <span className="text-title-sm leading-none">{emoji}</span> : <Smile className="h-4 w-4" />}
                   </Button>
                 </PopoverTrigger>

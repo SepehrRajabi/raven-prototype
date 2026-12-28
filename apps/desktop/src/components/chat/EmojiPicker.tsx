@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { Clock, Coffee, Flag, Heart, Leaf, Lightbulb, Plane, Search, Smile, Trophy } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Tooltip } from "@/components/ui/tooltip";
+import { emojiBlocks, FIRST_BLOCKS } from "@/lib/emoji/blocks";
 import { loadEmoji, searchEmoji, withTone, type EmojiData, type EmojiEntry } from "@/lib/emoji/data";
 import { recentEmoji, recordEmoji, setSkinTone, skinTone } from "@/lib/emoji/prefs";
 import { cn } from "@/lib/utils";
@@ -31,14 +33,33 @@ export function EmojiPicker({ onPick, autoFocus = false }: { onPick: (emoji: str
   const [preview, setPreview] = useState<{ entry: EmojiEntry; emoji: string }>();
   const [current, setCurrent] = useState("Smileys and people");
   const [active, setActive] = useState(0);
+  // Blocks of rows that came near the view. They stay drawn until the picker closes.
+  const [drawn, setDrawn] = useState<ReadonlySet<string>>(() => new Set());
   const input = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLDivElement>(null);
+  const observer = useRef<IntersectionObserver>(undefined);
+  const draw = useCallback((keys: string[]) => setDrawn((current) => keys.every((key) => current.has(key)) ? current : new Set([...current, ...keys])), []);
   useEffect(() => {
     let alive = true;
     void loadEmoji().then((value) => { if (alive) setData(value); });
     if (autoFocus) input.current?.focus();
     return () => { alive = false; };
   }, [autoFocus]);
+  useEffect(() => {
+    const root = grid.current;
+    if (!root || typeof IntersectionObserver === "undefined") return;
+    // Draw a block once it is within a few rows of the view, so scrolling rarely reaches an empty one.
+    const watcher = new IntersectionObserver((entries) => {
+      const keys = entries.filter((entry) => entry.isIntersecting).map((entry) => (entry.target as HTMLElement).dataset.block ?? "");
+      if (keys.length > 0) draw(keys);
+    }, { root, rootMargin: "480px 0px" });
+    observer.current = watcher;
+    return () => { watcher.disconnect(); observer.current = undefined; };
+  }, [draw]);
+  useEffect(() => {
+    // Watching a block twice is harmless, so this simply picks up blocks added since.
+    for (const block of grid.current?.querySelectorAll<HTMLElement>("[data-block][data-pending]") ?? []) observer.current?.observe(block);
+  });
   const searching = query.trim() !== "";
   const recentEntries = recent.flatMap((emoji) => {
     const entry = data?.list.find((item) => item.emoji === emoji || item.skins?.includes(emoji));
@@ -51,15 +72,23 @@ export function EmojiPicker({ onPick, autoFocus = false }: { onPick: (emoji: str
       name: category.name,
       items: category.name === "Recent" ? recentEntries : (data?.list ?? []).filter((entry) => category.groups.includes(entry.group)).map((entry) => ({ entry, emoji: withTone(entry, tone) })),
     }));
+  const blocks = emojiBlocks(sections);
+  const order = blocks.flat();
+  const first = new Set(order.slice(0, FIRST_BLOCKS).map((block) => block.key));
+  // Without an observer (tests, very old engines) everything is drawn, as before.
+  const isDrawn = (key: string) => searching || typeof IntersectionObserver === "undefined" || first.has(key) || drawn.has(key);
   const pick = (emoji: string) => { recordEmoji(emoji); onPick(emoji); };
   const cells = () => Array.from(grid.current?.querySelectorAll<HTMLButtonElement>("button[data-emoji]") ?? []);
   const gridKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key.startsWith("Arrow")) {
       event.preventDefault();
-      const all = cells();
-      const next = neighbour(all, event.currentTarget, event.key);
+      // The blocks on either side must exist before looking for the next cell.
+      const here = order.findIndex((block) => block.key === event.currentTarget.dataset.block);
+      const around = [order[here - 1], order[here + 1]].filter((block) => block && !isDrawn(block.key)).map((block) => block.key);
+      if (around.length > 0) flushSync(() => draw(around));
+      const next = neighbour(cells(), event.currentTarget, event.key);
       if (next) {
-        setActive(all.indexOf(next as HTMLButtonElement));
+        setActive(Number(next.dataset.index));
         next.focus();
         next.scrollIntoView({ block: "nearest" });
       } else if (event.key === "ArrowUp") {
@@ -71,12 +100,13 @@ export function EmojiPicker({ onPick, autoFocus = false }: { onPick: (emoji: str
   };
   const jumpTo = (name: string) => {
     setQuery(""); setCurrent(name);
+    // Draw the start of the section now, so the jump never lands on empty rows.
+    draw(blocks.find((section) => section[0]?.section === name)?.slice(0, 2).map((block) => block.key) ?? []);
     requestAnimationFrame(() => {
       const section = Array.from(grid.current?.querySelectorAll<HTMLElement>("section") ?? []).find((item) => item.dataset.section === name);
       if (section && grid.current) grid.current.scrollTop = section.offsetTop;
     });
   };
-  let index = 0;
   return (
     // 8 columns of 40px, 12px in front and room on the other side for the scrollbar.
     <div className="relative flex max-h-[var(--radix-popover-content-available-height,100vh)] w-[356px] flex-col">
@@ -118,27 +148,33 @@ export function EmojiPicker({ onPick, autoFocus = false }: { onPick: (emoji: str
         const visible = passed[passed.length - 1] ?? all[0];
         if (visible?.dataset.section) setCurrent(visible.dataset.section);
       }}>
-        {sections.map((section) => <section key={section.name} data-section={section.name} style={{ contentVisibility: "auto", containIntrinsicSize: `auto ${Math.ceil(section.items.length / 8) * 40 + 28}px` }}>
+        {sections.map((section, sectionIndex) => <section key={section.name} data-section={section.name}>
           {section.name !== "Search" ? <h3 className="sticky top-0 z-10 bg-popover pb-1 pt-2 text-caption font-medium text-muted-foreground">{section.name}</h3> : null}
-          <div className="grid grid-cols-[repeat(8,40px)]">{section.items.map(({ entry, emoji }) => {
-            const cellIndex = index++;
-            return <button
-              key={emoji}
-              data-emoji
-              type="button"
-              aria-label={entry.label}
-              tabIndex={active === cellIndex ? 0 : -1}
-              className="group/cell flex h-10 w-10 items-center justify-center rounded-control text-[26px] leading-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
-              onClick={() => pick(emoji)}
-              onMouseEnter={() => setPreview({ entry, emoji })}
-              onMouseLeave={() => setPreview(undefined)}
-              onFocus={() => { setActive(cellIndex); setPreview({ entry, emoji }); }}
-              onBlur={() => setPreview(undefined)}
-              onKeyDown={gridKey}
-            >
-              <span className="transition-transform duration-150 group-hover/cell:scale-[1.12] motion-reduce:transition-none">{emoji}</span>
-            </button>;
-          })}</div>
+          {blocks[sectionIndex].map((block) => {
+            const shown = isDrawn(block.key);
+            // An undrawn block keeps its height, so the scrollbar and category jumps stay right.
+            return <div key={block.key} data-block={block.key} data-pending={shown ? undefined : ""} className="grid grid-cols-[repeat(8,40px)]" style={shown ? undefined : { height: block.height }}>{shown ? block.items.map(({ entry, emoji }, offset) => {
+              const cellIndex = block.start + offset;
+              return <button
+                key={emoji}
+                data-emoji
+                data-block={block.key}
+                data-index={cellIndex}
+                type="button"
+                aria-label={entry.label}
+                tabIndex={active === cellIndex ? 0 : -1}
+                className="group/cell flex h-10 w-10 items-center justify-center rounded-control text-[26px] leading-none transition-colors hover:bg-secondary focus-visible:bg-secondary"
+                onClick={() => pick(emoji)}
+                onMouseEnter={() => setPreview({ entry, emoji })}
+                onMouseLeave={() => setPreview(undefined)}
+                onFocus={() => { setActive(cellIndex); setPreview({ entry, emoji }); }}
+                onBlur={() => setPreview(undefined)}
+                onKeyDown={gridKey}
+              >
+                <span className="transition-transform duration-150 group-hover/cell:scale-[1.12] motion-reduce:transition-none">{emoji}</span>
+              </button>;
+            }) : null}</div>;
+          })}
         </section>)}
         {data && searching && sections[0].items.length === 0 ? <p className="py-10 text-center text-small text-muted-foreground">No emoji found</p> : null}
       </div>

@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import { canShow, messageExcerpt, onlyPictures, summaryOf } from "@/lib/chat/attachments";
 import type { ReactionLimits } from "@/lib/chat/attachments";
 import { personStyle } from "@/lib/personColor";
+import { preloadEmoji } from "@/lib/emoji/data";
 import { recentEmoji, recordEmoji } from "@/lib/emoji/prefs";
 import { bodyDirection, timePlace, type Direction, type TimePlace } from "@/lib/chat/timePlacement";
 import { failureText } from "@/lib/chat/errors";
@@ -474,7 +475,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
     <div data-mine={mine || undefined} className={cn("raven-message-actions flex shrink-0 items-center self-center", menuOpen || reactionOpen ? "opacity-100" : "pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100")}>
       {canReact ? <Popover open={reactionOpen} onOpenChange={setReactionOpen}>
         <Tooltip label="React"><PopoverTrigger asChild>
-          <button type="button" aria-label="React" className="flex h-7 w-7 items-center justify-center rounded-control text-subtle transition-colors hover:bg-secondary hover:text-foreground"><SmilePlus className="h-4 w-4" /></button>
+          <button type="button" aria-label="React" onPointerEnter={preloadEmoji} onFocus={preloadEmoji} className="flex h-7 w-7 items-center justify-center rounded-control text-subtle transition-colors hover:bg-secondary hover:text-foreground"><SmilePlus className="h-4 w-4" /></button>
         </PopoverTrigger></Tooltip>
         {/* The whole drawer at once, with the emoji you used lately first. */}
         <PopoverContent side="top" align={mine ? "end" : "start"} className="w-auto p-0" onCloseAutoFocus={returnFocusToKeyboardOnly}>
