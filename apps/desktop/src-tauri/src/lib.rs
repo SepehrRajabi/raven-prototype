@@ -35,6 +35,8 @@ mod pip_window;
 pub mod overlay;
 #[cfg(not(mobile))]
 pub mod push_to_talk;
+#[cfg(not(mobile))]
+mod sandbox;
 mod secrets;
 #[cfg(not(mobile))]
 mod startup;
@@ -151,6 +153,8 @@ pub fn run() {
             library::read_ravenpack,
             #[cfg(not(mobile))]
             activity::activity_running_apps,
+            #[cfg(not(mobile))]
+            activity::activity_unavailable,
             #[cfg(not(mobile))]
             theme_files::open_theme_file,
             #[cfg(not(mobile))]

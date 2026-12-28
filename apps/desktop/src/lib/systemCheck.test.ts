@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { describePart, installMissing, reportText, type CheckedPart, type SystemCheck } from "./systemCheck";
 
 const part = (over: Partial<CheckedPart>): CheckedPart => ({ part: "screenShare", works: false, value: "", missing: [], detail: "", ...over });
-const check = (over: Partial<SystemCheck> = {}): SystemCheck => ({ parts: [], distro: ["arch"], desktop: ["hyprland"], softwareDrawing: false, ...over });
+const check = (over: Partial<SystemCheck> = {}): SystemCheck => ({ parts: [], distro: ["arch"], desktop: ["hyprland"], softwareDrawing: false, flatpak: false, ...over });
 
 describe("installMissing", () => {
   test("names each package once, for the distribution's family", () => {
@@ -24,6 +24,22 @@ describe("installMissing", () => {
 });
 
 describe("describePart", () => {
+  test("in a Flatpak, what the Flatpak brings is not the system's to install", () => {
+    const flatpak = check({ flatpak: true });
+    const share = describePart(part({ missing: ["portal", "pipewiresrc"] }), flatpak);
+    expect(share.install).toBe("sudo pacman -S --needed xdg-desktop-portal xdg-desktop-portal-hyprland");
+    expect(share.fix).toContain("flatpak update");
+    const sound = describePart(part({ part: "systemAudio", missing: ["pwRecord", "pwDump"] }), flatpak);
+    expect(sound.install).toBeNull();
+    expect(sound.fix).toContain("flatpak update");
+    const gifs = describePart(part({ part: "video", missing: ["matroskademux"] }), flatpak);
+    expect(gifs.install).toBeNull();
+    expect(gifs.fix).toContain("flatpak update");
+    // The portal alone is outside the Flatpak.
+    expect(describePart(part({ missing: ["portal"] }), flatpak).fix).not.toContain("flatpak update");
+    expect(describePart(part({ part: "passwordStore", missing: ["passwordStore"] }), flatpak).install).toBe("sudo pacman -S --needed gnome-keyring");
+  });
+
   test("names every missing half of screen sharing and what still works", () => {
     const { problem, install } = describePart(part({ missing: ["portal", "pipewiresrc"] }), check());
     expect(problem).toContain("portal");

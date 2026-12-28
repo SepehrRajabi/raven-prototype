@@ -6,6 +6,8 @@
 #   .rpm (el10)         RHEL 10, AlmaLinux 10, Rocky Linux 10 (needs EPEL and CRB for the tray)
 #   .rpm (opensuse)     openSUSE Leap 16 and Tumbleweed
 #   .pkg.tar.zst        Arch Linux and derivatives
+#   .flatpak            any distro with Flatpak: the .deb's binary on the GNOME runtime
+#                       (infra/release/flatpak)
 #
 # Every package is then installed on the releases it is meant for, and the binary is
 # checked for libraries or glibc symbols that are missing there.
@@ -25,6 +27,7 @@ on:
     paths:
       - ".github/workflows/linux-packages.yml"
       - "infra/release/linux/**"
+      - "infra/release/flatpak/**"
       - "apps/desktop/src-tauri/**"
       - "apps/desktop/package.json"
       - "apps/desktop/bun.lock"
@@ -32,6 +35,7 @@ on:
     paths:
       - ".github/workflows/linux-packages.yml"
       - "infra/release/linux/**"
+      - "infra/release/flatpak/**"
       - "apps/desktop/src-tauri/**"
       - "apps/desktop/package.json"
       - "apps/desktop/bun.lock"
@@ -203,10 +207,53 @@ jobs:
           fi
           echo "All $(wc -l < ldd.txt) shared libraries resolve."
 
+  # The .deb's binary repackaged on the GNOME runtime, then installed and checked inside
+  # its own sandbox.
+  flatpak:
+    name: Build and check the Flatpak
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    env:
+      # flathub/shared-modules, for the tray library the runtime lacks.
+      SHARED_MODULES: 34add58f536223b780a3c9f077980cdaa51fc81f
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-debian
+          path: pkg
+      - name: Prepare the sources
+        id: prepare
+        run: |
+          set -eu
+          cp pkg/*.deb infra/release/flatpak/raven.deb
+          git clone --filter=blob:none https://github.com/flathub/shared-modules infra/release/flatpak/shared-modules
+          git -C infra/release/flatpak/shared-modules checkout --quiet "$SHARED_MODULES"
+          version=$(sed -n 's/^  "version": "\([^"]*\)",$/\1/p' apps/desktop/src-tauri/tauri.conf.json)
+          test -n "$version"
+          echo "bundle=Raven_${version}_x86_64.flatpak" >> "$GITHUB_OUTPUT"
+      - uses: flathub-infra/flatpak-github-actions/flatpak-builder@933e9e8ca36e85046ebca8e211f0785c6becac40
+        with:
+          manifest-path: infra/release/flatpak/app.raven.desktop.yml
+          bundle: ${{ steps.prepare.outputs.bundle }}
+          cache-key: flatpak-${{ hashFiles('infra/release/flatpak/app.raven.desktop.yml') }}
+          upload-artifact: false
+      - name: Check inside the sandbox
+        run: infra/release/flatpak/check.sh "${{ steps.prepare.outputs.bundle }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-flatpak
+          path: ${{ steps.prepare.outputs.bundle }}
+          if-no-files-found: error
+
   attach:
     name: Publish on the GitHub release
     if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.attach_to_release)
-    needs: install
+    needs: [install, flatpak]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

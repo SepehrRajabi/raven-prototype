@@ -100,6 +100,15 @@ export function canDetectActivity() {
   return isTauriRuntime();
 }
 
+let unavailable: Promise<string | null> | undefined;
+
+/** Why this computer can't see which apps are open even in the desktop app (inside a Flatpak), or null. Asked once. */
+export function activityUnavailable(): Promise<string | null> {
+  if (!isTauriRuntime()) return Promise.resolve(null);
+  unavailable ??= invoke<string | null>("activity_unavailable").catch(() => null);
+  return unavailable;
+}
+
 /** The apps open right now, by name. Empty outside the desktop app. */
 export async function listRunningApps(): Promise<RunningApp[]> {
   if (!isTauriRuntime()) return [];

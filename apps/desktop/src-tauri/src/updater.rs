@@ -29,6 +29,7 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 const DOWNLOAD_ATTEMPTS: u32 = 3;
 const UNPACKED_APPIMAGE: &str = "Raven is running from an unpacked AppImage, so it can’t update itself.";
+const FLATPAK: &str = "Raven was installed with Flatpak, so it can’t replace itself. Install the new version’s .flatpak file the way you installed this one.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -240,9 +241,9 @@ impl UpdaterRuntime {
         let Some(found) = found else {
             return Err("There is no update to download. Check for updates first.".to_string());
         };
-        if !can_replace_itself() {
+        if let Err(reason) = can_replace_itself() {
             return Ok(self.update(|state| {
-                state.snapshot.error = Some(UNPACKED_APPIMAGE.to_string());
+                state.snapshot.error = Some(reason.to_string());
             }));
         }
         self.update(|state| {
@@ -327,9 +328,7 @@ impl UpdaterRuntime {
         if engine_in_call(&self.0.app) {
             return Err("Raven can’t restart while you are in a call.".to_string());
         }
-        if !can_replace_itself() {
-            return Err(UNPACKED_APPIMAGE.to_string());
-        }
+        can_replace_itself().map_err(str::to_string)?;
         let (found, bytes) = {
             let state = self.0.state.lock().expect("updater state poisoned");
             match (state.found.clone(), state.bytes.clone()) {
@@ -415,20 +414,25 @@ fn is_signature_failure(error: &tauri_plugin_updater::Error) -> bool {
     )
 }
 
-/// Whether the updater can put the new version in place of this one. On Linux an AppImage
-/// is replaced through the file `$APPIMAGE` names. Run from an unpacked AppImage that
-/// variable is unset, and the plugin would write the whole new AppImage over the program
-/// inside the folder, nesting one AppImage in the other. Packages install through the
-/// package manager and need neither.
-fn can_replace_itself() -> bool {
+/// Whether the updater can put the new version in place of this one, and why not. On
+/// Linux an AppImage is replaced through the file `$APPIMAGE` names. Run from an unpacked
+/// AppImage that variable is unset, and the plugin would write the whole new AppImage over
+/// the program inside the folder, nesting one AppImage in the other. Packages install
+/// through the package manager and need neither. The Flatpak carries the .deb's binary,
+/// which calls itself a .deb, but only Flatpak can replace what is inside its sandbox.
+fn can_replace_itself() -> Result<(), &'static str> {
     if !cfg!(target_os = "linux") {
-        return true;
+        return Ok(());
+    }
+    if crate::sandbox::in_flatpak() {
+        return Err(FLATPAK);
     }
     let appimage = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from);
-    replaces_itself_on_linux(
-        tauri::utils::platform::bundle_type(),
-        appimage.as_deref(),
-    )
+    if replaces_itself_on_linux(tauri::utils::platform::bundle_type(), appimage.as_deref()) {
+        Ok(())
+    } else {
+        Err(UNPACKED_APPIMAGE)
+    }
 }
 
 fn replaces_itself_on_linux(

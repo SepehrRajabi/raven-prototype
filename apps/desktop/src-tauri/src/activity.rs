@@ -28,6 +28,18 @@ pub async fn activity_running_apps() -> Result<Vec<RunningApp>, String> {
         .map_err(|err| format!("Couldn't list open apps: {err}"))?
 }
 
+/// Why this computer can't see which apps are open, or nothing when it can. The page asks
+/// once, to say so beside the switch instead of failing every 15 seconds.
+#[tauri::command]
+pub fn activity_unavailable() -> Option<String> {
+    crate::sandbox::in_flatpak().then(|| FLATPAK_HIDES_APPS.to_string())
+}
+
+/// Flatpak starts Raven in a sandbox of its own, where /proc shows only Raven's processes
+/// and the host's app menu is not there to compare them with.
+const FLATPAK_HIDES_APPS: &str =
+    "Raven installed with Flatpak can’t see which apps are open: Flatpak keeps it from looking at other programs.";
+
 fn tidy(apps: Result<Vec<RunningApp>, String>) -> Result<Vec<RunningApp>, String> {
     let mut apps: Vec<RunningApp> = apps?
         .into_iter()
@@ -184,6 +196,9 @@ mod platform {
     use super::{linux, RunningApp};
 
     pub fn running_apps() -> Result<Vec<RunningApp>, String> {
+        if crate::sandbox::in_flatpak() {
+            return Err(super::FLATPAK_HIDES_APPS.to_string());
+        }
         let uid = unsafe { libc::getuid() };
         linux::running_apps(std::path::Path::new("/proc"), uid, &linux::entry_dirs(|name| std::env::var_os(name)))
     }

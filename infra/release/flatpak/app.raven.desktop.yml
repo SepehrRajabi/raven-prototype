@@ -1,0 +1,79 @@
+# Raven's desktop app as a Flatpak.
+#
+# It repackages the .deb that linux-packages.yml builds on Ubuntu 22.04: the same binary,
+# run on the GNOME runtime, which brings WebKitGTK, GTK, GStreamer, PipeWire and Mesa.
+# Nothing from the host's libraries is loaded, so a host library that is too old or too
+# new for the rest (the libwayland and Mesa mismatch of the 0.1.12 AppImage) can't occur.
+#
+# The tray library is not in the GNOME runtime and is built from Flathub's shared modules,
+# fetched at the commit SHARED_MODULES names in linux-packages.yml.
+#
+# CI copies the .deb next to this file as raven.deb and runs flatpak-builder. Locally:
+#
+#   git clone https://github.com/flathub/shared-modules infra/release/flatpak/shared-modules
+#   git -C infra/release/flatpak/shared-modules checkout <SHARED_MODULES>
+#   cp Raven_<version>_amd64.deb infra/release/flatpak/raven.deb
+#   flatpak run org.flatpak.Builder --user --install --force-clean \
+#     --install-deps-from=flathub .flatpak-build infra/release/flatpak/app.raven.desktop.yml
+#   flatpak run app.raven.desktop
+#
+# See "Flatpak" in docs/linux.md for what works differently inside the sandbox.
+id: app.raven.desktop
+runtime: org.gnome.Platform
+runtime-version: "51"
+sdk: org.gnome.Sdk
+command: raven-desktop
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  # X11, which is XWayland on a Wayland desktop, as the AppImage does by default:
+  # push to talk and the media hotkeys grab keys through X11, and WebKitGTK on native
+  # Wayland still fails on some drivers (tauri-apps/tauri#8541). With
+  # `flatpak override --user --socket=wayland --env=GDK_BACKEND=wayland app.raven.desktop`
+  # Raven uses native Wayland instead.
+  - --socket=x11
+  - --socket=pulseaudio
+  # Cameras, which Raven opens through V4L2, and the graphics card.
+  - --device=all
+  # Sharing the computer's sound: pw-record and pw-dump talk to PipeWire directly.
+  - --filesystem=xdg-run/pipewire-0
+  # The tray icon. The tray host outside the sandbox reads the icon from this folder.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --filesystem=xdg-run/tray-icon:create
+  - --talk-name=org.freedesktop.Notifications
+  # The sign-in is kept in the system's password store (Secret Service).
+  - --talk-name=org.freedesktop.secrets
+  # Files downloaded from chat go to Downloads unless the person picks a folder each time,
+  # and "Show in folder" asks the file manager to point at them.
+  - --filesystem=xdg-download
+  - --talk-name=org.freedesktop.FileManager1
+
+modules:
+  # Raven loads it while running, for the tray icon.
+  - shared-modules/libayatana-appindicator/libayatana-appindicator-gtk3.json
+
+  - name: raven
+    buildsystem: simple
+    sources:
+      - type: file
+        path: raven.deb
+      - type: file
+        path: app.raven.desktop.metainfo.xml
+    build-commands:
+      - ar x raven.deb
+      - tar -xf data.tar.*
+      - install -Dm755 usr/bin/raven-desktop /app/bin/raven-desktop
+      # Resources (THIRD-PARTY-NOTICES.md). Tauri looks for them in ../lib/Raven beside the binary.
+      - mkdir -p /app/lib && cp -a usr/lib/Raven /app/lib/
+      - |
+        set -eu
+        desktop=$(find usr/share/applications -name '*.desktop' | head -n 1)
+        sed -i 's/^Icon=.*/Icon=app.raven.desktop/' "$desktop"
+        install -Dm644 "$desktop" /app/share/applications/app.raven.desktop.desktop
+        for icon in usr/share/icons/hicolor/*/apps/*.png; do
+          size=${icon#usr/share/icons/hicolor/}
+          size=${size%%/*}
+          install -Dm644 "$icon" "/app/share/icons/hicolor/$size/apps/app.raven.desktop.png"
+        done
+      - install -Dm644 app.raven.desktop.metainfo.xml /app/share/metainfo/app.raven.desktop.metainfo.xml

@@ -91,4 +91,44 @@ If a plugin is installed and Raven still calls it missing, GStreamer may have fa
 
 ### The AppImage
 
-The AppImage carries GStreamer's core library, because WebKit does not start without it, but no plugins. When your system has GStreamer, Raven uses the system's core, plugins and GLib instead. If Raven itself misbehaves with them, start it with `RAVEN_GSTREAMER=bundled` to keep to the libraries in the AppImage; GIFs and video stickers then stay still. The `.deb` and `.rpm` packages always use the system's GStreamer.
+The AppImage carries GStreamer's core library, because WebKit does not start without it, but no plugins. When your system has GStreamer, Raven uses the system's core, plugins and GLib instead. If Raven itself misbehaves with them, start it with `RAVEN_GSTREAMER=bundled` to keep to the libraries in the AppImage; GIFs and video stickers then stay still. The `.deb` and `.rpm` packages always use the system's GStreamer. The Flatpak brings its own, with the plugins Raven needs, so there is nothing to install.
+
+## Flatpak
+
+The `.flatpak` on each GitHub release is the same program as the `.deb`, run on Flathub's GNOME runtime. The runtime brings WebKitGTK, GTK, GStreamer with its plugins, PipeWire's tools and the graphics libraries, so nothing has to match the libraries on your system, and nothing needs installing apart from Flatpak itself.
+
+Install it from the downloaded file. The runtime comes from Flathub, which has to be added once:
+
+```bash
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user Raven_X.Y.Z_x86_64.flatpak
+```
+
+**Updates.** Raven installed this way does not update itself. It still says when a new version is out; install the new `.flatpak` the same way. `flatpak update` keeps the runtime up to date, but not Raven itself, because a file installed by hand has no repository to update from.
+
+### What works differently
+
+- **What you're using** is not available. Flatpak starts Raven in a sandbox that shows it only its own programs, so Raven can't see which apps are open. Settings › Status says so.
+- **The window goes through X11**, as with the AppImage: XWayland on a Wayland desktop, because push to talk and the media hotkeys need X11. For native Wayland: `flatpak override --user --socket=wayland --env=GDK_BACKEND=wayland app.raven.desktop`. Wayland doesn't let apps grab keys for the whole desktop, so push to talk and the media hotkeys may then stop working.
+- **NVIDIA's driver** reaches the sandbox as a Flatpak extension, `org.freedesktop.Platform.GL.nvidia-<version>`, which has to match the driver version exactly. `flatpak update` installs it. Right after a driver update, until Flathub has the matching extension, Raven draws without the graphics card or does not start.
+- **Pasting a file** copied in your file manager works only for files in Downloads, the one folder the sandbox can read. Pick the file with the message box's button instead: the file picker lets Raven read the file you choose.
+- **Settings › System check** names the system around the Flatpak. The screen-sharing portal and the password store are still the system's: install them as the page says. GStreamer and PipeWire's tools come with the Flatpak; if the page says one is missing, update and report it.
+
+### What it may use
+
+Flatpak shows these permissions before installing. Each is for:
+
+| Permission | What Raven uses it for |
+| --- | --- |
+| Network | Your Raven server, calls, link previews you turned on |
+| X11 | The window, push to talk and the media hotkeys |
+| PulseAudio | Microphone and speakers |
+| All devices | Cameras and the graphics card |
+| PipeWire (`xdg-run/pipewire-0`) | Sharing what your computer plays |
+| `org.kde.StatusNotifierWatcher`, `xdg-run/tray-icon` | The tray icon |
+| `org.freedesktop.Notifications` | Notifications |
+| `org.freedesktop.secrets` | Keeping your sign-in in the system's password store |
+| Downloads folder (`xdg-download`) | Saving files you download from chat |
+| `org.freedesktop.FileManager1` | "Show in folder" for a downloaded file |
+
+Outside Downloads, Raven reaches files only through the system's file picker, which lets it read or write the file you pick and nothing else.
