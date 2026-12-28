@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { Clock, Coffee, Flag, Heart, Leaf, Lightbulb, Plane, Search, Smile, Trophy } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Tooltip } from "@/components/ui/tooltip";
-import { emojiBlocks, FIRST_BLOCKS } from "@/lib/emoji/blocks";
+import { blockKey, emojiBlocks, FILL_AFTER_MS, FILL_EVERY_MS, FIRST_BLOCKS } from "@/lib/emoji/blocks";
 import { loadEmoji, searchEmoji, withTone, type EmojiData, type EmojiEntry } from "@/lib/emoji/data";
 import { recentEmoji, recordEmoji, setSkinTone, skinTone } from "@/lib/emoji/prefs";
 import { cn } from "@/lib/utils";
@@ -33,11 +33,12 @@ export function EmojiPicker({ onPick, autoFocus = false }: { onPick: (emoji: str
   const [preview, setPreview] = useState<{ entry: EmojiEntry; emoji: string }>();
   const [current, setCurrent] = useState("Smileys and people");
   const [active, setActive] = useState(0);
-  // Blocks of rows that came near the view. They stay drawn until the picker closes.
+  // Blocks of rows that came near the view or were filled in since. They stay drawn until the picker closes.
   const [drawn, setDrawn] = useState<ReadonlySet<string>>(() => new Set());
   const input = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const observer = useRef<IntersectionObserver>(undefined);
+  const fillFrom = useRef(0);
   const draw = useCallback((keys: string[]) => setDrawn((current) => keys.every((key) => current.has(key)) ? current : new Set([...current, ...keys])), []);
   useEffect(() => {
     let alive = true;
@@ -77,6 +78,14 @@ export function EmojiPicker({ onPick, autoFocus = false }: { onPick: (emoji: str
   const first = new Set(order.slice(0, FIRST_BLOCKS).map((block) => block.key));
   // Without an observer (tests, very old engines) everything is drawn, as before.
   const isDrawn = (key: string) => searching || typeof IntersectionObserver === "undefined" || first.has(key) || drawn.has(key);
+  const waiting = order.find((block) => !isDrawn(block.key))?.key;
+  useEffect(() => {
+    // A screen reader lists only what is drawn, so the rest follows, in steps too small to notice.
+    if (!waiting) return;
+    fillFrom.current ||= performance.now() + FILL_AFTER_MS;
+    const timer = setTimeout(() => draw([waiting]), Math.max(FILL_EVERY_MS, fillFrom.current - performance.now()));
+    return () => clearTimeout(timer);
+  }, [draw, waiting]);
   const pick = (emoji: string) => { recordEmoji(emoji); onPick(emoji); };
   const cells = () => Array.from(grid.current?.querySelectorAll<HTMLButtonElement>("button[data-emoji]") ?? []);
   const gridKey = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -100,8 +109,9 @@ export function EmojiPicker({ onPick, autoFocus = false }: { onPick: (emoji: str
   };
   const jumpTo = (name: string) => {
     setQuery(""); setCurrent(name);
-    // Draw the start of the section now, so the jump never lands on empty rows.
-    draw(blocks.find((section) => section[0]?.section === name)?.slice(0, 2).map((block) => block.key) ?? []);
+    // Draw the start of the section now, so the jump never lands on empty rows. By name:
+    // during a search the blocks at hand are only the results.
+    draw([blockKey(name, 0), blockKey(name, 1)]);
     requestAnimationFrame(() => {
       const section = Array.from(grid.current?.querySelectorAll<HTMLElement>("section") ?? []).find((item) => item.dataset.section === name);
       if (section && grid.current) grid.current.scrollTop = section.offsetTop;
