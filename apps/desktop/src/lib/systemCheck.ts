@@ -2,7 +2,7 @@
 // `src-tauri/src/system_check.rs`, which looks only when it is asked.
 
 import { invoke } from "@tauri-apps/api/core";
-import { installCommand } from "@/lib/library/webmPlayback";
+import { FLATPAK_FIX, installCommand } from "@/lib/library/webmPlayback";
 
 export type SystemPart = "webView" | "display" | "drawing" | "video" | "screenShare" | "systemAudio" | "sound" | "passwordStore";
 
@@ -66,9 +66,6 @@ PACKAGES.pwDump = PACKAGES.pwRecord;
 
 /** What Raven's Flatpak brings with it, so installing the system's package does not help. */
 const IN_FLATPAK = new Set(["gstLaunch", "pipewiresrc", "pwRecord", "pwDump"]);
-
-const FLATPAK_FIX =
-  "Raven’s Flatpak brings GStreamer and PipeWire’s tools with it, so this shouldn’t be missing. Update Raven with flatpak update, then restart it. If it stays, report it with the text below.";
 
 const MANAGERS: Record<keyof Packages, string> = {
   arch: "sudo pacman -S --needed",

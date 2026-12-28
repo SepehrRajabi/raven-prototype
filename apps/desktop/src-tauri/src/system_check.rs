@@ -52,7 +52,7 @@ impl CheckedPart {
 #[serde(rename_all = "camelCase")]
 pub struct SystemCheck {
     pub parts: Vec<CheckedPart>,
-    /// `ID` and `ID_LIKE` of /etc/os-release; empty away from Linux.
+    /// `ID` and `ID_LIKE` of the system's os-release; empty away from Linux.
     pub distro: Vec<String>,
     /// The desktops named in XDG_CURRENT_DESKTOP, in lower case; empty away from Linux.
     pub desktop: Vec<String>,
@@ -110,7 +110,7 @@ fn run(display: String) -> SystemCheck {
 
     #[cfg(target_os = "linux")]
     let (distro, desktop, software_drawing) = (
-        crate::video_playback::distro_ids(&os_release()),
+        crate::video_playback::distro_ids(&crate::sandbox::host_os_release()),
         std::env::var("XDG_CURRENT_DESKTOP")
             .unwrap_or_default()
             .split(':')
@@ -122,14 +122,6 @@ fn run(display: String) -> SystemCheck {
     #[cfg(not(target_os = "linux"))]
     let (distro, desktop, software_drawing) = (Vec::new(), Vec::new(), None);
     SystemCheck { parts, distro, desktop, software_drawing, flatpak: crate::sandbox::in_flatpak() }
-}
-
-/// The system's own os-release. Inside a Flatpak /etc/os-release names the runtime, and
-/// Flatpak shows the host's at /run/host/os-release.
-#[cfg(target_os = "linux")]
-fn os_release() -> String {
-    let host = crate::sandbox::in_flatpak().then(|| std::fs::read_to_string("/run/host/os-release").ok()).flatten();
-    host.or_else(|| std::fs::read_to_string("/etc/os-release").ok()).unwrap_or_default()
 }
 
 fn sound() -> CheckedPart {

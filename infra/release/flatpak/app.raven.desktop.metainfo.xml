@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- AppStream metadata: what software centres show about Raven's Flatpak.
-     Add a <release> for every version, newest first. -->
+     The manifest fills in @VERSION@ and @DATE@ from the .deb. -->
 <component type="desktop-application">
   <id>app.raven.desktop</id>
   <launchable type="desktop-id">app.raven.desktop.desktop</launchable>
@@ -37,11 +37,11 @@
     <control>keyboard</control>
   </supports>
   <requires>
-    <display_length compare="ge">980</display_length>
+    <display_length compare="ge" side="shortest">700</display_length>
   </requires>
   <releases>
-    <release version="0.1.13" date="2026-12-24">
-      <url type="details">https://github.com/raven-collective/raven-prototype/blob/main/docs/release-notes/0.1.13.md</url>
+    <release version="@VERSION@" date="@DATE@">
+      <url type="details">https://github.com/raven-collective/raven-prototype/blob/main/docs/release-notes/@VERSION@.md</url>
     </release>
   </releases>
 </component>

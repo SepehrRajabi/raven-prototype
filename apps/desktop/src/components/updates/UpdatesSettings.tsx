@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import { Download, RefreshCw, RotateCw } from "lucide-react";
+import { Download, ExternalLink, RefreshCw, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { parseInline, parseNotes, type NotesBlock } from "@/lib/releaseNotes";
-import { downloadPercent, formatUpdateBytes, releasesSince, updateStatusLine, type RavenUpdater } from "@/lib/updater";
+import { RELEASES_URL, downloadPercent, formatUpdateBytes, releasesSince, updateStatusLine, type RavenUpdater } from "@/lib/updater";
 import {
   SettingsHint,
   SettingsReadOnlyRow,
@@ -27,17 +27,17 @@ export function UpdatesSettingsPanel({ updater }: { updater: RavenUpdater }) {
   const error = updater.error || state.error || "";
 
   return (
-    <SettingsSection title={`Raven ${state.currentVersion}`} description="Raven tells you when a new version is out. It downloads and restarts only when you ask.">
+    <SettingsSection title={`Raven ${state.currentVersion}`} description={`Raven tells you when a new version is out. ${state.flatpak ? "Installed with Flatpak, it can’t replace itself: you install the new file." : "It downloads and restarts only when you ask."}`}>
       {error ? (
         <div role="alert" className="rounded-card bg-destructive/10 px-3.5 py-3 text-small">
           {error}
-          {available ? (
+          {available && !state.flatpak ? (
             <>
               {" "}
               <button
                 type="button"
                 className="underline underline-offset-2"
-                onClick={() => void invoke("plugin:opener|open_url", { url: available.downloadUrl }).catch(() => undefined)}
+                onClick={() => openUrl(available.downloadUrl)}
               >
                 Download the installer instead
               </button>
@@ -54,10 +54,17 @@ export function UpdatesSettingsPanel({ updater }: { updater: RavenUpdater }) {
               ? `Raven can’t restart while ${state.busyReason || "it is in use"}.`
               : state.phase === "downloading" && state.progress
                 ? `${formatUpdateBytes(state.progress.downloaded)}${state.progress.total ? ` of ${formatUpdateBytes(state.progress.total)}` : ""}`
-                : undefined
+                : state.flatpak && available
+                  ? `Download Raven_${available.version}_x86_64.flatpak and install it the way you installed this one.`
+                  : undefined
           }
           control={
-            state.phase === "ready" || state.phase === "installing" ? (
+            state.flatpak && state.phase === "available" ? (
+              <Button onClick={() => openUrl(RELEASES_URL)}>
+                <ExternalLink className="h-4 w-4" />
+                Open downloads
+              </Button>
+            ) : state.phase === "ready" || state.phase === "installing" ? (
               <Button disabled={state.busy || working} onClick={() => void updater.install()}>
                 <RotateCw className="h-4 w-4" />
                 {state.phase === "installing" ? "Restarting…" : "Restart to update"}
@@ -102,6 +109,10 @@ export function UpdatesSettingsPanel({ updater }: { updater: RavenUpdater }) {
         : null}
     </SettingsSection>
   );
+}
+
+function openUrl(url: string) {
+  void invoke("plugin:opener|open_url", { url }).catch(() => undefined);
 }
 
 function ReleaseNotes({ markdown }: { markdown: string }) {

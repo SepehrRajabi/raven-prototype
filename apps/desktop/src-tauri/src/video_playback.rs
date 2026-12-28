@@ -21,8 +21,11 @@ pub struct VideoPlayback {
     pub missing: Vec<String>,
     /// What the loader said, when the system's GStreamer does not load in the AppImage.
     pub detail: String,
-    /// `ID` and `ID_LIKE` of /etc/os-release, most specific first.
+    /// `ID` and `ID_LIKE` of the system's os-release, most specific first.
     pub distro: Vec<String>,
+    /// Raven runs from its Flatpak, whose runtime brings GStreamer: installing the system's
+    /// plugins changes nothing.
+    pub flatpak: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -67,12 +70,13 @@ pub(crate) fn check() -> VideoPlayback {
     static RESULT: std::sync::OnceLock<VideoPlayback> = std::sync::OnceLock::new();
     RESULT
         .get_or_init(|| {
-            let result = diagnose(
+            let mut result = diagnose(
                 std::env::var("RAVEN_GSTREAMER").ok().as_deref(),
                 &std::env::var("RAVEN_GSTREAMER_PROBLEM").unwrap_or_default(),
                 gstreamer::missing_elements(),
-                &std::fs::read_to_string("/etc/os-release").unwrap_or_default(),
+                &crate::sandbox::host_os_release(),
             );
+            result.flatpak = crate::sandbox::in_flatpak();
             if let Some(cause) = result.cause {
                 eprintln!(
                     "[raven] GIFs and video stickers stay still: {}. Missing GStreamer elements: {}. See docs/linux.md. {}",
@@ -105,7 +109,7 @@ fn diagnose(appimage: Option<&str>, problem: &str, missing: Option<Vec<String>>,
         _ if !loaded => PlaybackCause::NotInstalled,
         _ => PlaybackCause::MissingPlugins,
     };
-    VideoPlayback { ready: false, cause: Some(cause), missing, detail: problem.trim().to_string(), distro }
+    VideoPlayback { ready: false, cause: Some(cause), missing, detail: problem.trim().to_string(), distro, ..Default::default() }
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -225,5 +229,6 @@ mod tests {
         assert_eq!(json["cause"], "notInstalled");
         assert_eq!(json["missing"][0], "vp9dec");
         assert_eq!(json["ready"], false);
+        assert_eq!(json["flatpak"], false);
     }
 }

@@ -3,6 +3,7 @@ import { downloadPercent, formatUpdateBytes, releasesSince, updateStatusLine, ty
 
 const base: UpdaterSnapshot = {
   currentVersion: "0.1.0",
+  flatpak: false,
   phase: "idle",
   busy: false,
   busyReason: "",

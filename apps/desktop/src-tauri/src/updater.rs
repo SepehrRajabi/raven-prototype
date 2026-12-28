@@ -71,6 +71,9 @@ pub struct DownloadProgress {
 #[serde(rename_all = "camelCase")]
 pub struct UpdaterSnapshot {
     pub current_version: String,
+    /// Raven runs from its Flatpak, which it can't replace: the page then leads to the new
+    /// `.flatpak` rather than offering to download and restart.
+    pub flatpak: bool,
     pub phase: UpdatePhase,
     pub available: Option<AvailableUpdate>,
     pub progress: Option<DownloadProgress>,
@@ -107,6 +110,7 @@ pub fn initialize(app: &AppHandle) {
         state: Mutex::new(UpdaterState {
             snapshot: UpdaterSnapshot {
                 current_version: app.package_info().version.to_string(),
+                flatpak: crate::sandbox::in_flatpak(),
                 phase: UpdatePhase::Idle,
                 available: None,
                 progress: None,

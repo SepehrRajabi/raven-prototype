@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
-import { describeWebmProblem, onWebmProblem, type WebmProblem } from "@/lib/library/webmPlayback";
+import { FLATPAK_FIX, describeWebmProblem, onWebmProblem, type WebmProblem } from "@/lib/library/webmPlayback";
 
 const HIDDEN_KEY = "raven.webmProblemHidden";
 
@@ -90,6 +90,7 @@ export function WebmProblemNotice() {
 
 function Fix({ problem }: { problem: WebmProblem }) {
   if (problem.cause === "turnedOff") return <p>Start Raven without RAVEN_GSTREAMER to use it.</p>;
+  if (problem.flatpak) return <p>{FLATPAK_FIX}</p>;
   if (problem.cause === "incompatible") return <p>Update your system, then restart Raven. If it stays like this, report it with the text above.</p>;
   if (problem.cause === "webview") return <p>Update WebKitGTK and GStreamer, then restart Raven.</p>;
   return problem.install

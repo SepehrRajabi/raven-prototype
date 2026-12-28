@@ -63,6 +63,7 @@ modules:
     build-commands:
       - ar x raven.deb
       - tar -xf data.tar.*
+      - tar -xf control.tar.*
       - install -Dm755 usr/bin/raven-desktop /app/bin/raven-desktop
       # Resources (THIRD-PARTY-NOTICES.md). Tauri looks for them in ../lib/Raven beside the binary.
       - mkdir -p /app/lib && cp -a usr/lib/Raven /app/lib/
@@ -76,4 +77,9 @@ modules:
           size=${size%%/*}
           install -Dm644 "$icon" "/app/share/icons/hicolor/$size/apps/app.raven.desktop.png"
         done
+      - |
+        set -eu
+        version=$(sed -n 's/^Version: //p' control)
+        test -n "$version"
+        sed -i "s/@VERSION@/$version/; s/@DATE@/$(date -u -r control +%F)/" app.raven.desktop.metainfo.xml
       - install -Dm644 app.raven.desktop.metainfo.xml /app/share/metainfo/app.raven.desktop.metainfo.xml

@@ -145,7 +145,7 @@ same text; the other adds its files to it:
   that version later adds the Windows installer, the AppImage and `SHA256SUMS`.
 
 Neither side replaces a file that is already on the release. A workflow skips its files
-when its checksum file (`SHA256SUMS-macos`, `SHA256SUMS-linux-packages`) is already
+when its checksum file (`SHA256SUMS-macos`, `SHA256SUMS-linux-packages`, `SHA256SUMS-flatpak`) is already
 there, and stops if only some of its files are, naming the ones to delete. The command
 adds only what is missing and compares the rest with its build.
 
@@ -184,7 +184,8 @@ checked:
 It runs on pushes and pull requests that touch the desktop's Rust side or the packaging,
 on every `v*` tag, and by hand. Each run keeps the packages as workflow artifacts. On a
 release tag they also go on the GitHub release with `SHA256SUMS-linux-packages` (see
-[Two ways in, one release](#two-ways-in-one-release)). If that step failed, run it again on
+[Two ways in, one release](#two-ways-in-one-release)). The Flatpak is published by a step of
+its own, with `SHA256SUMS-flatpak`, so neither waits for the other. If that step failed, run it again on
 the tag:
 
 ```sh
@@ -194,7 +195,8 @@ gh workflow run linux-packages.yml --ref vX.Y.Z -f attach_to_release=true
 The packages are not signed, and the in-app updater only knows how
 to replace the AppImage: Raven installed from one of these packages still says when a
 new version is out, but installing it from Raven fails, so people update by installing
-the new package.
+the new package. The Flatpak knows it can't replace itself, and Settings › Updates leads to
+the GitHub releases instead of offering to install.
 
 The updater replaces the AppImage only when Raven was started from the AppImage file,
 which sets `$APPIMAGE`. Run from an unpacked AppImage (`--appimage-extract`) that

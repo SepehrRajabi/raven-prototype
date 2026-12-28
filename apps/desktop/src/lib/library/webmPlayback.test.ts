@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { decideWebm, describeWebmProblem, installCommand, webviewPlaysWebm, type NativePlayback } from "./webmPlayback";
 
-const native = (part: Partial<NativePlayback> = {}): NativePlayback => ({ ready: true, cause: null, missing: [], detail: "", distro: ["arch"], ...part });
+const native = (part: Partial<NativePlayback> = {}): NativePlayback => ({ ready: true, cause: null, missing: [], detail: "", distro: ["arch"], flatpak: false, ...part });
 const video = (answers: Record<string, CanPlayTypeResult>) => ({ canPlayType: (type: string) => answers[type] ?? "" }) as HTMLVideoElement;
 
 describe("webviewPlaysWebm", () => {
@@ -22,7 +22,7 @@ describe("decideWebm", () => {
     // Without autoaudiosink WebKit still claims WebM, then freezes.
     const result = decideWebm(true, native({ ready: false, cause: "missingPlugins", missing: ["autoaudiosink"] }));
     expect(result.plays).toBe(false);
-    expect(result.problem).toEqual({ cause: "missingPlugins", missing: ["autoaudiosink"], detail: "", install: "sudo pacman -S gst-plugins-base gst-plugins-good" });
+    expect(result.problem).toEqual({ cause: "missingPlugins", missing: ["autoaudiosink"], detail: "", install: "sudo pacman -S gst-plugins-base gst-plugins-good", flatpak: false });
   });
 
   test("a webview that says no with everything installed is its own cause", () => {
@@ -31,6 +31,14 @@ describe("decideWebm", () => {
 
   test("installing is offered only where it helps", () => {
     for (const cause of ["incompatible", "turnedOff"] as const) expect(decideWebm(false, native({ ready: false, cause })).problem?.install).toBeNull();
+  });
+
+  test("in a Flatpak the system's plugins are never the answer", () => {
+    for (const cause of ["notInstalled", "missingPlugins"] as const) {
+      const { problem } = decideWebm(false, native({ ready: false, cause, missing: ["vp9dec"], flatpak: true }));
+      expect(problem).toMatchObject({ cause, install: null, flatpak: true });
+      expect(describeWebmProblem(problem!)).toContain("Raven’s Flatpak");
+    }
   });
 
   test("an unknown distribution on Linux still gets the cause", () => {
@@ -46,6 +54,6 @@ test("the command follows the distribution, then what it is like", () => {
 });
 
 test("the cause names what is missing", () => {
-  expect(describeWebmProblem({ cause: "missingPlugins", missing: ["matroskademux", "vp9dec", "autoaudiosink"], detail: "", install: null }))
+  expect(describeWebmProblem({ cause: "missingPlugins", missing: ["matroskademux", "vp9dec", "autoaudiosink"], detail: "", install: null, flatpak: false }))
     .toBe("GStreamer is installed, but it has no matroskademux, vp9dec or autoaudiosink.");
 });

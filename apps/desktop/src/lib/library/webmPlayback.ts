@@ -15,6 +15,8 @@ export interface NativePlayback {
   missing: string[];
   detail: string;
   distro: string[];
+  /** Raven runs in a Flatpak, which brings its own GStreamer; `distro` is the system around it. */
+  flatpak: boolean;
 }
 
 export interface WebmProblem {
@@ -24,7 +26,12 @@ export interface WebmProblem {
   detail: string;
   /** The command that installs what is missing, or null when it wouldn't help or isn't known. */
   install: string | null;
+  flatpak: boolean;
 }
+
+/** What to do when something the Flatpak brings is missing. The system's packages don't reach it. */
+export const FLATPAK_FIX =
+  "Raven’s Flatpak brings GStreamer and PipeWire’s tools with it, so this shouldn’t happen. Run flatpak update, which updates the runtime they come from, and install the newest .flatpak of Raven if this isn’t it. Then restart Raven. If it stays like this, report it.";
 
 export interface WebmPlayback {
   plays: boolean;
@@ -64,7 +71,8 @@ export function decideWebm(webviewSaysYes: boolean, native: NativePlayback | nul
       cause,
       missing: native.missing,
       detail: native.detail,
-      install: cause === "notInstalled" || cause === "missingPlugins" ? installCommand(native.distro) : null,
+      install: !native.flatpak && (cause === "notInstalled" || cause === "missingPlugins") ? installCommand(native.distro) : null,
+      flatpak: native.flatpak,
     },
   };
 }
@@ -118,13 +126,15 @@ export function useWebmPlays(wanted: boolean): boolean | null {
 export function describeWebmProblem(problem: WebmProblem): string {
   switch (problem.cause) {
     case "notInstalled":
-      return "GStreamer isn’t installed on this system. Raven’s window plays video through it.";
+      return problem.flatpak
+        ? "The GStreamer in Raven’s Flatpak doesn’t load. Raven’s window plays video through it."
+        : "GStreamer isn’t installed on this system. Raven’s window plays video through it.";
     case "incompatible":
       return "The GStreamer on this system doesn’t load together with the libraries in Raven’s AppImage.";
     case "turnedOff":
       return "Raven was started with RAVEN_GSTREAMER=bundled, so it doesn’t use this system’s GStreamer.";
     case "missingPlugins":
-      return `GStreamer is installed, but it has no ${listOf(problem.missing)}.`;
+      return `${problem.flatpak ? "The GStreamer in Raven’s Flatpak" : "GStreamer is installed, but it"} has no ${listOf(problem.missing)}.`;
     case "webview":
       return "GStreamer has every part it needs, but the web view (WebKitGTK) says it can’t play WebM.";
   }

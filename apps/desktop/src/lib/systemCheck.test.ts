@@ -35,6 +35,8 @@ describe("describePart", () => {
     const gifs = describePart(part({ part: "video", missing: ["matroskademux"] }), flatpak);
     expect(gifs.install).toBeNull();
     expect(gifs.fix).toContain("flatpak update");
+    // A .flatpak installed by hand is not updated by flatpak update; its runtime is.
+    expect(gifs.fix).toContain("install the newest .flatpak");
     // The portal alone is outside the Flatpak.
     expect(describePart(part({ missing: ["portal"] }), flatpak).fix).not.toContain("flatpak update");
     expect(describePart(part({ part: "passwordStore", missing: ["passwordStore"] }), flatpak).install).toBe("sudo pacman -S --needed gnome-keyring");

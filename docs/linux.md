@@ -104,7 +104,7 @@ flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/fl
 flatpak install --user Raven_X.Y.Z_x86_64.flatpak
 ```
 
-**Updates.** Raven installed this way does not update itself. It still says when a new version is out; install the new `.flatpak` the same way. `flatpak update` keeps the runtime up to date, but not Raven itself, because a file installed by hand has no repository to update from.
+**Updates.** Raven installed this way does not update itself. It still says when a new version is out, and **Settings › Updates** leads to the releases page with the new `.flatpak`; install it the same way. `flatpak update` keeps the runtime up to date, but not Raven itself, because a file installed by hand has no repository to update from.
 
 ### What works differently
 
@@ -112,7 +112,7 @@ flatpak install --user Raven_X.Y.Z_x86_64.flatpak
 - **The window goes through X11**, as with the AppImage: XWayland on a Wayland desktop, because push to talk and the media hotkeys need X11. For native Wayland: `flatpak override --user --socket=wayland --env=GDK_BACKEND=wayland app.raven.desktop`. Wayland doesn't let apps grab keys for the whole desktop, so push to talk and the media hotkeys may then stop working.
 - **NVIDIA's driver** reaches the sandbox as a Flatpak extension, `org.freedesktop.Platform.GL.nvidia-<version>`, which has to match the driver version exactly. `flatpak update` installs it. Right after a driver update, until Flathub has the matching extension, Raven draws without the graphics card or does not start.
 - **Pasting a file** copied in your file manager works only for files in Downloads, the one folder the sandbox can read. Pick the file with the message box's button instead: the file picker lets Raven read the file you choose.
-- **Settings › System check** names the system around the Flatpak. The screen-sharing portal and the password store are still the system's: install them as the page says. GStreamer and PipeWire's tools come with the Flatpak; if the page says one is missing, update and report it.
+- **Settings › System check** names the system around the Flatpak. The screen-sharing portal and the password store are still the system's: install them as the page says. GStreamer and PipeWire's tools come with the Flatpak; if the page says one is missing, run `flatpak update`, install the newest `.flatpak`, and report it if that doesn't help.
 
 ### What it may use
 

@@ -33,9 +33,15 @@ flatpak run --command=bash app.raven.desktop -c '
   fi
 
   # Opened while running, so ldd does not list them. libEGL and libGL come with the
-  # runtime'"'"'s GL extension.
+  # runtime'"'"'s GL extension. The loader itself is asked: it says so on stderr when it
+  # can'"'"'t preload a library, or one that library needs.
   for lib in libayatana-appindicator3.so.1 libEGL.so.1 libGL.so.1 libgstreamer-1.0.so.0; do
-    if ldconfig -p | grep -q " $lib "; then echo "ok       $lib"; else echo "MISSING  $lib"; failed=1; fi
+    if problem=$(LD_PRELOAD=$lib /usr/bin/true 2>&1) && [ -z "$problem" ]; then
+      echo "ok       $lib"
+    else
+      echo "MISSING  $lib: $problem"
+      failed=1
+    fi
   done
 
   for tool in gst-launch-1.0 gst-inspect-1.0 pw-record pw-dump; do

@@ -22,6 +22,8 @@ export interface AvailableUpdate {
 /** Mirrors `UpdaterSnapshot` in `src-tauri/src/updater.rs`. */
 export interface UpdaterSnapshot {
   currentVersion: string;
+  /** Raven runs from its Flatpak and can't replace itself; the new `.flatpak` is installed by hand. */
+  flatpak: boolean;
   phase: UpdatePhase;
   available?: AvailableUpdate | null;
   progress?: { downloaded: number; total?: number | null } | null;
@@ -117,6 +119,9 @@ export function useRavenUpdater(): RavenUpdater {
     [state, loading, error, updateRequired, checkNow, download, install, setBusy, checkCompatibility],
   );
 }
+
+/** Where every version's files are, the `.flatpak` among them. */
+export const RELEASES_URL = "https://github.com/raven-collective/raven-prototype/releases";
 
 /** One line saying where the update stands, for the Updates page. */
 export function updateStatusLine(state: UpdaterSnapshot) {

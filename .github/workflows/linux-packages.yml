@@ -246,14 +246,14 @@ jobs:
         run: infra/release/flatpak/check.sh "${{ steps.prepare.outputs.bundle }}"
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-flatpak
+          name: flatpak
           path: ${{ steps.prepare.outputs.bundle }}
           if-no-files-found: error
 
   attach:
     name: Publish on the GitHub release
     if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.attach_to_release)
-    needs: [install, flatpak]
+    needs: install
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -274,3 +274,29 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: infra/release/attach-to-github-release.sh SHA256SUMS-linux-packages "$RUNNER_TEMP/packages"
+
+  # On its own, with its own checksum file, so a Flatpak that fails doesn't hold back the
+  # other packages, and can be added to the release later.
+  attach-flatpak:
+    name: Publish the Flatpak on the GitHub release
+    if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.attach_to_release)
+    needs: flatpak
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            apps/desktop/src-tauri/tauri.conf.json
+            docs/release-notes
+            infra/release
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: flatpak
+          path: ${{ runner.temp }}/flatpak
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: infra/release/attach-to-github-release.sh SHA256SUMS-flatpak "$RUNNER_TEMP/flatpak"
