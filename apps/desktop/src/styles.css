@@ -887,6 +887,29 @@ textarea {
   background: transparent;
 }
 
+/* The sidebar folding to its rail and back (useSidebarFold.ts moves the width). The list and
+   the rail stay put, each at its own width: one is gone before the other comes, so their
+   names and icons never show through each other. */
+/* Not `visibility`: the handle may hold the keyboard's focus. */
+[data-folding] > [role="separator"] {
+  opacity: 0;
+}
+
+[data-folding] .raven-sidebar-face {
+  transition: opacity 140ms ease-out 70ms;
+}
+
+[data-folding] .raven-sidebar-face[inert] {
+  opacity: 0;
+  transition: opacity 70ms ease-in;
+}
+
+@starting-style {
+  [data-folding] .raven-sidebar-face {
+    opacity: 0;
+  }
+}
+
 /* The sidebar's list: a scrollbar exactly as wide as the sidebar's side padding, and always
    kept, so rows end on the same edge as the tabs whether or not the list scrolls. */
 .raven-side-scroll::-webkit-scrollbar {
