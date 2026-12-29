@@ -15,6 +15,7 @@ import { DeviceDock } from "./ravenv1/DeviceDock";
 import { writeLastVisited } from "./ravenv1/lastVisited";
 import { Sidebar } from "./ravenv1/Sidebar";
 import { SidebarResizeHandle } from "./ravenv1/SidebarResizeHandle";
+import { useSidebarFold } from "./ravenv1/useSidebarFold";
 import { readSidebarWidth, SIDEBAR_RAIL_WIDTH, useSidebarMaxWidth, writeSidebarWidth } from "./ravenv1/sidebarWidth";
 import { BareTopBar, TopBar } from "./ravenv1/TopBar";
 import { MainView } from "./ravenv1/views";
@@ -178,27 +179,37 @@ export function RavenShellV1() {
     toast({ title: data.error, tone: "error" });
   }, [data.error, loaded, signedIn]);
 
-  const toggleSidebar = useCallback(() => {
-    setSidebarCollapsed((current) => {
-      const next = !current;
-      localStorage.setItem("raven.sidebarCollapsed", String(next));
-      return next;
-    });
-  }, []);
+  // Settings has its own list beside it, which is never a rail.
+  const treeSettingsDetails = view.kind === "tree-settings" ? data.getTreeDetails(view.id) : undefined;
+  const inSettings = view.kind === "settings" || Boolean(treeSettingsDetails);
+  const railCollapsed = sidebarCollapsed && !inSettings;
 
+  // At once: a drag across the snap point follows the hand.
   const setSidebarRail = useCallback((collapsed: boolean) => {
     setSidebarCollapsed(collapsed);
     localStorage.setItem("raven.sidebarCollapsed", String(collapsed));
   }, []);
 
+  const effectiveSidebarWidth = Math.min(sidebarWidth, sidebarMaxWidth);
+  const shownSidebarWidth = railCollapsed ? SIDEBAR_RAIL_WIDTH : effectiveSidebarWidth;
+  const { folding, startFold, endFold } = useSidebarFold(shellGridRef, shownSidebarWidth);
+  const foldSidebar = useCallback(
+    (collapsed: boolean) => {
+      if (collapsed !== railCollapsed) startFold();
+      setSidebarRail(collapsed);
+    },
+    [railCollapsed, setSidebarRail, startFold],
+  );
+  const toggleSidebar = useCallback(() => foldSidebar(!sidebarCollapsed), [foldSidebar, sidebarCollapsed]);
+
   const commitSidebarSize = useCallback(
     ({ width, collapsed }: { width: number; collapsed: boolean }) => {
-      setSidebarRail(collapsed);
+      foldSidebar(collapsed);
       if (collapsed) return;
       setSidebarWidth(width);
       writeSidebarWidth(width);
     },
-    [setSidebarRail],
+    [foldSidebar],
   );
 
   useEffect(() => {
@@ -380,11 +391,6 @@ export function RavenShellV1() {
     );
   }
 
-  const treeSettingsDetails = view.kind === "tree-settings" ? data.getTreeDetails(view.id) : undefined;
-  const inSettings = view.kind === "settings" || Boolean(treeSettingsDetails);
-  const railCollapsed = sidebarCollapsed && !inSettings;
-  const effectiveSidebarWidth = Math.min(sidebarWidth, sidebarMaxWidth);
-
   return (
     <div className="ravenv1-scope flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <ErrorBoundary name="title bar" fallback={() => <BareTopBar />}>
@@ -405,8 +411,9 @@ export function RavenShellV1() {
 
       <div
         ref={shellGridRef}
+        data-folding={folding || undefined}
         className="relative grid min-h-0 flex-1 grid-cols-[var(--sidebar-w)_minmax(0,1fr)] pr-2"
-        style={{ "--sidebar-w": `${railCollapsed ? SIDEBAR_RAIL_WIDTH : effectiveSidebarWidth}px` } as CSSProperties}
+        style={{ "--sidebar-w": `${shownSidebarWidth}px` } as CSSProperties}
       >
         <ErrorBoundary name="sidebar" resetKey={viewKey(view)} fallback={(retry) => <RegionFallback compact onRetry={retry} />}>
         {view.kind === "settings" ? (
@@ -434,6 +441,8 @@ export function RavenShellV1() {
             entry={entry}
             chat={chat}
             collapsed={sidebarCollapsed}
+            folding={folding}
+            width={effectiveSidebarWidth}
             onToggle={toggleSidebar}
             onNavigate={navigation.navigate}
           />
@@ -459,6 +468,7 @@ export function RavenShellV1() {
           maxWidth={sidebarMaxWidth}
           collapsed={railCollapsed}
           canCollapse={!inSettings}
+          onDragStart={endFold}
           onCollapsedChange={setSidebarRail}
           onCommit={commitSidebarSize}
         />

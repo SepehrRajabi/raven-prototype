@@ -11,6 +11,7 @@ import { SidebarPeople } from "./SidebarPeople";
 import { SidebarRail } from "./SidebarRail";
 import { SidebarSpaces } from "./SidebarSpaces";
 import { SidebarTabs } from "./SidebarTabs";
+import { SIDEBAR_RAIL_WIDTH } from "./sidebarWidth";
 import type { RavenShellData, RavenView } from "./state";
 import { useChatState } from "./useChat";
 import type { RavenMediaAdapterState } from "./useRavenMediaAdapter";
@@ -33,6 +34,8 @@ export function Sidebar({
   entry,
   chat,
   collapsed,
+  folding,
+  width,
   onToggle,
   onNavigate,
 }: {
@@ -43,6 +46,10 @@ export function Sidebar({
   /** Text chat, or null when the server has none. */
   chat: ChatStore | null;
   collapsed: boolean;
+  /** On its way to or from the rail: both are drawn, each at its own width, and one fades into the other. */
+  folding: boolean;
+  /** How wide it is when it isn't a rail. */
+  width: number;
   onToggle: () => void;
   onNavigate: (view: RavenView) => void;
 }) {
@@ -85,77 +92,81 @@ export function Sidebar({
   }, [collapsed, lens]);
 
   const serverName = data.serverProperties.name || "Raven";
-  const home = (
-    <Tooltip label={`Home, ${serverName}`} side={collapsed ? "right" : "bottom"}>
+  const home = (inRail: boolean) => (
+    <Tooltip label={`Home, ${serverName}`} side={inRail ? "right" : "bottom"}>
       <button
         type="button"
         onClick={() => onNavigate({ kind: "home" })}
         aria-current={view.kind === "home" ? "page" : undefined}
         aria-label={`Home, ${serverName}`}
-        className={cn("flex shrink-0 items-center justify-center rounded-control transition-colors", collapsed ? "h-10 w-10" : "h-9 w-9", view.kind === "home" ? "bg-secondary" : "hover:bg-secondary/60")}
+        className={cn("flex shrink-0 items-center justify-center rounded-control transition-colors", inRail ? "h-10 w-10" : "h-9 w-9", view.kind === "home" ? "bg-secondary" : "hover:bg-secondary/60")}
       >
         <Avatar name={serverName} src={data.serverProperties.avatar ? api.assetUrl(data.serverProperties.avatar) : undefined} className="h-6 w-6 rounded-chip bg-foreground text-background" />
       </button>
     </Tooltip>
   );
 
-  if (collapsed) {
-    return (
-      <SidebarRail
-        data={data}
-        media={media}
-        chat={chat}
-        view={view}
-        people={people}
-        lens={lens}
-        waiting={waiting}
-        newRooms={newRooms}
-        unreadSpaces={unreadSpaces}
-        home={home}
-        onLens={setLens}
-        onExpand={onToggle}
-        onNavigate={onNavigate}
-      />
-    );
-  }
-
   return (
-    <nav aria-label="Raven" className="flex min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-1 px-2 pb-2 pt-1">
-        {home}
-        <button
-          type="button"
-          onClick={() => focusGlobalSearch()}
-          aria-label="Go to"
-          aria-keyshortcuts="Control+K Meta+K"
-          className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-card bg-card px-2.5 text-body text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-        >
-          <Search aria-hidden className="h-4 w-4 shrink-0" />
-          <span className="truncate">Go to</span>
-          <kbd aria-hidden className="ml-auto shrink-0 font-sans text-caption text-subtle">{SHORTCUT}</kbd>
-        </button>
-        <Tooltip label="Collapse sidebar" side="bottom">
-          <button type="button" onClick={onToggle} aria-label="Collapse sidebar" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control text-subtle transition-colors hover:bg-secondary hover:text-foreground">
-            <PanelLeftClose className="h-4 w-4" />
-          </button>
-        </Tooltip>
-      </div>
-
-      <div className="shrink-0 px-2 pb-1">
-        <SidebarTabs labels={data.labels} lens={lens} waiting={waiting} newRooms={newRooms} panelId={panelId} onChange={setLens} />
-      </div>
-
-      {/* The scrollbar's own 8px is the right gutter, always kept, so rows end where the tabs do. */}
-      <div ref={list} id={panelId} role="tabpanel" aria-label={lens === "places" ? data.labels.treePlural : "People"} className="raven-side-scroll min-h-0 flex-1 overflow-y-scroll overflow-x-hidden pb-3 pl-2">
-        <div>
-          {lens === "places" ? (
-            <SidebarSpaces data={data} media={media} chat={chat} state={state} view={view} join={join} onNavigate={onNavigate} onNewSpace={() => setCreateTreeOpen(true)} />
-          ) : (
-            <SidebarPeople people={people} chat={chat} state={state} data={data} view={view} join={join} onNavigate={onNavigate} />
-          )}
+    <div className={cn("grid min-h-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)]", folding && "overflow-hidden")}>
+      {collapsed || folding ? (
+        <div inert={!collapsed} className="raven-sidebar-face flex flex-col [grid-area:1/1]" style={folding ? { width: SIDEBAR_RAIL_WIDTH } : undefined}>
+          <SidebarRail
+            data={data}
+            media={media}
+            chat={chat}
+            view={view}
+            people={people}
+            lens={lens}
+            waiting={waiting}
+            newRooms={newRooms}
+            unreadSpaces={unreadSpaces}
+            home={home(true)}
+            onLens={setLens}
+            onExpand={onToggle}
+            onNavigate={onNavigate}
+          />
         </div>
-      </div>
+      ) : null}
+      {!collapsed || folding ? (
+        <div inert={collapsed} className="raven-sidebar-face flex flex-col [grid-area:1/1]" style={folding ? { width } : undefined}>
+          <nav aria-label="Raven" className="flex min-h-0 flex-1 flex-col">
+            <div className="flex shrink-0 items-center gap-1 px-2 pb-2 pt-1">
+              {home(false)}
+              <button
+                type="button"
+                onClick={() => focusGlobalSearch()}
+                aria-label="Go to"
+                aria-keyshortcuts="Control+K Meta+K"
+                className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-card bg-card px-2.5 text-body text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+              >
+                <Search aria-hidden className="h-4 w-4 shrink-0" />
+                <span className="truncate">Go to</span>
+                <kbd aria-hidden className="ml-auto shrink-0 font-sans text-caption text-subtle">{SHORTCUT}</kbd>
+              </button>
+              <Tooltip label="Collapse sidebar" side="bottom">
+                <button type="button" onClick={onToggle} aria-label="Collapse sidebar" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control text-subtle transition-colors hover:bg-secondary hover:text-foreground">
+                  <PanelLeftClose className="h-4 w-4" />
+                </button>
+              </Tooltip>
+            </div>
 
+            <div className="shrink-0 px-2 pb-1">
+              <SidebarTabs labels={data.labels} lens={lens} waiting={waiting} newRooms={newRooms} panelId={panelId} onChange={setLens} />
+            </div>
+
+            {/* The scrollbar's own 8px is the right gutter, always kept, so rows end where the tabs do. */}
+            <div ref={list} id={panelId} role="tabpanel" aria-label={lens === "places" ? data.labels.treePlural : "People"} className="raven-side-scroll min-h-0 flex-1 overflow-y-scroll overflow-x-hidden pb-3 pl-2">
+              <div>
+                {lens === "places" ? (
+                  <SidebarSpaces data={data} media={media} chat={chat} state={state} view={view} join={join} onNavigate={onNavigate} onNewSpace={() => setCreateTreeOpen(true)} />
+                ) : (
+                  <SidebarPeople people={people} chat={chat} state={state} data={data} view={view} join={join} onNavigate={onNavigate} />
+                )}
+              </div>
+            </div>
+          </nav>
+        </div>
+      ) : null}
       <NameDialog
         open={createTreeOpen}
         onOpenChange={setCreateTreeOpen}
@@ -170,6 +181,6 @@ export function Sidebar({
           onNavigate({ kind: "tree", id: tree.id });
         }}
       />
-    </nav>
+    </div>
   );
 }

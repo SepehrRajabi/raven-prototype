@@ -62,6 +62,9 @@ export class StageEngine {
   private traceTick = 0;
   private painted = false;
   private namesTimer = 0;
+  /** Faces are on their way, and the frames stepped since they were last sent somewhere. */
+  private travelling = false;
+  private steps = 0;
   private readonly loop = createFrameLoop((dt) => this.step(dt));
 
   get awake() {
@@ -101,19 +104,34 @@ export class StageEngine {
   /**
    * Take everyone to a new layout. `instant` places them (the first look at a room);
    * `jump` lists faces that appear in their place because something else covers the change.
+   * `resized` says only the stage's size changed: faces go with their places at once, and
+   * one on its way somewhere keeps the rest of its journey.
    */
-  setLayout(layout: StageLayout, { instant = false, jump }: { instant?: boolean; jump?: ReadonlySet<string> } = {}) {
+  setLayout(layout: StageLayout, { instant = false, resized = false, jump }: { instant?: boolean; resized?: boolean; jump?: ReadonlySet<string> } = {}) {
     const before = this.layout;
     this.layout = layout;
-    const placed = instant || motionIsInstant();
+    const placed = instant || motionIsInstant() || (resized && !this.travelling);
+    // What sent the faces off can resize the stage too (a prompt under it coming or going),
+    // and the new size arrives later in the same frame, after at most one step. Nobody has
+    // been seen moving yet, so they leave from where they are, for where they now belong.
+    const sameFrame = resized && this.steps <= 1;
     for (const key of this.bodies.keys()) if (!layout.places.has(key) && !this.faces.has(key)) this.bodies.delete(key);
     for (const [key, place] of layout.places) {
       const body = this.bodies.get(key);
       if (!body) {
         this.bodies.set(key, { x: still(place.x), y: still(place.y), r: still(placed ? place.r : place.r * 0.6), place, drag: null, wrote: "" });
       } else {
+        const from = body.place;
         body.place = place;
-        if (placed || jump?.has(key)) {
+        if (resized && !placed) {
+          // A face in the hand stays there; one already in its place goes along with it.
+          if (!body.drag && (!sameFrame || (body.x.position === from.x && body.y.position === from.y))) {
+            body.x = { ...body.x, position: body.x.position + place.x - from.x };
+            body.y = { ...body.y, position: body.y.position + place.y - from.y };
+            const scale = place.r / from.r;
+            body.r = { position: body.r.position * scale, velocity: body.r.velocity * scale };
+          }
+        } else if (placed || jump?.has(key)) {
           body.x = still(place.x);
           body.y = still(place.y);
           body.r = still(place.r);
@@ -129,8 +147,19 @@ export class StageEngine {
     }
     this.sizeCanvas(layout);
     this.colors.clear();
-    if (placed) this.settle();
-    else this.wake();
+    if (placed) {
+      this.settle();
+      return;
+    }
+    if (resized) {
+      // This frame has had its step, and resizing the canvas emptied it: draw both now.
+      for (const [key, body] of this.bodies) if (layout.places.has(key)) this.writeFrame(key, body, false);
+      this.paint();
+    } else {
+      this.travelling = true;
+      this.steps = 0;
+    }
+    this.wake();
   }
 
   /** The theme changed: read the colours again. */
@@ -214,6 +243,8 @@ export class StageEngine {
       } else moving = true;
       this.writeFrame(key, body, Boolean(rests));
     }
+    this.steps += 1;
+    this.travelling = moving;
     if (moving) {
       if (this.container.dataset.moving === undefined) this.container.dataset.moving = "";
     } else delete this.container.dataset.moving;
@@ -226,6 +257,7 @@ export class StageEngine {
     const { layout } = this;
     if (!layout) return;
     this.loop.stop();
+    this.travelling = false;
     for (const [key, body] of this.bodies) {
       if (!layout.places.has(key)) continue;
       body.x = still(body.drag?.x ?? body.place.x);
