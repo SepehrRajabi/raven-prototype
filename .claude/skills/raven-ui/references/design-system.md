@@ -285,6 +285,9 @@ than writing one-off durations in components, so motion stays consistent.
   - Keep scale changes between 0.95 and 1, and translation within about 8 px.
   - Don't animate `width`, `height`, `top` or `left`. Move layout with a transform
     (FLIP), or let the change happen at once.
+  - The one exception is the sidebar folding to its rail (`useSidebarFold.ts`). A panel slid
+    with a transform would carry what sits at its right edge out of the window, so its width
+    moves, on the spring, and the main panel is laid out each frame as in a drag of the edge.
 - **One thing at a time.**
   - Animate the element the change is about, not its neighbours.
   - No staggered cascades across a whole list.

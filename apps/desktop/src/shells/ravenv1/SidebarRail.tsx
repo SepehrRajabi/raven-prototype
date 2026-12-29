@@ -108,7 +108,7 @@ export function SidebarRail({
   const { faces, more } = waitingFaces(waiting);
 
   return (
-    <nav aria-label="Raven" className="flex min-h-0 flex-col items-center gap-1 pb-2 pt-1">
+    <nav aria-label="Raven" className="flex min-h-0 flex-1 flex-col items-center gap-1 pb-2 pt-1">
       <RailButton label="Expand sidebar" onClick={onExpand}>
         <PanelLeftOpen className="h-4 w-4" />
       </RailButton>

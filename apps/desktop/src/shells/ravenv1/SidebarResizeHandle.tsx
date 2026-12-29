@@ -20,6 +20,7 @@ export function SidebarResizeHandle({
   maxWidth,
   collapsed,
   canCollapse,
+  onDragStart,
   onCollapsedChange,
   onCommit,
 }: {
@@ -28,6 +29,7 @@ export function SidebarResizeHandle({
   maxWidth: number;
   collapsed: boolean;
   canCollapse: boolean;
+  onDragStart: () => void;
   onCollapsedChange: (collapsed: boolean) => void;
   onCommit: (next: { width: number; collapsed: boolean }) => void;
 }) {
@@ -49,6 +51,7 @@ export function SidebarResizeHandle({
     const startWidth = collapsed ? SIDEBAR_RAIL_WIDTH : width;
     drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth, width: startWidth, collapsed };
     setDragging(true);
+    onDragStart();
   };
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
