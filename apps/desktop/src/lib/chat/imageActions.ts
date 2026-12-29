@@ -2,7 +2,7 @@
 
 import { saveImage } from "./attachmentPrep";
 import { saveName } from "./attachments";
-import { getAttachmentUrl } from "./media";
+import { getAttachmentBlob } from "./media";
 import type { ChatAttachment } from "./types";
 
 /** The full variant when there is one; images always have it. */
@@ -15,9 +15,8 @@ export function listVariant(attachment: ChatAttachment): string {
   return attachment.variants.includes("preview") ? "preview" : viewVariant(attachment);
 }
 
-async function fullBlob(conversationId: string, attachment: ChatAttachment): Promise<Blob> {
-  const url = await getAttachmentUrl(conversationId, attachment.id, viewVariant(attachment));
-  return (await fetch(url)).blob();
+function fullBlob(conversationId: string, attachment: ChatAttachment): Promise<Blob> {
+  return getAttachmentBlob(conversationId, attachment.id, viewVariant(attachment));
 }
 
 /** Asks where to save the image, then saves it. False when the person cancels. */
@@ -45,10 +44,13 @@ async function asPng(blob: Blob): Promise<Blob> {
 
 /** Puts the image on the clipboard. WebView2 takes images only as PNG. */
 export async function copyAttachment(conversationId: string, attachment: ChatAttachment): Promise<void> {
-  await copyImageBlob(await fullBlob(conversationId, attachment));
+  await copyImageBlob(fullBlob(conversationId, attachment));
 }
 
-/** Puts an image's bytes on the clipboard. */
-export async function copyImageBlob(blob: Blob): Promise<void> {
-  await navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(blob) })]);
+/**
+ * Puts an image's bytes on the clipboard. They may still be on their way: WebKit takes a
+ * write only straight from a click, so the clipboard is asked first and given them later.
+ */
+export async function copyImageBlob(blob: Blob | Promise<Blob>): Promise<void> {
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": Promise.resolve(blob).then(asPng) })]);
 }

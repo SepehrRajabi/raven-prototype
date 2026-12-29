@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ChevronLeft, ChevronRight, Copy, Download, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Images, X } from "lucide-react";
 import { useFullscreenContainer } from "@/components/ui/portal";
 import { toast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -90,7 +90,7 @@ export function ImageViewerFrame({
               </Tooltip>
               <Tooltip label="Copy image">
                 <button type="button" aria-label="Copy image" onClick={copy} className={iconButton}>
-                  <Copy className="h-4 w-4" />
+                  <Images className="h-4 w-4" />
                 </button>
               </Tooltip>
               <Tooltip label="Close" shortcut="Esc">

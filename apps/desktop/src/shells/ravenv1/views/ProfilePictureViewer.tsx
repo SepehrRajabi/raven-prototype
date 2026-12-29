@@ -20,7 +20,7 @@ export function ProfilePictureViewer({ src: givenSrc, alt, onClose }: { src: str
     return response.blob();
   };
   return (
-    <ImageViewerFrame alt={alt} onSave={async () => saveImageBlob(await picture(), undefined, "image/png")} onCopy={async () => copyImageBlob(await picture())} onClose={onClose}>
+    <ImageViewerFrame alt={alt} onSave={async () => saveImageBlob(await picture(), undefined, "image/png")} onCopy={() => copyImageBlob(picture())} onClose={onClose}>
       <Picture key={src} src={src} alt={alt} />
     </ImageViewerFrame>
   );

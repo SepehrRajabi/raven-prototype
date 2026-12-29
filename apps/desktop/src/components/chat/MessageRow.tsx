@@ -1,12 +1,12 @@
 import { memo, useRef, useState, type ReactNode } from "react";
-import { AlertCircle, Bookmark, CalendarClock, Check, CheckCircle2, CircleStop, Shield, Copy, CornerUpLeft, Download, EyeOff, Forward, MoreHorizontal, Pencil, Pin, PinOff, SmilePlus, Trash2, Users } from "lucide-react";
+import { AlertCircle, Bookmark, CalendarClock, Check, CheckCircle2, CircleStop, Shield, Copy, CornerUpLeft, Download, EyeOff, Forward, Images, MoreHorizontal, Pencil, Pin, PinOff, SmilePlus, Trash2, Users } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "@/components/ui/toast";
 import { Tooltip } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
-import { canShow, messageExcerpt, onlyPictures, summaryOf } from "@/lib/chat/attachments";
+import { canShow, captionedWidth, IMAGE_MAX_WIDTH, imagesWidth, messageExcerpt, onlyPictures, summaryOf } from "@/lib/chat/attachments";
 import type { ReactionLimits } from "@/lib/chat/attachments";
 import { personStyle } from "@/lib/personColor";
 import { preloadEmoji } from "@/lib/emoji/data";
@@ -15,7 +15,7 @@ import { bodyDirection, timePlace, type Direction, type TimePlace } from "@/lib/
 import { failureText } from "@/lib/chat/errors";
 import { pinActions, pinTooltip } from "@/lib/chat/pins";
 import { libraryApi } from "@/lib/library/libraryApi";
-import { saveAttachment } from "@/lib/chat/imageActions";
+import { copyAttachment, saveAttachment } from "@/lib/chat/imageActions";
 import { excerptOf } from "@/lib/chat/reducer";
 import { emojiOnlyCount } from "@/lib/chat/format";
 import { eventCancelledLine, eventInviteLine, systemLine, UNKNOWN_RAVEN_MESSAGE } from "@/lib/chat/text";
@@ -327,6 +327,8 @@ function EventInvitation({ system, onOpenSpace }: { system: ChatSystemPayload; o
 export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
   const { message, mine, showSender, continuation, parent } = props;
   const [menuOpen, setMenuOpen] = useState(false);
+  // The picture that was right-clicked, which Save and Copy are then about.
+  const [menuPicture, setMenuPicture] = useState<string | null>(null);
   // Reply and Edit move to the composer. An open menu keeps focus to itself and hands it to
   // its trigger as it closes, so they wait until it has closed.
   const writeAfterMenu = useRef<(() => void) | null>(null);
@@ -375,7 +377,15 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
   const shown = attachments.filter(canShow);
   // The server copies a file only once it has all of it.
   const copyable = canCopy(message);
-  const savable = shown.length === 1 && shown[0].kind === "image" ? shown[0] : null;
+  const images = shown.filter(({ kind }) => kind === "image");
+  const savable = images.find(({ id }) => id === menuPicture) ?? (shown.length === 1 ? images[0] : undefined) ?? null;
+  // Words wrap where the pictures above them end. A link card needs a little more.
+  const pictureWidths = library ? [libraryBox(library.kind, library.width, library.height).width]
+    : pending ? [imagesWidth(waitingFiles.map(({ description }) => description))]
+    : [...(images.length ? [imagesWidth(images)] : []), ...shown.filter(({ kind }) => kind !== "image").map((item) => libraryBox(item.kind as "gif" | "sticker", item.width, item.height).width)];
+  const fill = pictures && !bare ? captionedWidth([...pictureWidths, ...(message.linkPreview ? [IMAGE_MAX_WIDTH + 12] : [])]) : undefined;
+  // The pictures reach 6 px into the bubble's padding of 12 on each side.
+  const bubbleWidth = fill ? { maxWidth: `min(34rem, var(--chat-bubble, 78%), ${fill + 12}px)` } : undefined;
 
   const libraryAttachment = shown.length === 1 && (shown[0].kind === "gif" || shown[0].kind === "sticker") ? shown[0] : null;
   const saveToLibrary = () => {
@@ -394,6 +404,14 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
         if (saved) toast({ title: "Image saved" });
       },
       () => toast({ title: "Couldn’t save the image", description: "Try again in a moment.", tone: "error" }),
+    );
+  };
+
+  const copyImage = () => {
+    if (!savable) return;
+    void copyAttachment(message.conversationId, savable).then(
+      () => toast({ title: "Image copied" }),
+      () => toast({ title: "Couldn’t copy the image", description: "Save it instead, then copy the file.", tone: "error" }),
     );
   };
 
@@ -453,7 +471,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
         </div>
       );
     }
-    if (pending) return waitingFiles.length > 0 ? <PendingAttachments attachments={waitingFiles} footer={footer} /> : null;
+    if (pending) return waitingFiles.length > 0 ? <PendingAttachments attachments={waitingFiles} footer={footer} fill={fill} /> : null;
     return (
       <MessageAttachments
         conversationId={message.conversationId}
@@ -462,6 +480,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
         mine={mine}
         onOpen={(attachment) => props.onOpenImage(message, attachment)}
         footer={footer}
+        fill={fill}
       />
     );
   };
@@ -491,7 +510,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
       ) : null}
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>
-          <button type="button" aria-label="More for this message" className="flex h-7 w-7 items-center justify-center rounded-control text-subtle transition-colors hover:bg-secondary hover:text-foreground">
+          <button type="button" aria-label="More for this message" onPointerDown={() => setMenuPicture(null)} onKeyDown={() => setMenuPicture(null)} className="flex h-7 w-7 items-center justify-center rounded-control text-subtle transition-colors hover:bg-secondary hover:text-foreground">
             <MoreHorizontal className="h-4 w-4" />
           </button>
         </DropdownMenuTrigger>
@@ -577,6 +596,12 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
             <DropdownMenuItem onSelect={save}>
               <Download className="text-muted-foreground" />
               Save image…
+            </DropdownMenuItem>
+          ) : null}
+          {!deleted && savable ? (
+            <DropdownMenuItem onSelect={copyImage}>
+              <Images className="text-muted-foreground" />
+              Copy image
             </DropdownMenuItem>
           ) : null}
           {!deleted && libraryAttachment ? (
@@ -666,6 +691,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
           // Right-click opens the same menu as the button, unless text is being selected.
           if (window.getSelection()?.toString()) return;
           event.preventDefault();
+          setMenuPicture((event.target as HTMLElement).closest<HTMLElement>("[data-attachment]")?.dataset.attachment ?? null);
           setMenuOpen(true);
         }}
       >
@@ -692,6 +718,7 @@ export const MessageRow = memo(function MessageRow(props: MessageRowProps) {
           <div
             data-bubble
             dir={wordsOnly ? direction : undefined}
+            style={bubbleWidth}
             className={cn(
               "raven-bubble min-w-0 max-w-[min(34rem,var(--chat-bubble,78%))] rounded-panel px-3 pb-2 pt-[7px]",
               mine ? "raven-bubble-mine bg-bubble-mine" : "bg-bubble-theirs",

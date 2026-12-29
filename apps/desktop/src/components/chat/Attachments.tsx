@@ -13,6 +13,8 @@ import { libraryBox } from "@/lib/library/types";
 /** One image as the list draws it, wherever its bytes come from. */
 interface ImageEntry {
   key: string;
+  /** The attachment, for the message's menu to know which picture was right-clicked. */
+  id?: string;
   width?: number;
   height?: number;
   placeholder?: string;
@@ -20,7 +22,7 @@ interface ImageEntry {
 }
 
 /** One image cell. The space is reserved before anything loads, so the list never jumps. */
-function ImageCell({ image, alt, style, className, onOpen }: { image: ImageEntry; alt: string; style?: CSSProperties; className?: string; onOpen?: () => void }) {
+function ImageCell({ image, alt, style, className, whole = false, onOpen }: { image: ImageEntry; alt: string; style?: CSSProperties; className?: string; /** Show all of it in a wider cell, over its own blur, instead of cropping it to fill. */ whole?: boolean; onOpen?: () => void }) {
   const [ref, near] = useNearViewport<HTMLDivElement>();
   // Fade in only what had to be fetched; an image already here simply appears.
   const [wasCached] = useState(() => Boolean(mediaCache.peek(image.key)));
@@ -28,8 +30,8 @@ function ImageCell({ image, alt, style, className, onOpen }: { image: ImageEntry
   const [loaded, setLoaded] = useState(false);
   const blur = placeholderUrl(image.placeholder);
   return (
-    <div ref={ref} style={style} className={cn("relative overflow-hidden bg-secondary", className)}>
-      {blur && !loaded ? <img src={blur} alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover" /> : null}
+    <div ref={ref} data-attachment={image.id} style={style} className={cn("relative overflow-hidden bg-secondary", className)}>
+      {blur && (whole || !loaded) ? <img src={blur} alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover" /> : null}
       {url && !gone ? (
         <img
           src={url}
@@ -37,7 +39,7 @@ function ImageCell({ image, alt, style, className, onOpen }: { image: ImageEntry
           draggable={false}
           decoding="async"
           onLoad={() => setLoaded(true)}
-          className={cn("absolute inset-0 h-full w-full object-cover", !wasCached && "animate-fade-in")}
+          className={cn("absolute inset-0 h-full w-full", whole ? "object-contain" : "object-cover", !wasCached && "animate-fade-in")}
         />
       ) : null}
       {gone ? (
@@ -60,16 +62,29 @@ function ImageCell({ image, alt, style, className, onOpen }: { image: ImageEntry
 }
 
 const GRID_GAP = 2;
+/** A picture this much narrower than its bubble is cropped to fill it; more, and it is shown whole. */
+const SLIGHT_CROP = 16;
 
 /**
  * Images in the message list. One is fitted in its box keeping its shape; several make a
  * grid of two columns with cells cropped to fill. `footer` sits over the last image (the
- * time, when there is no caption to carry it).
+ * time, when there is no caption to carry it). In a bubble with words, `fill` is the most
+ * the bubble leaves them: they take its whole width, so their edges line up with it.
  */
-function ImageGroup({ images, altFor, onOpen, footer }: { images: ImageEntry[]; altFor: (index: number) => string; onOpen?: (index: number) => void; footer?: ReactNode }) {
+function ImageGroup({ images, altFor, onOpen, footer, fill }: { images: ImageEntry[]; altFor: (index: number) => string; onOpen?: (index: number) => void; footer?: ReactNode; fill?: number }) {
   if (images.length === 1) {
     const [image] = images;
     const box = imageBox(image.width, image.height);
+    if (fill) {
+      return (
+        <div className="relative">
+          {/* Asks for the picture's own width; the bubble may be wider. */}
+          <div aria-hidden className="max-w-full" style={{ width: box.width }} />
+          <ImageCell image={image} alt={altFor(0)} whole={box.width < fill - SLIGHT_CROP} onOpen={onOpen ? () => onOpen(0) : undefined} className="w-full rounded-control" style={{ aspectRatio: `${box.width} / ${box.height}`, maxHeight: box.height }} />
+          {footer}
+        </div>
+      );
+    }
     return (
       <div className="relative" style={{ width: box.width, maxWidth: "100%" }}>
         <ImageCell image={image} alt={altFor(0)} onOpen={onOpen ? () => onOpen(0) : undefined} className="rounded-control" style={{ aspectRatio: `${box.width} / ${box.height}` }} />
@@ -79,7 +94,7 @@ function ImageGroup({ images, altFor, onOpen, footer }: { images: ImageEntry[]; 
   }
   let index = -1;
   return (
-    <div className="relative flex flex-col overflow-hidden rounded-control" style={{ width: IMAGE_MAX_WIDTH, maxWidth: "100%", gap: GRID_GAP }}>
+    <div className="relative flex flex-col overflow-hidden rounded-control" style={{ width: Math.max(IMAGE_MAX_WIDTH, fill ?? 0), maxWidth: "100%", gap: GRID_GAP }}>
       {gridRows(images).map((row, rowIndex) => (
         <div key={rowIndex} className="flex" style={{ gap: GRID_GAP }}>
           {row.map((image) => {
@@ -116,13 +131,16 @@ interface RendererProps {
   /** Opens the viewer at an image of this run. */
   onOpen?: (attachment: ChatAttachment) => void;
   footer?: ReactNode;
+  /** The pictures share a bubble with words and take its whole width, at most this. */
+  fill?: number;
 }
 
-function ImageAttachments({ conversationId, attachments, senderName, onOpen, footer }: RendererProps) {
+function ImageAttachments({ conversationId, attachments, senderName, onOpen, footer, fill }: RendererProps) {
   const images = attachments.map((attachment): ImageEntry => {
     const variant = listVariant(attachment);
     return {
       key: serverKey(attachment.id, variant),
+      id: attachment.id,
       width: attachment.width,
       height: attachment.height,
       placeholder: attachment.placeholder,
@@ -135,6 +153,7 @@ function ImageAttachments({ conversationId, attachments, senderName, onOpen, foo
       altFor={(index) => altText(senderName, index, images.length)}
       onOpen={onOpen ? (index) => onOpen(attachments[index]) : undefined}
       footer={footer}
+      fill={fill}
     />
   );
 }
@@ -191,7 +210,7 @@ const attachmentRenderers: Record<string, (props: RendererProps) => ReactNode> =
 const RENDERED_KINDS: ReadonlySet<string> = new Set(Object.keys(attachmentRenderers));
 
 /** A message's attachments, each run of one kind drawn by that kind's renderer. */
-export function MessageAttachments({ conversationId, attachments, senderName, mine, onOpen, footer }: RendererProps) {
+export function MessageAttachments({ conversationId, attachments, senderName, mine, onOpen, footer, fill }: RendererProps) {
   const runs = planAttachments(attachments, RENDERED_KINDS);
   return (
     <div className="flex flex-col gap-1">
@@ -199,7 +218,7 @@ export function MessageAttachments({ conversationId, attachments, senderName, mi
         const last = index === runs.length - 1;
         if (run.renderer === UNKNOWN_RENDERER) return <UnknownAttachments key={index} />;
         const Renderer = attachmentRenderers[run.renderer];
-        return <Renderer key={index} conversationId={conversationId} attachments={run.attachments} senderName={senderName} mine={mine} onOpen={onOpen} footer={last ? footer : undefined} />;
+        return <Renderer key={index} conversationId={conversationId} attachments={run.attachments} senderName={senderName} mine={mine} onOpen={onOpen} footer={last ? footer : undefined} fill={fill} />;
       })}
     </div>
   );
@@ -209,18 +228,18 @@ export function MessageAttachments({ conversationId, attachments, senderName, mi
  * What a message still being sent holds: its images from the copies on this computer, at
  * the same sizes, and a card for each file. `footer` sits over the last image.
  */
-export function PendingAttachments({ attachments, footer }: { attachments: PendingAttachment[]; footer?: ReactNode }) {
+export function PendingAttachments({ attachments, footer, fill }: { attachments: PendingAttachment[]; footer?: ReactNode; fill?: number }) {
   const runs = groupByKind(attachments);
   return (
     <div className="flex flex-col gap-1">
       {runs.map((run, index) => (run[0].kind === "file"
         ? run.map(({ clientUploadId, description }) => <UnsentFileCard key={clientUploadId} name={description.name} size={description.size} />)
-        : <PendingImages key={index} attachments={run} footer={index === runs.length - 1 ? footer : undefined} />))}
+        : <PendingImages key={index} attachments={run} footer={index === runs.length - 1 ? footer : undefined} fill={fill} />))}
     </div>
   );
 }
 
-function PendingImages({ attachments, footer }: { attachments: PendingAttachment[]; footer?: ReactNode }) {
+function PendingImages({ attachments, footer, fill }: { attachments: PendingAttachment[]; footer?: ReactNode; fill?: number }) {
   const images = attachments.map(({ handle, description }): ImageEntry => {
     const variant = description.variants.some((candidate) => candidate.variant === "preview") ? "preview" : "full";
     const contentType = description.variants.find((candidate) => candidate.variant === variant)?.contentType ?? description.contentType;
@@ -232,6 +251,6 @@ function PendingImages({ attachments, footer }: { attachments: PendingAttachment
       load: () => getLocalUrl(handle, variant, contentType),
     };
   });
-  return <ImageGroup images={images} altFor={(index) => altText("you", index, images.length)} footer={footer} />;
+  return <ImageGroup images={images} altFor={(index) => altText("you", index, images.length)} footer={footer} fill={fill} />;
 }
 

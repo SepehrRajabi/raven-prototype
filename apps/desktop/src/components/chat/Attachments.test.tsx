@@ -44,4 +44,16 @@ describe("the renderer map", () => {
     expect(html).toContain("width:400px");
     expect(html).toContain("aspect-ratio:400 / 300");
   });
+
+  test("in a bubble with words, a picture takes the bubble's whole width", () => {
+    const html = renderToStaticMarkup(<MessageAttachments conversationId="c1" senderName="Ava" attachments={[attachment({})]} fill={400} />);
+    expect(html).toMatch(/data-attachment="a1"[^>]*class="[^"]*w-full/);
+    expect(html).toContain("aspect-ratio:400 / 300;max-height:300px");
+  });
+
+  test("each picture of a grid says which attachment it is", () => {
+    const html = renderToStaticMarkup(<MessageAttachments conversationId="c1" senderName="Ava" attachments={[attachment({}), attachment({ id: "a2" })]} />);
+    expect(html).toContain('data-attachment="a1"');
+    expect(html).toContain('data-attachment="a2"');
+  });
 });

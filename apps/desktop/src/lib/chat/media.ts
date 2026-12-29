@@ -15,6 +15,11 @@ export function getAttachmentUrl(conversationId: string, attachmentId: string, v
   return mediaCache.get(serverKey(attachmentId, variant), () => chatApi.fetchVariant(conversationId, attachmentId, variant));
 }
 
+/** The bytes of one variant, to save or copy. Shares the fetch and the copy of the one on screen. */
+export function getAttachmentBlob(conversationId: string, attachmentId: string, variant: string): Promise<Blob> {
+  return mediaCache.getBlob(serverKey(attachmentId, variant), () => chatApi.fetchVariant(conversationId, attachmentId, variant));
+}
+
 /**
  * The key of a link preview's picture. An edit can give a message a new card, with
  * another picture, so the address and the picture's version are part of it.

@@ -180,6 +180,22 @@ export function imageBox(width: number | undefined, height: number | undefined, 
   };
 }
 
+/** A caption under a narrower picture than this still gets this much room to be read in. */
+export const CAPTION_MIN_WIDTH = 280;
+
+/**
+ * How wide the pictures of a message with words may be, so the words under them wrap where
+ * the pictures end instead of stretching the bubble past them.
+ */
+export function captionedWidth(pictureWidths: number[]): number {
+  return Math.max(CAPTION_MIN_WIDTH, ...pictureWidths);
+}
+
+/** How wide a run of images is drawn: one in its box, several as a grid of the full width. */
+export function imagesWidth(images: Array<{ width?: number; height?: number }>): number {
+  return images.length === 1 ? imageBox(images[0].width, images[0].height).width : IMAGE_MAX_WIDTH;
+}
+
 /**
  * The rows of a grid of several images: two to a row, the last row alone when the count
  * is odd. Cells are cropped to fill, so only their height depends on the images.

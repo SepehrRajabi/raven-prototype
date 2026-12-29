@@ -2,9 +2,12 @@ import { describe, expect, test } from "bun:test";
 import {
   attachmentLimits,
   attachmentsExcerpt,
+  CAPTION_MIN_WIDTH,
   canSendImages,
+  captionedWidth,
   gridRows,
   imageBox,
+  imagesWidth,
   messageExcerpt,
   onlyPictures,
   planAttachments,
@@ -96,6 +99,13 @@ describe("drawing", () => {
   test("an image of unknown size gets a 4:3 box", () => {
     expect(imageBox(undefined, undefined)).toEqual({ width: 400, height: 300 });
     expect(imageBox(0, 10)).toEqual({ width: 400, height: 300 });
+  });
+
+  test("words under pictures wrap where the pictures end, with room to read them", () => {
+    expect(captionedWidth([imagesWidth([{ width: 1600, height: 1108 }])])).toBe(400);
+    expect(captionedWidth([imagesWidth([{ width: 300, height: 320 }])])).toBe(300);
+    expect(captionedWidth([imagesWidth([{ width: 1080, height: 1920 }])])).toBe(CAPTION_MIN_WIDTH);
+    expect(captionedWidth([imagesWidth([{ width: 120, height: 90 }, { width: 120, height: 90 }])])).toBe(400);
   });
 
   test("a grid is two to a row, an odd one out leading", () => {

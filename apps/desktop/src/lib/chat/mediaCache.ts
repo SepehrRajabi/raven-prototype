@@ -26,6 +26,7 @@ export interface MediaCacheOptions {
 
 interface Entry {
   url: string;
+  blob: Blob;
   size: number;
 }
 
@@ -89,6 +90,22 @@ export class MediaCache {
     return request;
   }
 
+  /**
+   * The bytes for `key`, to save or copy. The app's content security policy refuses
+   * `fetch` on an object URL, so they cannot be read back from the one `get` gives.
+   */
+  async getBlob(key: string, load: () => Promise<Blob>): Promise<Blob> {
+    const release = this.hold(key);
+    try {
+      await this.get(key, load);
+      const entry = this.entries.get(key);
+      if (!entry) throw new Error("The media cache was cleared.");
+      return entry.blob;
+    } finally {
+      release();
+    }
+  }
+
   /** Bytes already on hand (one's own upload), so they are not fetched again. */
   seed(key: string, blob: Blob): string {
     return this.peek(key) ?? this.put(key, blob);
@@ -126,7 +143,7 @@ export class MediaCache {
   private put(key: string, blob: Blob): string {
     const existing = this.entries.get(key);
     if (existing) return existing.url;
-    const entry = { url: this.createUrl(blob), size: blob.size };
+    const entry = { url: this.createUrl(blob), blob, size: blob.size };
     this.entries.set(key, entry);
     this.total += entry.size;
     // Not the one just asked for, even when it alone is over the budget.

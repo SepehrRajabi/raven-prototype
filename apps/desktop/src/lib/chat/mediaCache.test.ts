@@ -58,6 +58,21 @@ describe("the media cache", () => {
     expect(fetched).toBe(false);
   });
 
+  test("gives the bytes themselves, sharing the fetch with whatever shows them", async () => {
+    const { media, revoked } = cache(5);
+    const sent = bytes(10);
+    let fetches = 0;
+    const load = async () => ((fetches += 1), sent);
+    const release = media.hold("a");
+    const [url, blob] = await Promise.all([media.get("a", load), media.getBlob("a", load)]);
+    expect(blob).toBe(sent);
+    expect(await media.getBlob("a", load)).toBe(sent);
+    expect(fetches).toBe(1);
+    expect(revoked).toEqual([]);
+    release();
+    expect(revoked).toEqual([url]);
+  });
+
   test("a 404 means gone for good; anything else can be tried again", async () => {
     const { media } = cache();
     const notFound = Object.assign(new Error("not found"), { status: 404 });
